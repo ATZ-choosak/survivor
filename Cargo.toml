@@ -17,6 +17,10 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 env_logger = "0.11.13"
 log = "0.4"
 pollster = "1.0.3"
+# Menus and HUD. The three always move together, and egui-wgpu decides which wgpu is possible.
+egui = { version = "=0.38.1", default-features = false }
+egui-wgpu = { version = "=0.38.1", default-features = false }
+egui-winit = { version = "=0.38.1", default-features = false }
 # 30 rather than 31: egui-wgpu 0.38 requires it.
 wgpu = "30.0"
 winit = "0.30.13"

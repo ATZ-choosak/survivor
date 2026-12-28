@@ -11,10 +11,17 @@ path = "src/main.rs"
 
 [dependencies]
 bytemuck.workspace = true
+# The built-in fonts are the fallback when Windows has no Thai font.
+egui = { workspace = true, features = ["default_fonts"] }
+egui-wgpu.workspace = true
+egui-winit.workspace = true
 env_logger.workspace = true
-glam.workspace = true
+# bytemuck: vectors go into GPU buffers as they are.
+glam = { workspace = true, features = ["bytemuck"] }
 log.workspace = true
 pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sim.workspace = true
 wgpu.workspace = true
 winit.workspace = true

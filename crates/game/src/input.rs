@@ -1,7 +1,7 @@
-//! Keyboard state, translated into what the player wants to do.
+//! Keyboard and mouse buttons, translated into what the player wants to do.
 
 use glam::Vec2;
-use sim::PlayerInput;
+use sim::{BuildingKind, PlayerInput};
 use winit::keyboard::KeyCode;
 
 /// Held keys, and presses waiting for a tick.
@@ -16,13 +16,53 @@ pub struct Controls {
     fast: bool,
     /// Set by a press and cleared by the tick that uses it: a frame may run no tick at all, or
     /// several.
+    presses: Presses,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Presses {
     jump: bool,
     interact: bool,
+    dodge: bool,
+    attack: bool,
+    repair: bool,
+}
+
+/// What a press of the left mouse button did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    /// The cursor has to be captured. Such a click does nothing in the game.
+    CaptureCursor,
+    Used,
+}
+
+/// Keys that work at once, without waiting for a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hotkey {
+    BuildMode,
+    Choose(BuildingKind),
+    Rotate,
+    Crafting,
+}
+
+impl Hotkey {
+    pub fn of(key: KeyCode) -> Option<Self> {
+        match key {
+            KeyCode::KeyB => Some(Self::BuildMode),
+            KeyCode::Digit1 => Some(Self::Choose(BuildingKind::Fence)),
+            KeyCode::Digit2 => Some(Self::Choose(BuildingKind::SpikeTrap)),
+            KeyCode::Digit3 => Some(Self::Choose(BuildingKind::Torch)),
+            KeyCode::KeyR => Some(Self::Rotate),
+            KeyCode::Tab => Some(Self::Crafting),
+            _ => None,
+        }
+    }
 }
 
 impl Controls {
     /// Records a key event. `fresh` is false when the key was already down, as in key repeat.
     pub fn set(&mut self, key: KeyCode, pressed: bool, fresh: bool) {
+        let press = pressed && fresh;
         match key {
             KeyCode::KeyW => self.forward = pressed,
             KeyCode::KeyS => self.back = pressed,
@@ -32,17 +72,27 @@ impl Controls {
             KeyCode::ShiftLeft => self.fast = pressed,
             KeyCode::Space => {
                 self.up = pressed;
-                self.jump |= pressed && fresh;
+                self.presses.jump |= press;
             }
-            KeyCode::KeyE => self.interact |= pressed && fresh,
+            KeyCode::KeyE => self.presses.interact |= press,
+            KeyCode::KeyC | KeyCode::AltLeft => self.presses.dodge |= press,
+            KeyCode::KeyH => self.presses.repair |= press,
             _ => {}
         }
     }
 
+    /// Records a press of the left mouse button.
+    pub fn click(&mut self, cursor_captured: bool) -> Click {
+        if !cursor_captured {
+            return Click::CaptureCursor;
+        }
+        self.presses.attack = true;
+        Click::Used
+    }
+
     /// Drops presses that no tick has used yet.
     pub fn clear_presses(&mut self) {
-        self.jump = false;
-        self.interact = false;
+        self.presses = Presses::default();
     }
 
     /// x is right and y is forward, with a length of at most 1.
@@ -59,15 +109,22 @@ impl Controls {
         self.fast
     }
 
+    /// Whether the repair key was pressed. Ask before [`Self::take_input`], which forgets it.
+    pub fn repair(&self) -> bool {
+        self.presses.repair
+    }
+
     /// The input of one tick. Presses are handed out once.
     pub fn take_input(&mut self, yaw: f32) -> PlayerInput {
         let input = PlayerInput {
             movement: self.movement(),
             yaw,
             sprint: self.fast,
-            jump: self.jump,
-            interact: self.interact,
-            ..Default::default()
+            jump: self.presses.jump,
+            dodge: self.presses.dodge,
+            attack: self.presses.attack,
+            interact: self.presses.interact,
+            command: None,
         };
         self.clear_presses();
         input
@@ -81,6 +138,8 @@ fn axis(positive: bool, negative: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PRESSED: [KeyCode; 4] = [KeyCode::Space, KeyCode::KeyE, KeyCode::KeyC, KeyCode::KeyH];
 
     #[test]
     fn movement_follows_the_held_keys() {
@@ -98,25 +157,47 @@ mod tests {
     #[test]
     fn a_press_fires_once_even_after_release() {
         let mut controls = Controls::default();
-        for key in [KeyCode::Space, KeyCode::KeyE] {
+        for key in PRESSED {
             controls.set(key, true, true);
             controls.set(key, false, true);
         }
+        assert_eq!(controls.click(true), Click::Used);
+        assert!(controls.repair());
         let input = controls.take_input(0.5);
-        assert!(input.jump && input.interact);
+        assert!(input.jump && input.interact && input.dodge && input.attack);
         assert_eq!(input.yaw, 0.5);
+        assert!(!controls.repair());
         let input = controls.take_input(0.5);
-        assert!(!input.jump && !input.interact);
+        assert!(!input.jump && !input.interact && !input.dodge && !input.attack);
+    }
+
+    #[test]
+    fn both_dodge_keys_work() {
+        for key in [KeyCode::KeyC, KeyCode::AltLeft] {
+            let mut controls = Controls::default();
+            controls.set(key, true, true);
+            assert!(controls.take_input(0.0).dodge);
+        }
     }
 
     #[test]
     fn key_repeat_does_not_press_again() {
         let mut controls = Controls::default();
-        for key in [KeyCode::Space, KeyCode::KeyE, KeyCode::KeyW] {
+        for key in PRESSED.into_iter().chain([KeyCode::KeyW]) {
             controls.set(key, true, false);
         }
+        assert!(!controls.repair());
         let input = controls.take_input(0.0);
-        assert!(!input.jump && !input.interact);
+        assert!(!input.jump && !input.interact && !input.dodge);
         assert_eq!(input.movement, Vec2::Y, "a held key still counts as held");
+    }
+
+    #[test]
+    fn the_click_that_captures_the_cursor_does_not_attack() {
+        let mut controls = Controls::default();
+        assert_eq!(controls.click(false), Click::CaptureCursor);
+        assert!(!controls.take_input(0.0).attack);
+        assert_eq!(controls.click(true), Click::Used);
+        assert!(controls.take_input(0.0).attack);
     }
 }

@@ -1,13 +1,22 @@
 //! Everything that talks to the GPU.
 
 mod capture;
+mod entities;
 mod gpu;
+mod overlay;
 mod shadow;
 mod sky;
 mod terrain;
+mod timer;
+mod upscale;
 mod water;
 
-use std::{error::Error, path::Path, sync::Arc, time::Instant};
+use std::{
+    error::Error,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -19,19 +28,34 @@ use worldgen::Heightmap;
 use crate::{
     camera::{Camera, Frustum},
     lighting::Lighting,
+    settings::{Quality, WaterQuality},
+    shapes::{Shapes, TORCHES},
 };
+use entities::Entities;
 use gpu::Gpu;
-use shadow::{CASCADES, Caster, SHADOW_DISTANCE, ShadowMaps, cascades};
+use overlay::Overlay;
+pub use overlay::UiFrame;
+use shadow::{CASCADES, Caster, Due, Schedule, ShadowMaps};
 use sky::Sky;
-use terrain::{Terrain, TerrainMesh};
+pub use terrain::TerrainMesh;
+use terrain::{LodChoice, Terrain, TerrainPipelines};
+use timer::GpuTimer;
+use upscale::{Scaled, Upscaler, scaled_size};
 use water::Water;
 
 /// The water animation repeats after this many seconds, which keeps time precise in `f32`.
-/// Must match `WAVE_PERIOD` in shaders/water.wgsl.
 const WAVE_PERIOD: f64 = 512.0;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-const CAPTURE_SIZE: [u32; 2] = [1920, 1080];
+pub const CAPTURE_SIZE: [u32; 2] = [1920, 1080];
+
+/// Behind the loading screen.
+const LOADING_COLOR: wgpu::Color = wgpu::Color {
+    r: 0.004,
+    g: 0.012,
+    b: 0.020,
+    a: 1.0,
+};
 
 /// Shared by all world shaders; must match `Globals` in shaders/common.wgsl, which explains the
 /// fields.
@@ -55,12 +79,15 @@ struct Globals {
     grid: [f32; 4],
     shadow_from_world: [[[f32; 4]; 4]; CASCADES],
     shadow_size: [f32; 4],
+    quality: [f32; 4],
+    torches: [[f32; 4]; TORCHES],
 }
 
-/// What one frame drew of the terrain.
+/// What one frame drew of the world.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DrawStats {
     pub triangles: u32,
+    /// Chunks of terrain.
     pub chunks: u32,
     /// Triangles drawn into all shadow maps, on top of `triangles`.
     pub shadow_triangles: u32,
@@ -75,6 +102,26 @@ enum Layer {
     Transparent,
     /// Drawn at depth 0, where nothing else is.
     Background,
+    /// Like `Transparent`, but does not hide what is drawn later.
+    Overlay,
+}
+
+/// The world as one frame shows it.
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    pub camera: &'a Camera,
+    pub state: &'a GameState,
+    /// Drives the animation of the water.
+    pub seconds: f64,
+    pub shapes: &'a Shapes,
+}
+
+/// A frame that was shown.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown {
+    pub stats: DrawStats,
+    /// Time spent waiting for the display rather than working.
+    pub waited: Duration,
 }
 
 /// The parts every world pipeline has in common.
@@ -110,9 +157,14 @@ impl PipelineBuilder {
             primitive,
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(layer != Layer::Background),
+                depth_write_enabled: Some(match layer {
+                    Layer::Solid | Layer::Transparent => true,
+                    Layer::Background | Layer::Overlay => false,
+                }),
                 depth_compare: Some(match layer {
-                    Layer::Solid | Layer::Transparent => wgpu::CompareFunction::Greater,
+                    Layer::Solid | Layer::Transparent | Layer::Overlay => {
+                        wgpu::CompareFunction::Greater
+                    }
                     // Depth 0 only equals the cleared value.
                     Layer::Background => wgpu::CompareFunction::GreaterEqual,
                 }),
@@ -128,7 +180,9 @@ impl PipelineBuilder {
                     format: self.color_format,
                     blend: match layer {
                         Layer::Solid | Layer::Background => None,
-                        Layer::Transparent => Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        Layer::Transparent | Layer::Overlay => {
+                            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+                        }
                     },
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -145,33 +199,57 @@ fn with_common(shader: &str) -> String {
 
 pub struct Renderer {
     gpu: Gpu,
-    depth: wgpu::TextureView,
+    quality: Quality,
+    targets: Targets,
     globals: wgpu::Buffer,
-    globals_bind_group: wgpu::BindGroup,
+    globals_layout: wgpu::BindGroupLayout,
+    shadows: ShadowMaps,
+    schedule: Schedule,
+    terrain: TerrainPipelines,
+    water: Water,
+    sky: Sky,
+    entities: Entities,
+    upscaler: Upscaler,
+    overlay: Overlay,
+    timer: Option<GpuTimer>,
+    gpu_ms: Option<f32>,
+    island: Option<Island>,
+}
+
+/// What belongs to one island.
+struct Island {
+    terrain: Terrain,
+    heights: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
     /// Sample spacing and half size of the map, in metres.
     spacing: f32,
     half_size: f32,
-    shadows: ShadowMaps,
-    terrain: Terrain,
-    water: Water,
-    sky: Sky,
+}
+
+/// What depends on the size of the window.
+struct Targets {
+    /// Size of the drawn world in pixels.
+    size: [u32; 2],
+    depth: wgpu::TextureView,
+    /// `None` if the world is drawn straight to the window.
+    scaled: Option<Scaled>,
 }
 
 impl Renderer {
     pub async fn new(
         window: Arc<Window>,
         display: OwnedDisplayHandle,
-        map: &Heightmap,
         vsync: bool,
+        quality: Quality,
     ) -> Result<Self, Box<dyn Error>> {
         let start = Instant::now();
         let gpu = Gpu::new(window, display, vsync).await?;
         let device = &gpu.device;
 
-        let shadows = ShadowMaps::new(device);
-        let heights = upload_heights(&gpu, map);
+        let schedule = Schedule::new(quality.shadows);
+        let shadows = ShadowMaps::new(device, schedule.plan());
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &[
                 uniform_entry(0, both),
@@ -203,110 +281,178 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&shadows.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&shadows.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&heights),
-                },
-            ],
-        });
-
         let pipelines = PipelineBuilder {
             layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("world"),
-                bind_group_layouts: &[Some(&bind_group_layout)],
+                bind_group_layouts: &[Some(&globals_layout)],
                 immediate_size: 0,
             }),
             color_format: gpu.color_format(),
         };
-        let water = Water::new(device, &pipelines);
-        let sky = Sky::new(device, &pipelines);
+        let upscaler = Upscaler::new(device, gpu.color_format());
+        let this = Self {
+            quality,
+            targets: Targets::new(&gpu, &upscaler, gpu.size(), quality.render_scale),
+            globals,
+            terrain: TerrainPipelines::new(device, &pipelines, &shadows.pipeline_layout),
+            water: Water::new(device, &pipelines),
+            sky: Sky::new(device, &pipelines),
+            entities: Entities::new(device, &pipelines, &shadows.pipeline_layout),
+            overlay: Overlay::new(device, gpu.color_format()),
+            timer: GpuTimer::new(device, &gpu.queue),
+            gpu_ms: None,
+            globals_layout,
+            shadows,
+            schedule,
+            upscaler,
+            island: None,
+            gpu,
+        };
+        if this.timer.is_none() {
+            log::info!("this GPU does not report how long it works");
+        }
         log::info!("GPU ready in {} ms", start.elapsed().as_millis());
+        Ok(this)
+    }
 
-        let start = Instant::now();
-        let mesh = TerrainMesh::build(map);
-        log::info!("terrain meshed in {} ms", start.elapsed().as_millis());
+    /// Replaces the island. Takes long enough to be noticed, so call it at load time only.
+    pub fn set_island(&mut self, map: &Heightmap, mesh: TerrainMesh) -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
         let bytes = mesh.gpu_bytes();
-        let terrain = Terrain::new(device, &pipelines, &shadows.pipeline_layout, mesh);
+        // The old island first, so that both never need memory at the same time.
+        self.island = None;
+        let heights = upload_heights(&self.gpu, map);
+        let config = map.config();
+        self.island = Some(Island {
+            terrain: Terrain::new(&self.gpu.device, mesh),
+            bind_group: self.bind_globals(&heights),
+            heights,
+            spacing: config.spacing,
+            half_size: config.half_size(),
+        });
+        self.schedule.restart();
         // Wait for the copy so that the time is real and the first frame does not pay for it.
-        gpu.queue.submit([]);
-        device.poll(wgpu::PollType::wait_indefinitely())?;
+        self.gpu.queue.submit([]);
+        self.gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
         log::info!(
             "terrain uploaded in {} ms: {:.1} MB",
             start.elapsed().as_millis(),
             bytes as f64 / 1e6
         );
+        Ok(())
+    }
 
-        let config = map.config();
-        Ok(Self {
-            depth: create_depth(device, gpu.size()),
-            globals,
-            globals_bind_group,
-            spacing: config.spacing,
-            half_size: config.half_size(),
-            shadows,
-            terrain,
-            water,
-            sky,
-            gpu,
-        })
+    fn bind_globals(&self, heights: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("globals"),
+                layout: &self.globals_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.globals.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.shadows.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.shadows.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(heights),
+                    },
+                ],
+            })
+    }
+
+    /// Makes only what the change needs, so calling it with the same quality costs nothing.
+    pub fn set_quality(&mut self, quality: Quality) {
+        let before = std::mem::replace(&mut self.quality, quality);
+        if before.render_scale != quality.render_scale {
+            self.resize_targets();
+        }
+        if before.shadows != quality.shadows {
+            self.schedule = Schedule::new(quality.shadows);
+            self.shadows.resize(&self.gpu.device, self.schedule.plan());
+            if let Some(mut island) = self.island.take() {
+                island.bind_group = self.bind_globals(&island.heights);
+                self.island = Some(island);
+            }
+        }
+    }
+
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.gpu.set_vsync(vsync);
+    }
+
+    pub fn device_type(&self) -> wgpu::DeviceType {
+        self.gpu.device_type
+    }
+
+    /// How long the GPU worked on a recent frame in milliseconds, if it can tell.
+    pub fn gpu_ms(&self) -> Option<f32> {
+        self.gpu_ms
+    }
+
+    pub fn max_texture_side(&self) -> usize {
+        self.gpu.device.limits().max_texture_dimension_2d as usize
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
         self.gpu.resize(size);
         if !self.gpu.is_minimized() {
-            self.depth = create_depth(&self.gpu.device, self.gpu.size());
+            self.resize_targets();
         }
+    }
+
+    fn resize_targets(&mut self) {
+        let scale = self.quality.render_scale;
+        self.targets = Targets::new(&self.gpu, &self.upscaler, self.gpu.size(), scale);
     }
 
     pub fn is_minimized(&self) -> bool {
         self.gpu.is_minimized()
     }
 
-    /// Draws and presents one frame. `None` means the frame was skipped. `seconds` drives the
-    /// animation of the water.
+    /// Draws and presents one frame: the scene if there is one and its island is loaded, and
+    /// the UI over it. `None` means the frame was skipped.
     pub fn render(
         &mut self,
-        camera: &Camera,
-        state: &GameState,
-        seconds: f64,
-    ) -> Result<Option<DrawStats>, Box<dyn Error>> {
-        let Some(frame) = self.gpu.acquire()? else {
+        scene: Option<Scene>,
+        ui: &UiFrame,
+    ) -> Result<Option<Shown>, Box<dyn Error>> {
+        self.overlay.update_textures(&self.gpu, ui);
+        let start = Instant::now();
+        let frame = self.gpu.acquire()?;
+        let waited = start.elapsed();
+        let Some(frame) = frame else {
+            self.overlay.free_textures(ui);
             return Ok(None);
         };
-        let color = frame.texture.create_view(&Default::default());
-        let globals = self.globals(camera, state, seconds, self.gpu.size());
-        let stats = self.draw_world(camera, globals, &color, &self.depth);
+        let window = frame.texture.create_view(&Default::default());
+        let stats = self.draw(scene, ui, &window, self.gpu.size());
         self.gpu.present(frame);
-        Ok(Some(stats))
+        self.overlay.free_textures(ui);
+        let latest = self
+            .timer
+            .as_mut()
+            .and_then(|timer| timer.collect(&self.gpu.device));
+        self.gpu_ms = latest.or(self.gpu_ms);
+        Ok(Some(Shown { stats, waited }))
     }
 
     /// Draws one frame into an offscreen texture and saves it as a BMP file.
     pub fn capture(
-        &self,
-        camera: &Camera,
-        state: &GameState,
-        seconds: f64,
+        &mut self,
+        scene: Option<Scene>,
+        ui: &UiFrame,
         path: &Path,
     ) -> Result<DrawStats, Box<dyn Error>> {
-        let device = &self.gpu.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("capture"),
             size: extent(CAPTURE_SIZE),
             mip_level_count: 1,
@@ -317,34 +463,48 @@ impl Renderer {
             view_formats: &[],
         });
         let color = texture.create_view(&Default::default());
-        let depth = create_depth(device, CAPTURE_SIZE);
-        let globals = self.globals(camera, state, seconds, CAPTURE_SIZE);
-        let stats = self.draw_world(camera, globals, &color, &depth);
-        capture::save_bmp(device, &self.gpu.queue, &texture, path)?;
+        let scale = self.quality.render_scale;
+        self.targets = Targets::new(&self.gpu, &self.upscaler, CAPTURE_SIZE, scale);
+        self.overlay.update_textures(&self.gpu, ui);
+        let stats = self.draw(scene, ui, &color, CAPTURE_SIZE);
+        capture::save_bmp(&self.gpu.device, &self.gpu.queue, &texture, path)?;
         Ok(stats)
     }
 
-    fn globals(
-        &self,
-        camera: &Camera,
-        state: &GameState,
-        seconds: f64,
-        [width, height]: [u32; 2],
-    ) -> Globals {
+    fn globals(&self, scene: &Scene, island: &Island, light: &Lighting, due: &Due) -> Globals {
+        let Scene {
+            camera,
+            state,
+            seconds,
+            shapes,
+        } = *scene;
         let color = |c: Vec3| c.extend(1.0).to_array();
-        let aspect = width as f32 / height as f32;
+        let [width, height] = self.targets.size.map(|side| side as f32);
+        let aspect = width / height;
         let [right, up, forward] = camera.rays(aspect);
-        let light = Lighting::at(state.day_night.phase, state.day_night.progress());
-        let cascades = cascades(camera, aspect, light.to_light);
-        let [near, middle, far] = cascades.map(|c| c.texel);
+        let [near, middle, far] = due.cascades.map(|c| c.texel);
+        let full_water = match self.quality.water {
+            WaterQuality::Simple => 0.0,
+            WaterQuality::Full => 1.0,
+        };
+        // By day nobody sees torch light, so it costs nothing either.
+        let dusk = 1.0 - ((light.to_sun.y + 0.05) / 0.25).clamp(0.0, 1.0);
+        let mut torches = [[0.0; 4]; TORCHES];
+        let mut torch_count = 0;
+        if dusk > 0.0 {
+            for (slot, torch) in torches.iter_mut().zip(&shapes.torches) {
+                *slot = torch.truncate().extend(torch.w * dusk).to_array();
+                torch_count += 1;
+            }
+        }
         Globals {
             clip_from_world: camera.view_proj(aspect).to_cols_array_2d(),
             camera: camera
                 .position
                 .extend((seconds % WAVE_PERIOD) as f32)
                 .to_array(),
-            view_right: right.extend(1.0 / width as f32).to_array(),
-            view_up: up.extend(1.0 / height as f32).to_array(),
+            view_right: right.extend(1.0 / width).to_array(),
+            view_up: up.extend(1.0 / height).to_array(),
             view_forward: forward.extend(0.0).to_array(),
             to_sun: light.to_sun.extend(0.0).to_array(),
             to_light: light.to_light.extend(0.0).to_array(),
@@ -356,40 +516,126 @@ impl Renderer {
             sky_light: color(light.sky.sky_light),
             ground_light: color(light.sky.ground_light),
             // The tide moves less than half a millimetre per tick, so it needs no interpolation.
-            grid: [self.spacing, self.half_size, state.tide_level(), 0.0],
-            shadow_from_world: cascades.map(|c| c.from_world.to_cols_array_2d()),
-            shadow_size: [near, middle, far, SHADOW_DISTANCE],
+            grid: [island.spacing, island.half_size, state.tide_level(), 0.0],
+            shadow_from_world: due.cascades.map(|c| c.from_world.to_cols_array_2d()),
+            shadow_size: [near, middle, far, self.schedule.distance()],
+            quality: [
+                due.count as f32,
+                water::wave_count(self.quality.water) as f32,
+                full_water,
+                torch_count as f32,
+            ],
+            torches,
         }
     }
 
-    fn draw_world(
-        &self,
-        camera: &Camera,
-        globals: Globals,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
+    fn draw(
+        &mut self,
+        scene: Option<Scene>,
+        ui: &UiFrame,
+        window: &wgpu::TextureView,
+        size: [u32; 2],
     ) -> DrawStats {
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        if let Some(timer) = &mut self.timer {
+            timer.begin(&mut encoder);
+        }
+        let mut stats = DrawStats::default();
+        let mut drawn = false;
+        let mut scaled = false;
+        if let (Some(scene), Some(island)) = (scene, self.island.take()) {
+            scaled = self.targets.scaled.is_some();
+            stats = self.draw_world(&scene, &island, &mut encoder, window);
+            self.island = Some(island);
+            drawn = true;
+        }
+
+        self.overlay.prepare(&self.gpu, &mut encoder, ui, size);
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("window"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: window,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: if drawn && !scaled {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(LOADING_COLOR)
+                        },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        if drawn && let Some(target) = &self.targets.scaled {
+            self.upscaler.draw(&mut pass, target);
+        }
+        self.overlay.draw(&mut pass, ui, size);
+        drop(pass);
+        if let Some(timer) = &self.timer {
+            timer.end(&mut encoder);
+        }
+        self.gpu.queue.submit([encoder.finish()]);
+        stats
+    }
+
+    fn draw_world(
+        &mut self,
+        scene: &Scene,
+        island: &Island,
+        encoder: &mut wgpu::CommandEncoder,
+        window: &wgpu::TextureView,
+    ) -> DrawStats {
+        let camera = scene.camera;
+        let [width, height] = self.targets.size;
+        let light = Lighting::at(
+            scene.state.day_night.phase,
+            scene.state.day_night.progress(),
+        );
+        // Sun and moon swap at the horizon, where both are dark and cast nothing.
+        let lit = light.light != Vec3::ZERO;
+        let aspect = width as f32 / height as f32;
+        let due = self.schedule.next(camera, aspect, light.to_light, lit);
+
+        let globals = self.globals(scene, island, &light, &due);
         let queue = &self.gpu.queue;
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        let blocks = self.entities.upload(queue, scene.shapes);
+        let mut lods = LodChoice {
+            camera: camera.position,
+            scale: self.quality.terrain.lod_scale(),
+            coarser: 0,
+        };
+
         let mut shadow_triangles = 0;
-        for (layer, clip_from_world) in globals.shadow_from_world.into_iter().enumerate() {
+        for (layer, plan) in self.schedule.plan().cascades.iter().enumerate() {
+            if !due.draw[layer] {
+                continue;
+            }
+            let from_world = due.cascades[layer].from_world;
+            let [spacing, half_size, ..] = globals.grid;
             let caster = Caster {
-                clip_from_world,
-                grid: globals.grid,
+                clip_from_world: from_world.to_cols_array_2d(),
+                grid: [spacing, half_size, plan.sink(), 0.0],
             };
-            let volume = Frustum::new(&Mat4::from_cols_array_2d(&clip_from_world));
-            let mut pass = self.shadows.begin(queue, &mut encoder, layer, &caster);
-            shadow_triangles += self
+            lods.coarser = plan.coarser;
+            let volume = Frustum::new(&from_world);
+            let mut pass = self.shadows.begin(queue, encoder, layer, &caster);
+            shadow_triangles += island
                 .terrain
-                .draw_shadow(&mut pass, camera.position, &volume)
+                .draw_shadow(&mut pass, &self.terrain, &volume, lods)
                 .triangles;
+            shadow_triangles += self.entities.draw_shadow(&mut pass, blocks);
         }
+        lods.coarser = 0;
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("world"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
+                view: self.targets.scaled.as_ref().map_or(window, |s| &s.view),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -399,7 +645,7 @@ impl Renderer {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
+                view: &self.targets.depth,
                 depth_ops: Some(wgpu::Operations {
                     // Reverse-Z: 0 is infinitely far away.
                     load: wgpu::LoadOp::Clear(0.0),
@@ -409,16 +655,31 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+        pass.set_bind_group(0, &island.bind_group, &[]);
         let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
-        let stats = self.terrain.draw(&mut pass, camera.position, &view);
+        // Near things first, because they hide much of the rest.
+        let mut triangles = self.entities.draw_solid(&mut pass, blocks);
+        let stats = island.terrain.draw(&mut pass, &self.terrain, &view, lods);
         self.water.draw(&mut pass);
         self.sky.draw(&mut pass);
-        drop(pass);
-        queue.submit([encoder.finish()]);
+        triangles += self.entities.draw_clear(&mut pass, blocks);
         DrawStats {
+            triangles: stats.triangles + triangles,
             shadow_triangles,
             ..stats
+        }
+    }
+}
+
+impl Targets {
+    fn new(gpu: &Gpu, upscaler: &Upscaler, window: [u32; 2], render_scale: u32) -> Self {
+        let limit = gpu.device.limits().max_texture_dimension_2d;
+        let size = scaled_size(window, render_scale, limit);
+        Self {
+            size,
+            depth: create_depth(&gpu.device, size),
+            scaled: (size != window)
+                .then(|| upscaler.target(&gpu.device, gpu.color_format(), size)),
         }
     }
 }
@@ -500,13 +761,18 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 3] {
+    fn world_shaders() -> [String; 4] {
         [
             include_str!("shaders/terrain.wgsl"),
-            include_str!("shaders/water.wgsl"),
+            &water::shader(),
             include_str!("shaders/sky.wgsl"),
+            entities::SHADER,
         ]
         .map(with_common)
+    }
+
+    fn shadow_shaders() -> [&'static str; 2] {
+        [include_str!("shaders/shadow.wgsl"), entities::SHADOW_SHADER]
     }
 
     /// Size of a struct in a shader, and the names and offsets of its members.
@@ -535,7 +801,7 @@ mod tests {
     fn uniforms_match_the_shader_layout() {
         let globals = offsets!(Globals: clip_from_world camera view_right view_up view_forward
             to_sun to_light light sun_disc zenith horizon glow sky_light ground_light grid
-            shadow_from_world shadow_size);
+            shadow_from_world shadow_size quality torches);
         for shader in world_shaders() {
             let module = wgsl::parse_str(&shader).unwrap();
             assert_eq!(
@@ -543,17 +809,20 @@ mod tests {
                 (size_of::<Globals>(), globals.clone())
             );
         }
-        let module = wgsl::parse_str(include_str!("shaders/shadow.wgsl")).unwrap();
-        assert_eq!(
-            layout(&module, "Caster"),
-            (size_of::<Caster>(), offsets!(Caster: clip_from_world grid))
-        );
+        for shader in shadow_shaders() {
+            let module = wgsl::parse_str(shader).unwrap();
+            assert_eq!(
+                layout(&module, "Caster"),
+                (size_of::<Caster>(), offsets!(Caster: clip_from_world grid))
+            );
+        }
     }
 
     #[test]
     fn shaders_are_valid() {
-        let shadow = include_str!("shaders/shadow.wgsl").to_string();
-        for shader in world_shaders().into_iter().chain([shadow]) {
+        let upscale = include_str!("shaders/upscale.wgsl").to_string();
+        let shadows = shadow_shaders().map(str::to_string);
+        for shader in world_shaders().into_iter().chain(shadows).chain([upscale]) {
             let module = wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{e}"));
             valid::Validator::new(valid::ValidationFlags::all(), Default::default())
                 .validate(&module)
@@ -564,8 +833,7 @@ mod tests {
     #[test]
     fn constants_repeated_in_shaders_agree() {
         let common = include_str!("shaders/common.wgsl");
-        assert!(common.contains(&format!("const CASCADES = {CASCADES};")));
-        let water = include_str!("shaders/water.wgsl");
-        assert!(water.contains(&format!("const WAVE_PERIOD = {WAVE_PERIOD:.1};")));
+        assert!(common.contains(&format!("array<mat4x4<f32>, {CASCADES}>")));
+        assert!(common.contains(&format!("array<vec4<f32>, {TORCHES}>")));
     }
 }

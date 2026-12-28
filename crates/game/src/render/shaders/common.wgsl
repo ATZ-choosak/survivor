@@ -24,6 +24,10 @@ struct Globals {
     shadow_from_world: array<mat4x4<f32>, 3>,
     // xyz: metres per texel of each cascade, w: distance at which shadows end.
     shadow_size: vec4<f32>,
+    // Number of cascades in use, waves on the water, 1 for the full water, torches in use.
+    quality: vec4<f32>,
+    // World position in xyz, brightness in w.
+    torches: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -32,7 +36,6 @@ struct Globals {
 // Terrain heights, one texel per sample. Not filterable, so read with textureLoad.
 @group(0) @binding(3) var heights: texture_2d<f32>;
 
-const CASCADES = 3;
 // The fog is thin across the island and complete well before the edge of the water plane.
 const FOG_DISTANCE = 2600.0;
 const UNDERWATER_DISTANCE = 9.0;
@@ -89,12 +92,16 @@ fn cascade_light(cascade: i32, world: vec3<f32>) -> f32 {
 
 // How much of the sun or moon reaches a surface: 0 in shadow, 1 in the open.
 fn light_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let cascades = i32(globals.quality.x);
+    if cascades == 0 {
+        return 1.0;
+    }
     let end = globals.shadow_size.w;
     let fade = smoothstep(0.8 * end, end, distance(world, globals.camera.xyz));
     if fade >= 1.0 {
         return 1.0;
     }
-    for (var i = 0; i < CASCADES; i++) {
+    for (var i = 0; i < cascades; i++) {
         // Moving the point off its surface keeps the surface from shadowing itself. The error to
         // hide is about one texel, whatever the angle of the light.
         let receiver = world + normal * (1.5 * globals.shadow_size[i]);
@@ -105,7 +112,7 @@ fn light_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
             var visible = cascade_light(i, receiver);
             // Cross-fade so that the change in sharpness is not a line on the ground.
             let next = smoothstep(0.85, 0.98, edge);
-            if next > 0.0 && i + 1 < CASCADES {
+            if next > 0.0 && i + 1 < cascades {
                 let wider = world + normal * (1.5 * globals.shadow_size[i + 1]);
                 visible = mix(visible, cascade_light(i + 1, wider), next);
             }
@@ -113,6 +120,22 @@ fn light_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
         }
     }
     return 1.0;
+}
+
+const TORCH_REACH = 11.0;
+const TORCH_COLOR = vec3<f32>(1.0, 0.45, 0.14);
+
+fn torch_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    var sum = 0.0;
+    for (var i = 0; i < i32(globals.quality.w); i++) {
+        let offset = globals.torches[i].xyz - world;
+        let distance2 = dot(offset, offset);
+        // Fades to nothing at its reach instead of ending there.
+        let window = max(1.0 - distance2 / (TORCH_REACH * TORCH_REACH), 0.0);
+        let facing = max(dot(normal, offset) / sqrt(distance2), 0.0) * 0.8 + 0.2;
+        sum += globals.torches[i].w * facing * window * window * 3.0 / (distance2 + 1.5);
+    }
+    return TORCH_COLOR * sum;
 }
 
 fn hash(p: vec2<f32>) -> vec3<f32> {

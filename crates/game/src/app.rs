@@ -1,47 +1,114 @@
-//! Window lifecycle, input and the frame loop.
+//! Window lifecycle, input, and the frame loop that ties the game to its menus.
 
-use std::{error::Error, sync::Arc, time::Instant};
+use std::{
+    error::Error,
+    hash::{BuildHasher, RandomState},
+    mem,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
+use glam::Vec3;
+use sim::{DayPhase, GameEvent, GameState};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent},
-    event_loop::ActiveEventLoop,
+    event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, StartCause, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
 };
-use worldgen::Heightmap;
 
 use crate::{
-    cli::Options,
-    render::{DrawStats, Renderer},
-    session::{Session, spawn_point},
-    stats::FrameTimes,
+    aim,
+    auto_quality::{AutoQuality, FrameCost},
+    camera::Camera,
+    cli::{Options, StillScreen},
+    input::Click,
+    pacing::{Pacer, effective_limit},
+    render::{CAPTURE_SIZE, Renderer, Scene, Shown},
+    scenes,
+    screens::{Action, Origin, Purpose, Screen},
+    session::Session,
+    settings::{Level, Preset, Settings},
+    shapes::Shapes,
+    stats::{FrameTimes, Summary},
+    storage::{Loaded, Storage},
+    ui::{Command, Feed, GameView, Model, Problem, SaveInfo, Ui},
+    world::{Generated, Loader, World},
 };
+
+/// The island behind the menu when there is no saved game, and of test runs.
+const DEFAULT_SEED: u32 = 1;
+/// Time of day behind the menu.
+const BACKDROP_HOUR: f32 = 8.0;
+/// When a new game begins. At sunrise itself it is too dark to find anything.
+const FIRST_HOUR: f32 = 7.0;
 
 pub struct App {
     options: Options,
-    map: Heightmap,
     /// When the program started, until the first frame has been shown.
     loading_since: Option<Instant>,
     running: Option<Running>,
     error: Option<Box<dyn Error>>,
 }
 
+/// Which game begins once the island is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// None, only a view of the island behind the menu.
+    Backdrop,
+    New,
+    Saved,
+    /// As the command line says.
+    Test,
+}
+
 struct Running {
     window: Arc<Window>,
     renderer: Renderer,
-    session: Session,
+    ui: Ui,
+    options: Options,
+
+    settings: Settings,
+    /// The settings that are in effect; compared with `settings` after every frame.
+    applied: Settings,
+    auto: AutoQuality,
+    /// `None` in test runs, and without a user folder.
+    storage: Option<Storage>,
+    /// The game that `Continue` goes back to.
+    saved: Option<GameState>,
+    problems: Vec<Problem>,
+
+    screen: Screen,
+    start: Start,
+    loader: Option<Loader>,
+    world: Option<World>,
+    session: Option<Session>,
+    feed: Feed,
+
+    // Reused between frames.
+    shapes: Shapes,
+    commands: Vec<Command>,
+    /// The text in the seed field.
+    seed: String,
+
     mouse_look: bool,
     last_frame: Instant,
+    /// Seconds that menus were shown over a moving world.
+    idle_seconds: f64,
     frame_times: FrameTimes,
+    summary: Option<Summary>,
+    pacer: Pacer,
+    /// Since when the frame limit is holding back the next frame.
+    waiting_since: Option<Instant>,
 }
 
 impl App {
-    pub fn new(options: Options, map: Heightmap, started: Instant) -> Self {
+    pub fn new(options: Options, started: Instant) -> Self {
         Self {
             options,
-            map,
             loading_since: Some(started),
             running: None,
             error: None,
@@ -54,27 +121,20 @@ impl App {
     }
 
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: Box<dyn Error>) {
+        // The game may still be worth saving.
+        if let Some(running) = &mut self.running {
+            running.close();
+        }
         self.error = Some(error);
         event_loop.exit();
     }
 
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
-        let running = Running::new(event_loop, &self.options, &self.map)?;
-        if let Some(path) = &self.options.capture {
-            let view = running.session.view(&self.map);
-            let session = &running.session;
-            let stats =
-                running
-                    .renderer
-                    .capture(&view, session.state(), session.seconds(), path)?;
-            let [x, y, z] = view.position.to_array();
-            log::info!(
-                "saved {}: {stats:?}, camera {:.1} m above ground",
-                path.display(),
-                y - self.map.height_at(x, z)
-            );
+        if let Some(path) = self.options.capture.clone() {
+            capture(event_loop, &self.options, &path)?;
             event_loop.exit();
         } else {
+            let running = Running::new(event_loop, &self.options)?;
             running.window.request_redraw();
             self.running = Some(running);
         }
@@ -82,38 +142,261 @@ impl App {
     }
 }
 
+/// The settings of a test run.
+fn test_settings(options: &Options) -> Settings {
+    Settings {
+        // Fixed, so that measurements and captures can be compared.
+        preset: options.quality.unwrap_or(Preset::Fixed(Level::High)),
+        ..Default::default()
+    }
+}
+
+/// Where automatic quality starts before anything has been measured.
+fn first_level(device: wgpu::DeviceType) -> Level {
+    match device {
+        wgpu::DeviceType::DiscreteGpu => Level::High,
+        wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Other => Level::Medium,
+        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::Cpu => Level::Low,
+    }
+}
+
+fn create_window(
+    event_loop: &ActiveEventLoop,
+    fullscreen: bool,
+    visible: bool,
+) -> Result<Arc<Window>, winit::error::OsError> {
+    let attributes = Window::default_attributes()
+        .with_title("Survivor")
+        .with_inner_size(LogicalSize::new(1280, 720))
+        .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
+        .with_visible(visible);
+    event_loop.create_window(attributes).map(Arc::new)
+}
+
+/// A new game as the test options describe it.
+fn test_session(world: &World, options: &Options) -> Session {
+    let mut session = Session::new(&world.map, &world.sites, options.pose);
+    if let Some(hour) = options.time {
+        session.start_at_hour(hour);
+    }
+    if let Some(scene) = options.scene {
+        scenes::arrange(&mut session, &world.map, scene);
+    }
+    session
+}
+
+/// The camera behind the main menu: a slow flight around the island.
+fn backdrop_camera(world: &World, seconds: f64) -> Camera {
+    let half = world.map.config().half_size();
+    let angle = (seconds * 0.012 + 0.9) % std::f64::consts::TAU;
+    let (sin, cos) = (angle as f32).sin_cos();
+    let mut position = Vec3::new(cos, 0.0, sin) * half * 0.72;
+    let ground = world.map.height_at(position.x, position.z);
+    position.y = (half * 0.17).max(ground + 25.0);
+    let mut camera = Camera::facing(position, Vec3::ZERO);
+    // Aside and up a little, because the menu covers the left.
+    camera.yaw -= 0.16;
+    camera.pitch = -0.17;
+    camera
+}
+
+/// Draws the one frame that the options describe into a file.
+fn capture(
+    event_loop: &ActiveEventLoop,
+    options: &Options,
+    path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let mut settings = test_settings(options);
+    let window = create_window(event_loop, false, false)?;
+    let mut renderer = pollster::block_on(Renderer::new(
+        window,
+        event_loop.owned_display_handle(),
+        settings.vsync,
+        settings.quality(Level::High),
+    ))?;
+    let auto = first_level(renderer.device_type());
+    renderer.set_quality(settings.quality(auto));
+
+    let seed = options.seed.unwrap_or(DEFAULT_SEED);
+    let Generated { world, mesh } = Generated::new(seed)?;
+    renderer.set_island(&world.map, mesh)?;
+    let mut session = test_session(&world, options);
+
+    let screen = match options.screen {
+        None => None,
+        Some(StillScreen::Loading) => Some(Screen::Loading(Purpose::Play)),
+        Some(StillScreen::Menu) => Some(Screen::MainMenu),
+        Some(StillScreen::New) => Some(Screen::NewGame),
+        Some(StillScreen::Settings) => Some(Screen::Settings(Origin::MainMenu)),
+        Some(StillScreen::Hud) => Some(Screen::Playing),
+        Some(StillScreen::Craft) => {
+            session.key(KeyCode::Tab, true, true);
+            Some(Screen::Playing)
+        }
+        Some(StillScreen::Pause) => Some(Screen::Paused),
+        Some(StillScreen::Dead) => Some(Screen::Dead),
+        Some(StillScreen::Escaped) => Some(Screen::Escaped),
+    };
+    let behind_menu = matches!(
+        screen,
+        Some(Screen::MainMenu | Screen::NewGame | Screen::Settings(Origin::MainMenu))
+    );
+    if behind_menu && options.time.is_none() {
+        session.start_at_hour(BACKDROP_HOUR);
+    }
+    let camera = if behind_menu && options.pose.is_none() {
+        backdrop_camera(&world, 0.0)
+    } else {
+        session.view(&world.map)
+    };
+
+    let ghost = session.ghost(&world.map);
+    let seconds = session.seconds();
+    let mut shapes = Shapes::default();
+    let hands = screen.is_none_or(Screen::has_unfinished_game);
+    let map = &world.map;
+    shapes.collect(&session, &camera, ghost.as_ref(), map, seconds, hands);
+    let mut ui = Ui::new(None, renderer.max_texture_side());
+    let mut feed = Feed::default();
+    feed.update(&example_events(session.state()), 0.0);
+    let overlay = match screen {
+        None => Default::default(),
+        Some(screen) => ui.still(
+            CAPTURE_SIZE,
+            Model {
+                screen,
+                settings: &mut settings,
+                auto,
+                save: Some(SaveInfo { day: 3, seed }),
+                seed: &mut seed.to_string(),
+                problems: &[],
+                game: Some(GameView {
+                    session: &session,
+                    camera: &camera,
+                    sites: &world.sites,
+                    ghost: ghost.as_ref(),
+                    aimed_building: aim::building(&camera, &session.state().buildings, &world.map),
+                    feed: &feed,
+                }),
+                frame_times: None,
+                commands: &mut Vec::new(),
+            },
+        ),
+    };
+    let scene = Scene {
+        camera: &camera,
+        state: session.state(),
+        seconds,
+        shapes: &shapes,
+    };
+    let loading = matches!(screen, Some(Screen::Loading(_)));
+    let stats = renderer.capture((!loading).then_some(scene), &overlay, path)?;
+    let [x, y, z] = camera.position.to_array();
+    log::info!(
+        "saved {}: {stats:?}, camera {:.1} m above ground",
+        path.display(),
+        y - world.map.height_at(x, z)
+    );
+    Ok(())
+}
+
+/// Messages for captures of the HUD.
+fn example_events(state: &GameState) -> [GameEvent; 3] {
+    use sim::{Loot, Rejection, ResourceKind};
+    let day = state.day_night.day;
+    [
+        match state.day_night.phase {
+            DayPhase::Day => GameEvent::PhaseChanged {
+                day,
+                phase: DayPhase::Day,
+            },
+            DayPhase::Night => GameEvent::WaveStarted { day },
+        },
+        GameEvent::LootPickedUp(Loot::Resource {
+            kind: ResourceKind::Wood,
+            amount: 2,
+        }),
+        GameEvent::CommandRejected(Rejection::NotEnoughResources),
+    ]
+}
+
 impl Running {
-    fn new(
-        event_loop: &ActiveEventLoop,
-        options: &Options,
-        map: &Heightmap,
-    ) -> Result<Self, Box<dyn Error>> {
-        let window = Arc::new(
-            event_loop.create_window(
-                Window::default_attributes()
-                    .with_title("Survivor")
-                    .with_inner_size(LogicalSize::new(1280, 720))
-                    .with_fullscreen(options.fullscreen.then_some(Fullscreen::Borderless(None)))
-                    .with_visible(options.capture.is_none()),
-            )?,
-        );
-        let renderer = pollster::block_on(Renderer::new(
+    fn new(event_loop: &ActiveEventLoop, options: &Options) -> Result<Self, Box<dyn Error>> {
+        let mut problems = Vec::new();
+        let mut storage = None;
+        let mut saved = None;
+        let mut settings = test_settings(options);
+        if !options.is_test() {
+            settings = Settings::default();
+            storage = Storage::for_user();
+            match &mut storage {
+                None => problems.push(Problem::NoFolder),
+                Some(storage) => {
+                    match storage.load_settings() {
+                        Loaded::Missing => {}
+                        Loaded::Ready(loaded) => settings = loaded,
+                        Loaded::Broken(broken) => {
+                            problems.push(Problem::SettingsUnreadable(broken));
+                        }
+                    }
+                    match storage.load_game() {
+                        Loaded::Missing => {}
+                        Loaded::Ready(state) => saved = Some(state),
+                        Loaded::Broken(broken) => problems.push(Problem::SaveUnreadable(broken)),
+                    }
+                }
+            }
+        }
+        settings.vsync &= options.vsync;
+        settings.fullscreen |= options.fullscreen;
+
+        let window = create_window(event_loop, settings.fullscreen, true)?;
+        let mut renderer = pollster::block_on(Renderer::new(
             window.clone(),
             event_loop.owned_display_handle(),
-            map,
-            options.vsync,
+            settings.vsync,
+            settings.quality(Level::Low),
         ))?;
-        let mut session = Session::new(map, spawn_point(map), options.pose);
-        if let Some(hour) = options.time {
-            session.start_at_hour(hour);
-        }
+        let auto = AutoQuality::new(first_level(renderer.device_type()));
+        renderer.set_quality(settings.quality(auto.level()));
+        let ui = Ui::new(Some(&window), renderer.max_texture_side());
+
+        let (start, purpose) = if options.is_test() {
+            (Start::Test, Purpose::Play)
+        } else {
+            (Start::Backdrop, Purpose::Backdrop)
+        };
+        let seed = match &saved {
+            Some(state) => state.world_seed,
+            None => options.seed.unwrap_or(DEFAULT_SEED),
+        };
         Ok(Self {
             window,
             renderer,
-            session,
+            ui,
+            options: options.clone(),
+            applied: settings.clone(),
+            settings,
+            auto,
+            storage,
+            saved,
+            problems,
+            screen: Screen::Loading(purpose),
+            start,
+            loader: Some(Loader::start(seed)),
+            world: None,
+            session: None,
+            feed: Feed::default(),
+            shapes: Shapes::default(),
+            commands: Vec::new(),
+            seed: random_seed().to_string(),
             mouse_look: false,
             last_frame: Instant::now(),
+            idle_seconds: 0.0,
             frame_times: FrameTimes::default(),
+            summary: None,
+            pacer: Pacer::default(),
+            waiting_since: None,
         })
     }
 
@@ -139,35 +422,339 @@ impl Running {
         self.mouse_look = on;
     }
 
+    /// Whether the mouse belongs to the game and not to a menu or panel.
+    fn mouse_is_for_game(&self) -> bool {
+        self.screen.is_playing() && !self.session.as_ref().is_some_and(Session::is_crafting)
+    }
+
+    fn act(&mut self, action: Action) {
+        let before = self.screen;
+        self.screen = before.after(action);
+        if self.screen == before {
+            return;
+        }
+        log::debug!("{before:?} -> {:?}", self.screen);
+        // Whatever was held or measured belongs to the last screen.
+        self.auto.interrupt();
+        if let Some(session) = &mut self.session {
+            session.release_keys();
+        }
+        // A test run may start in the background, where grabbing the cursor would be rude.
+        let grab = self.mouse_is_for_game() && self.start != Start::Test;
+        self.set_mouse_look(grab);
+        if matches!(before, Screen::Settings(_)) {
+            self.store_settings();
+        }
+    }
+
+    fn store_settings(&mut self) {
+        if let Some(storage) = &mut self.storage
+            && let Err(error) = storage.save_settings(&self.settings)
+        {
+            log::error!("cannot save the settings: {error}");
+            self.report_failed_save(&error);
+        }
+    }
+
+    fn report_failed_save(&mut self, error: &std::io::Error) {
+        self.problems
+            .retain(|problem| !matches!(problem, Problem::SaveFailed(_)));
+        self.problems.push(Problem::SaveFailed(error.to_string()));
+    }
+
+    /// Makes the current game the one that `Continue` goes back to.
+    fn save_game(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let start = Instant::now();
+        let state = session.state();
+        self.saved = Some(state.clone());
+        if let Some(storage) = &mut self.storage
+            && let Err(error) = storage.save_game(state)
+        {
+            log::error!("cannot save the game: {error}");
+            self.report_failed_save(&error);
+        }
+        log::info!("saving held up the frame for {:?}", start.elapsed());
+    }
+
+    /// Puts the saved game out of the way. `label` becomes part of its new name.
+    fn retire_save(&mut self, label: &str) {
+        self.saved = None;
+        if let Some(storage) = &mut self.storage
+            && let Err(error) = storage.retire_game(label)
+        {
+            log::error!("cannot rename the save: {error}");
+            self.report_failed_save(&error);
+        }
+    }
+
+    /// Saves what is worth saving before the program ends.
+    fn close(&mut self) {
+        if self.screen.has_unfinished_game() && self.start != Start::Test {
+            self.save_game();
+        }
+        if !self.options.is_test() {
+            self.store_settings();
+        }
+        if let Some(storage) = &mut self.storage
+            && let Err(error) = storage.finish()
+        {
+            log::error!("cannot save the game: {error}");
+        }
+    }
+
+    /// Leads to a game on the island of `seed`, which may have to be made first.
+    fn begin(&mut self, start: Start, seed: u32) {
+        self.problems.clear();
+        self.start = start;
+        self.act(Action::StartGame);
+        let ready = self
+            .world
+            .as_ref()
+            .is_some_and(|world| world.map.config().seed == seed);
+        if ready {
+            self.enter_world();
+        } else {
+            self.session = None;
+            self.loader = Some(Loader::start(seed));
+        }
+    }
+
+    /// Starts the game that was waiting for its island.
+    fn enter_world(&mut self) {
+        let Some(world) = &self.world else {
+            return;
+        };
+        let session = match (self.start, &self.saved) {
+            (Start::Saved, Some(state)) => Session::resume(state.clone()),
+            (Start::Test, _) => test_session(world, &self.options),
+            (Start::New | Start::Saved, _) => {
+                let mut session = Session::new(&world.map, &world.sites, None);
+                session.start_at_hour(FIRST_HOUR);
+                session
+            }
+            (Start::Backdrop, _) => {
+                let mut session = Session::new(&world.map, &world.sites, None);
+                session.start_at_hour(BACKDROP_HOUR);
+                session
+            }
+        };
+        self.session = Some(session);
+        self.feed = Feed::default();
+        self.act(Action::WorldReady);
+        // The time spent loading is not a frame.
+        self.last_frame = Instant::now();
+    }
+
+    fn check_loader(&mut self) -> Result<(), Box<dyn Error>> {
+        if !self.loader.as_ref().is_some_and(Loader::is_finished) {
+            return Ok(());
+        }
+        let Some(loader) = self.loader.take() else {
+            return Ok(());
+        };
+        match loader.finish() {
+            Ok(Generated { world, mesh }) => {
+                self.renderer.set_island(&world.map, mesh)?;
+                self.world = Some(world);
+                self.enter_world();
+            }
+            Err(reason) => {
+                log::error!("cannot make the island: {reason}");
+                self.problems.push(Problem::IslandFailed(reason));
+                self.act(Action::WorldFailed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the game for one frame and reacts to what happened in it.
+    fn advance(&mut self, elapsed: Duration) {
+        let (Some(session), Some(world)) = (&mut self.session, &self.world) else {
+            return;
+        };
+        if !self.screen.is_playing() {
+            // A paused game stands completely still, a backdrop moves.
+            if !self.screen.has_unfinished_game() {
+                self.idle_seconds += elapsed.min(Duration::from_millis(250)).as_secs_f64();
+            }
+            return;
+        }
+        session.advance(elapsed, &world.map);
+        self.feed.update(session.events(), elapsed.as_secs_f32());
+        let (mut morning, mut died, mut escaped) = (false, false, false);
+        for event in session.events() {
+            match event {
+                GameEvent::PhaseChanged { phase, .. } => morning |= *phase == DayPhase::Day,
+                GameEvent::PlayerDied => died = true,
+                GameEvent::Escaped => escaped = true,
+                _ => {}
+            }
+        }
+        if died {
+            self.act(Action::Died);
+        } else if escaped {
+            if self.start != Start::Test {
+                self.retire_save("finished");
+            }
+            self.act(Action::Escaped);
+        } else if morning && self.start != Start::Test {
+            self.save_game();
+        }
+    }
+
+    fn camera(&self) -> Camera {
+        let (Some(session), Some(world)) = (&self.session, &self.world) else {
+            return Camera::new(Vec3::ZERO, 0.0, 0.0);
+        };
+        let camera = match self.screen {
+            Screen::MainMenu | Screen::NewGame | Screen::Settings(Origin::MainMenu) => {
+                backdrop_camera(world, self.idle_seconds)
+            }
+            Screen::Loading(_)
+            | Screen::Playing
+            | Screen::Paused
+            | Screen::Settings(Origin::Paused)
+            | Screen::Dead
+            | Screen::Escaped => session.view(&world.map),
+        };
+        Camera {
+            fov: self.settings.field_of_view.to_radians(),
+            ..camera
+        }
+    }
+
     /// Advances the game and draws. Returns whether a frame was shown.
-    fn frame(&mut self, map: &Heightmap) -> Result<bool, Box<dyn Error>> {
+    fn frame(&mut self) -> Result<bool, Box<dyn Error>> {
         let now = Instant::now();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
-        self.session.advance(elapsed, map);
+        let held_back = self
+            .waiting_since
+            .take()
+            .map_or(Duration::ZERO, |since| now - since);
+        self.check_loader()?;
+        if let Some(Err(error)) = self.storage.as_mut().and_then(Storage::poll) {
+            log::error!("cannot save the game: {error}");
+            self.report_failed_save(&error);
+        }
+        self.advance(elapsed);
 
-        let Some(DrawStats {
-            triangles,
-            chunks,
-            shadow_triangles,
-        }) = self.renderer.render(
-            &self.session.view(map),
-            self.session.state(),
-            self.session.seconds(),
-        )?
-        else {
-            return Ok(false);
+        let camera = self.camera();
+        let playing = self.screen.is_playing();
+        let mut view = None;
+        let mut scene = None;
+        let ghost = match (&self.session, &self.world) {
+            (Some(session), Some(world)) if playing => session.ghost(&world.map),
+            _ => None,
         };
-        if let Some(times) = self.frame_times.record(elapsed) {
-            let line = format!(
-                "{:.0} FPS, {:.2} ms (p95 {:.2}, p99 {:.2}, max {:.2}), {triangles} triangles, \
-                 {chunks} chunks, {shadow_triangles} in shadow maps",
-                times.fps, times.mean_ms, times.p95_ms, times.p99_ms, times.max_ms,
-            );
-            let state = self.session.state();
+        if let (Some(session), Some(world)) = (&self.session, &self.world)
+            && !matches!(self.screen, Screen::Loading(_))
+        {
+            let map = &world.map;
+            let seconds = session.seconds() + self.idle_seconds;
+            let hands = self.screen.has_unfinished_game();
+            self.shapes
+                .collect(session, &camera, ghost.as_ref(), map, seconds, hands);
+            let state = session.state();
+            scene = Some(Scene {
+                camera: &camera,
+                state,
+                seconds,
+                shapes: &self.shapes,
+            });
+            view = Some(GameView {
+                session,
+                camera: &camera,
+                sites: &world.sites,
+                ghost: ghost.as_ref(),
+                aimed_building: if playing {
+                    aim::building(&camera, &state.buildings, map)
+                } else {
+                    None
+                },
+                feed: &self.feed,
+            });
+        }
+        let ui = self.ui.frame(
+            &self.window,
+            self.mouse_look,
+            Model {
+                screen: self.screen,
+                settings: &mut self.settings,
+                auto: self.auto.level(),
+                save: self.saved.as_ref().map(|state| SaveInfo {
+                    day: state.day_night.day,
+                    seed: state.world_seed,
+                }),
+                seed: &mut self.seed,
+                problems: &self.problems,
+                game: view,
+                frame_times: self.summary,
+                commands: &mut self.commands,
+            },
+        );
+        let shown = self.renderer.render(scene, &ui)?;
+        if let Some(Shown { stats, waited }) = shown {
+            // What the CPU did, without waiting for the display.
+            let cpu_ms = now.elapsed().saturating_sub(waited).as_secs_f32() * 1000.0;
+            if playing {
+                self.judge_speed(elapsed, held_back, cpu_ms);
+            }
+            if let Some(times) = self.frame_times.record(elapsed) {
+                self.summary = Some(times);
+                self.report(&times, &stats, cpu_ms);
+            }
+        }
+        self.apply_settings();
+        Ok(shown.is_some())
+    }
+
+    /// Lets automatic quality see how long this frame took.
+    fn judge_speed(&mut self, elapsed: Duration, held_back: Duration, cpu_ms: f32) {
+        if self.settings.preset != Preset::Auto {
+            return;
+        }
+        let cost = match self.renderer.gpu_ms() {
+            Some(gpu_ms) => FrameCost::Work(gpu_ms.max(cpu_ms)),
+            None => {
+                let interval = elapsed.saturating_sub(held_back);
+                FrameCost::Interval(interval.as_secs_f32() * 1000.0)
+            }
+        };
+        if let Some(level) = self.auto.record(elapsed.as_secs_f32(), cost) {
+            self.renderer.set_quality(self.settings.quality(level));
+        }
+    }
+
+    fn report(&self, times: &Summary, stats: &crate::render::DrawStats, cpu_ms: f32) {
+        let gpu = match self.renderer.gpu_ms() {
+            Some(ms) => format!("{ms:.2}"),
+            None => "?".into(),
+        };
+        let mut line = format!(
+            "{:.0} FPS, {:.2} ms (p95 {:.2}, p99 {:.2}, max {:.2}), CPU {cpu_ms:.2}, GPU {gpu}, \
+             {:?}",
+            times.fps,
+            times.mean_ms,
+            times.p95_ms,
+            times.p99_ms,
+            times.max_ms,
+            self.settings.quality(self.auto.level()),
+        );
+        if self.screen.is_playing()
+            && let Some(session) = &self.session
+        {
+            let state = session.state();
             let position = state.player.position;
-            let line = format!(
-                "{line}, player at {:.1} {:.1} {:.1}, day {} {:?} {:.0}%",
+            line += &format!(
+                ", {} triangles, {} chunks, {} in shadow maps, player at {:.1} {:.1} {:.1}, \
+                 day {} {:?} {:.0}%",
+                stats.triangles,
+                stats.chunks,
+                stats.shadow_triangles,
                 position.x,
                 position.y,
                 position.z,
@@ -175,11 +762,128 @@ impl Running {
                 state.day_night.phase,
                 state.day_night.progress() * 100.0,
             );
-            self.window.set_title(&format!("Survivor - {line}"));
-            log::info!("{line}");
         }
-        Ok(true)
+        if self.options.is_test() {
+            self.window.set_title(&format!("Survivor - {line}"));
+        }
+        log::info!("{line}");
     }
+
+    /// Puts changed settings into effect.
+    fn apply_settings(&mut self) {
+        if self.settings == self.applied {
+            return;
+        }
+        let before = mem::replace(&mut self.applied, self.settings.clone());
+        let now = &self.settings;
+        self.renderer.set_quality(now.quality(self.auto.level()));
+        if before.vsync != now.vsync {
+            self.renderer.set_vsync(now.vsync);
+        }
+        if before.fullscreen != now.fullscreen {
+            let mode = now.fullscreen.then_some(Fullscreen::Borderless(None));
+            self.window.set_fullscreen(mode);
+        }
+        self.auto.interrupt();
+    }
+
+    /// Carries out what was chosen in the menus. Returns whether to go on.
+    fn run_commands(&mut self) -> bool {
+        // Taken out for the loop, because carrying out a command borrows the rest.
+        let mut commands = mem::take(&mut self.commands);
+        let mut go_on = true;
+        for command in commands.drain(..) {
+            match command {
+                Command::Screen(action) => self.act(action),
+                Command::Continue => {
+                    if let Some(state) = &self.saved {
+                        let seed = state.world_seed;
+                        self.begin(Start::Saved, seed);
+                    }
+                }
+                Command::StartNew(seed) => {
+                    self.begin(Start::New, seed);
+                    self.retire_save("previous");
+                }
+                Command::RandomSeed => self.seed = random_seed().to_string(),
+                Command::SaveAndLeave => {
+                    if self.start != Start::Test {
+                        self.save_game();
+                    }
+                    self.act(Action::ToMainMenu);
+                }
+                Command::Quit => go_on = false,
+                Command::Craft(tool, tier) => {
+                    if let Some(session) = &mut self.session {
+                        session.craft(tool, tier);
+                    }
+                }
+                Command::CloseCrafting => self.close_crafting(),
+            }
+        }
+        self.commands = commands;
+        go_on
+    }
+
+    fn close_crafting(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.close_crafting();
+        }
+        self.set_mouse_look(self.mouse_is_for_game());
+    }
+
+    fn key(&mut self, key: KeyCode, pressed: bool, fresh: bool) {
+        let crafting = self.session.as_ref().is_some_and(Session::is_crafting);
+        if key == KeyCode::Escape {
+            if pressed && fresh {
+                if self.screen.is_playing() && crafting {
+                    self.close_crafting();
+                } else {
+                    self.act(Action::Back);
+                }
+            }
+            return;
+        }
+        let (Some(session), Some(world), true) =
+            (&mut self.session, &self.world, self.screen.is_playing())
+        else {
+            return;
+        };
+        if key == KeyCode::F1 && pressed && fresh {
+            session.toggle_fly(&world.map);
+        } else {
+            session.key(key, pressed, fresh);
+        }
+        if session.is_crafting() != crafting {
+            self.set_mouse_look(self.mouse_is_for_game());
+        }
+    }
+
+    fn lose_focus(&mut self) {
+        // Key releases go to another window from here on.
+        if let Some(session) = &mut self.session {
+            session.release_keys();
+        }
+        self.set_mouse_look(false);
+        // Test runs go on in the background, so that they can be measured there.
+        if self.start != Start::Test {
+            self.act(Action::LostFocus);
+        }
+    }
+
+    fn click(&mut self) {
+        let captured = self.mouse_look;
+        let clicked = self.session.as_mut().map(|session| session.click(captured));
+        if clicked == Some(Click::CaptureCursor) {
+            self.set_mouse_look(true);
+        }
+    }
+}
+
+/// A seed from the random numbers that hash maps use.
+fn random_seed() -> u32 {
+    // Small enough to be typed from memory.
+    (RandomState::new().hash_one(0) % 1_000_000) as u32
 }
 
 impl ApplicationHandler for App {
@@ -191,28 +895,45 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let (StartCause::ResumeTimeReached { .. }, Some(running)) = (cause, &self.running) {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            running.window.request_redraw();
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(running) = &mut self.running else {
             return;
         };
+        let for_game = match &event {
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
+                running.mouse_is_for_game()
+            }
+            WindowEvent::KeyboardInput { .. } => running.screen.is_playing(),
+            _ => false,
+        };
+        if !for_game {
+            let window = running.window.clone();
+            running.ui.on_event(&window, &event);
+        }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                running.close();
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 running.renderer.resize(size);
                 // Time spent minimized is not a frame.
                 running.last_frame = Instant::now();
                 running.window.request_redraw();
             }
-            WindowEvent::Focused(false) => {
-                // Key releases go to another window from here on.
-                running.session.release_keys();
-                running.set_mouse_look(false);
-            }
+            WindowEvent::Focused(false) => running.lose_focus(),
             WindowEvent::MouseInput {
-                state: ElementState::Pressed,
+                state,
                 button: MouseButton::Left,
                 ..
-            } => running.set_mouse_look(true),
+            } if state.is_pressed() && for_game => running.click(),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -224,23 +945,33 @@ impl ApplicationHandler for App {
                 is_synthetic,
                 ..
             } => {
-                let pressed = state.is_pressed();
                 // Synthetic presses report keys that were down before the window got focus.
                 let fresh = !repeat && !is_synthetic;
-                match key {
-                    KeyCode::Escape => running.set_mouse_look(false),
-                    KeyCode::F1 if pressed && fresh => running.session.toggle_fly(&self.map),
-                    _ => running.session.key(key, pressed, fresh),
-                }
+                running.key(key, state.is_pressed(), fresh);
             }
-            WindowEvent::RedrawRequested => match running.frame(&self.map) {
+            WindowEvent::RedrawRequested => match running.frame() {
                 Ok(shown) => {
                     if shown && let Some(started) = self.loading_since.take() {
                         log::info!("first frame after {} ms", started.elapsed().as_millis());
                     }
+                    if !running.run_commands() {
+                        running.close();
+                        event_loop.exit();
+                        return;
+                    }
                     // A minimized window has nothing to draw; `Resized` restarts the loop.
-                    if !running.renderer.is_minimized() {
-                        running.window.request_redraw();
+                    if running.renderer.is_minimized() {
+                        return;
+                    }
+                    let now = Instant::now();
+                    let playing = running.screen.is_playing();
+                    let limit = effective_limit(running.settings.fps_limit, playing);
+                    match running.pacer.after_frame(now, limit) {
+                        Some(next) => {
+                            running.waiting_since = Some(now);
+                            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+                        }
+                        None => running.window.request_redraw(),
                     }
                 }
                 Err(error) => self.fail(event_loop, error),
@@ -250,10 +981,13 @@ impl ApplicationHandler for App {
     }
 
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
-        if let (Some(running), DeviceEvent::MouseMotion { delta }) = (&mut self.running, event)
+        if let (Some(running), DeviceEvent::MouseMotion { delta: (x, y) }) =
+            (&mut self.running, event)
             && running.mouse_look
+            && let Some(session) = &mut running.session
         {
-            running.session.look(delta);
+            let speed = f64::from(running.settings.mouse_sensitivity);
+            session.look((x * speed, y * speed));
         }
     }
 }

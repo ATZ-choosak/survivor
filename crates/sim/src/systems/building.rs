@@ -9,6 +9,41 @@ use crate::{
     },
 };
 
+impl GameState {
+    /// Whether the player could place this building now, and if not, why.
+    pub fn can_build(
+        &self,
+        kind: BuildingKind,
+        cell: GridCell,
+        ground: &impl Ground,
+    ) -> Result<(), Rejection> {
+        let player = self.player.position.xz();
+        if cell.centre().distance(player) > config::BUILD_RANGE {
+            return Err(Rejection::OutOfReach);
+        }
+        if !is_buildable(cell, ground) {
+            return Err(Rejection::BadGround);
+        }
+        let spec = kind.spec();
+        let in_the_way = |at: Vec2| cell.distance(at) < config::BODY_RADIUS;
+        let taken = self.buildings.iter().any(|b| b.cell == cell)
+            || in_the_way(self.shipyard.position.xz())
+            || spec.solid_height.is_some()
+                && (in_the_way(player)
+                    || self.enemies.iter().any(|e| in_the_way(e.position.xz()))
+                    || (self.bosses.iter())
+                        .filter(|boss| boss.state != BossState::Defeated)
+                        .any(|boss| cell.distance(boss.position.xz()) < config::BOSS_RADIUS));
+        if taken {
+            return Err(Rejection::Occupied);
+        }
+        if !self.player.inventory.can_afford(spec.cost) {
+            return Err(Rejection::NotEnoughResources);
+        }
+        Ok(())
+    }
+}
+
 pub fn build(
     state: &mut GameState,
     kind: BuildingKind,
@@ -17,27 +52,8 @@ pub fn build(
     ground: &impl Ground,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), Rejection> {
-    let centre = cell.centre();
-    let player = state.player.position.xz();
-    if centre.distance(player) > config::BUILD_RANGE {
-        return Err(Rejection::OutOfReach);
-    }
-    if !is_buildable(cell, ground) {
-        return Err(Rejection::BadGround);
-    }
+    state.can_build(kind, cell, ground)?;
     let spec = kind.spec();
-    let in_the_way = |at: Vec2| cell.distance(at) < config::BODY_RADIUS;
-    let taken = state.buildings.iter().any(|b| b.cell == cell)
-        || in_the_way(state.shipyard.position.xz())
-        || spec.solid_height.is_some()
-            && (in_the_way(player)
-                || state.enemies.iter().any(|e| in_the_way(e.position.xz()))
-                || (state.bosses.iter())
-                    .filter(|boss| boss.state != BossState::Defeated)
-                    .any(|boss| cell.distance(boss.position.xz()) < config::BOSS_RADIUS));
-    if taken {
-        return Err(Rejection::Occupied);
-    }
     if !state.player.inventory.pay(spec.cost) {
         return Err(Rejection::NotEnoughResources);
     }

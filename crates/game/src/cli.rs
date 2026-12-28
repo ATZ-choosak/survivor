@@ -4,48 +4,96 @@ use std::path::PathBuf;
 
 use glam::Vec3;
 
-use crate::camera::Camera;
+use crate::{
+    camera::Camera,
+    scenes::Scene,
+    settings::{Level, Preset},
+};
 
 const USAGE: &str = "\
 options:
+  --no-vsync            present frames as fast as possible
+  --fullscreen          borderless window covering the screen
+
+for testing; any of these skips the menu, uses default settings, and neither reads nor writes
+files:
   --seed N              island to generate (default 1)
   --pose X,Y,Z,YAW,PITCH  start with the fly camera there, in metres and degrees;
                           yaw 0 looks along -Z, positive turns right
   --time HOUR           start at this time of day from 0 to 24 (default 6, sunrise);
                           the sun sets at 18
-  --no-vsync            present frames as fast as possible
-  --fullscreen          borderless window covering the screen
-  --capture FILE.bmp    save one 1920x1080 frame and exit";
+  --quality NAME        auto, low, medium, high (default) or ultra
+  --scene NAME          set up a situation: enemies, build, build-blocked, pickups, swipe,
+                          charge, slam, stagger, departure or drowning
+  --capture FILE.bmp    save one 1920x1080 frame and exit
+  --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,
+                          craft, pause, dead or escaped";
+
+/// The UI to draw over a capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StillScreen {
+    Loading,
+    Menu,
+    New,
+    Settings,
+    Hud,
+    Craft,
+    Pause,
+    Dead,
+    Escaped,
+}
+
+impl StillScreen {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "loading" => Self::Loading,
+            "menu" => Self::Menu,
+            "new" => Self::New,
+            "settings" => Self::Settings,
+            "hud" => Self::Hud,
+            "craft" => Self::Craft,
+            "pause" => Self::Pause,
+            "dead" => Self::Dead,
+            "escaped" => Self::Escaped,
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
-    pub seed: u32,
+    pub seed: Option<u32>,
     pub pose: Option<Camera>,
     /// Hour on a 24-hour clock.
     pub time: Option<f32>,
+    pub quality: Option<Preset>,
+    pub scene: Option<Scene>,
     pub vsync: bool,
     pub fullscreen: bool,
     pub capture: Option<PathBuf>,
+    pub screen: Option<StillScreen>,
 }
 
 impl Options {
     pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut options = Self {
-            seed: 1,
+            seed: None,
             pose: None,
             time: None,
+            quality: None,
+            scene: None,
             vsync: true,
             fullscreen: false,
             capture: None,
+            screen: None,
         };
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value\n{USAGE}"));
             match arg.as_str() {
                 "--seed" => {
                     let text = value()?;
-                    options.seed = text
-                        .parse()
-                        .map_err(|_| format!("bad seed '{text}'\n{USAGE}"))?;
+                    let seed = text.parse();
+                    options.seed = Some(seed.map_err(|_| format!("bad seed '{text}'\n{USAGE}"))?);
                 }
                 "--pose" => {
                     let text = value()?;
@@ -57,14 +105,55 @@ impl Options {
                     let hour = text.parse().ok().filter(|h| (0.0..=24.0).contains(h));
                     options.time = Some(hour.ok_or(format!("bad time '{text}'\n{USAGE}"))?);
                 }
+                "--quality" => {
+                    let text = value()?;
+                    let preset = parse_preset(&text);
+                    options.quality =
+                        Some(preset.ok_or(format!("unknown quality '{text}'\n{USAGE}"))?);
+                }
+                "--scene" => {
+                    let text = value()?;
+                    let scene = Scene::ALL.into_iter().find(|scene| scene.name() == text);
+                    options.scene = Some(scene.ok_or(format!("unknown scene '{text}'\n{USAGE}"))?);
+                }
+                "--screen" => {
+                    let text = value()?;
+                    let screen = StillScreen::parse(&text);
+                    options.screen =
+                        Some(screen.ok_or(format!("unknown screen '{text}'\n{USAGE}"))?);
+                }
                 "--no-vsync" => options.vsync = false,
                 "--fullscreen" => options.fullscreen = true,
                 "--capture" => options.capture = Some(value()?.into()),
                 _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
             }
         }
+        if options.screen.is_some() && options.capture.is_none() {
+            return Err(format!("--screen only works with --capture\n{USAGE}"));
+        }
         Ok(options)
     }
+
+    /// Whether this run is a test, which must not touch the files of the player.
+    pub fn is_test(&self) -> bool {
+        self.seed.is_some()
+            || self.pose.is_some()
+            || self.time.is_some()
+            || self.quality.is_some()
+            || self.scene.is_some()
+            || self.capture.is_some()
+    }
+}
+
+fn parse_preset(name: &str) -> Option<Preset> {
+    Some(match name {
+        "auto" => Preset::Auto,
+        "low" => Preset::Fixed(Level::Low),
+        "medium" => Preset::Fixed(Level::Medium),
+        "high" => Preset::Fixed(Level::High),
+        "ultra" => Preset::Fixed(Level::Ultra),
+        _ => return None,
+    })
 }
 
 fn parse_pose(text: &str) -> Option<Camera> {
@@ -89,8 +178,10 @@ mod tests {
     #[test]
     fn options_are_read() {
         let defaults = parse(&[]).unwrap();
-        assert_eq!((defaults.seed, defaults.vsync), (1, true));
+        assert_eq!((defaults.seed, defaults.vsync), (None, true));
         assert_eq!(defaults.time, None);
+        assert!(!defaults.is_test());
+        assert!(!parse(&["--no-vsync", "--fullscreen"]).unwrap().is_test());
 
         let options = parse(&[
             "--seed",
@@ -102,9 +193,19 @@ mod tests {
             "--no-vsync",
             "--capture",
             "a.bmp",
+            "--screen",
+            "hud",
+            "--scene",
+            "slam",
+            "--quality",
+            "low",
         ])
         .unwrap();
-        assert_eq!((options.seed, options.vsync), (7, false));
+        assert!(options.is_test());
+        assert_eq!((options.seed, options.vsync), (Some(7), false));
+        assert_eq!(options.screen, Some(StillScreen::Hud));
+        assert_eq!(options.scene, Some(Scene::Slam));
+        assert_eq!(options.quality, Some(Preset::Fixed(Level::Low)));
         assert_eq!(options.capture, Some("a.bmp".into()));
         assert_eq!(options.time, Some(18.5));
         let camera = options.pose.unwrap();
@@ -123,6 +224,10 @@ mod tests {
             &["--pose", "1,2,NaN,4,5"],
             &["--time", "24.5"],
             &["--time", "NaN"],
+            &["--quality", "best"],
+            &["--scene", "party"],
+            &["--screen", "hud"],
+            &["--screen", "tv", "--capture", "a.bmp"],
         ] {
             assert!(parse(args).is_err(), "{args:?}");
         }

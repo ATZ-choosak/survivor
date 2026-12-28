@@ -2,7 +2,7 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4, Vec4Swizzles, camera::rh};
 
-const VERTICAL_FOV: f32 = 60f32.to_radians();
+const DEFAULT_FOV: f32 = 60f32.to_radians();
 const NEAR: f32 = 0.1;
 /// Straight up or down has no defined heading, so pitch stops just short of it.
 const MAX_PITCH: f32 = 89f32.to_radians();
@@ -18,6 +18,8 @@ pub struct Camera {
     pub yaw: f32,
     /// Radians above the horizon.
     pub pitch: f32,
+    /// Vertical field of view in radians.
+    pub fov: f32,
 }
 
 impl Camera {
@@ -26,6 +28,7 @@ impl Camera {
             position,
             yaw,
             pitch: pitch.clamp(-MAX_PITCH, MAX_PITCH),
+            fov: DEFAULT_FOV,
         }
     }
 
@@ -44,11 +47,9 @@ impl Camera {
     /// Turns by a raw mouse delta. The delta already covers the time since the last event, so
     /// it must not be scaled by frame time.
     pub fn look(&mut self, (dx, dy): (f64, f64)) {
-        *self = Self::new(
-            self.position,
-            self.yaw + dx as f32 * RADIANS_PER_MOUSE_COUNT,
-            self.pitch - dy as f32 * RADIANS_PER_MOUSE_COUNT,
-        );
+        self.yaw += dx as f32 * RADIANS_PER_MOUSE_COUNT;
+        let pitch = self.pitch - dy as f32 * RADIANS_PER_MOUSE_COUNT;
+        self.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
     }
 
     /// Flies for `dt` seconds. `movement` is right and forward along the view, `vertical` is up.
@@ -62,7 +63,7 @@ impl Camera {
 
     /// World to clip space with reverse-Z: depth 1 at the near plane, 0 at infinity.
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
-        rh::proj::directx::perspective_infinite_reverse(VERTICAL_FOV, aspect, NEAR)
+        rh::proj::directx::perspective_infinite_reverse(self.fov, aspect, NEAR)
             * rh::view::look_to_mat4(self.position, self.forward(), Vec3::Y)
     }
 
@@ -71,24 +72,24 @@ impl Camera {
     pub fn rays(&self, aspect: f32) -> [Vec3; 3] {
         let forward = self.forward();
         let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
-        let half_height = (VERTICAL_FOV / 2.0).tan();
+        let half_height = (self.fov / 2.0).tan();
         [
             right * half_height * aspect,
             right.cross(forward) * half_height,
             forward,
         ]
     }
-}
 
-/// Smallest sphere centred on the view axis that contains the view from the camera up to `reach`
-/// metres ahead. Returns the distance of its centre from the camera, and its radius.
-pub fn view_sphere(aspect: f32, reach: f32) -> (f32, f32) {
-    // Distance of a screen corner from the view axis, per metre ahead.
-    let spread = (VERTICAL_FOV / 2.0).tan() * aspect.hypot(1.0);
-    // Equally far from the camera and the far corners, unless the view is so wide that the far
-    // corners alone decide.
-    let center = (reach * (1.0 + spread * spread) / 2.0).min(reach);
-    (center, (reach - center).hypot(reach * spread))
+    /// Smallest sphere centred on the view axis that contains the view from the camera up to
+    /// `reach` metres ahead. Returns the distance of its centre from the camera, and its radius.
+    pub fn view_sphere(&self, aspect: f32, reach: f32) -> (f32, f32) {
+        // Distance of a screen corner from the view axis, per metre ahead.
+        let spread = (self.fov / 2.0).tan() * aspect.hypot(1.0);
+        // Equally far from the camera and the far corners, unless the view is so wide that the
+        // far corners alone decide.
+        let center = (reach * (1.0 + spread * spread) / 2.0).min(reach);
+        (center, (reach - center).hypot(reach * spread))
+    }
 }
 
 /// The side and near planes of a view; an infinite projection has no far plane.
@@ -159,8 +160,8 @@ mod tests {
     #[test]
     fn view_sphere_contains_the_view() {
         for aspect in [0.4, 1.0, ASPECT, 3.5] {
-            let (center, radius) = view_sphere(aspect, 100.0);
             let camera = Camera::new(Vec3::ZERO, 0.0, 0.0);
+            let (center, radius) = camera.view_sphere(aspect, 100.0);
             let [right, up, forward] = camera.rays(aspect);
             let corner = (forward + right + up) * 100.0;
             for point in [Vec3::ZERO, forward * 100.0, corner] {

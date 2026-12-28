@@ -3,16 +3,21 @@
 use std::time::Duration;
 
 use glam::Vec3;
-use sim::{BossKind, GameEvent, GameState, PlayerInput, config::TICK_SECONDS};
+use sim::{
+    BuildingKind, EntityId, GameEvent, GameState, GridCell, PlayerCommand, PlayerInput, Rejection,
+    ToolKind, ToolTier, config::TICK_SECONDS,
+};
 use winit::keyboard::KeyCode;
-use worldgen::{Heightmap, SEA_LEVEL};
+use worldgen::Heightmap;
 
 use crate::{
+    aim,
     camera::Camera,
     clock::{MAX_FRAME, TickClock},
     collision::Terrain,
-    input::Controls,
+    input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
+    world::Sites,
 };
 
 /// Height of the eyes above the feet.
@@ -24,42 +29,115 @@ pub struct Session {
     state: GameState,
     clock: TickClock,
     controls: Controls,
-    /// Player position one tick before the current state.
-    previous_position: Vec3,
+    previous: Previous,
     /// Where the player looks; its position is unused. Follows the mouse every frame, while the
     /// simulation gets the heading once per tick.
     look: Camera,
     /// Debug camera. While it is set, the player stands still.
     fly: Option<Camera>,
     seconds: f64,
-    /// Reused between frames.
+    /// What happened in the last [`Session::advance`]; reused between frames.
     events: Vec<GameEvent>,
+    build: Option<BuildMode>,
+    /// Whether the crafting panel is open.
+    crafting: bool,
+    /// Waits for the next tick.
+    command: Option<PlayerCommand>,
+}
+
+/// The building that a click places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildMode {
+    pub kind: BuildingKind,
+    /// Quarter turns.
+    pub rotation: u8,
+}
+
+/// Where a click would place a building right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ghost {
+    pub kind: BuildingKind,
+    pub rotation: u8,
+    pub cell: GridCell,
+    pub allowed: Result<(), Rejection>,
+}
+
+/// Positions one tick before the current state. Reuses its memory.
+struct Previous {
+    player: Vec3,
+    enemies: Vec<(EntityId, Vec3)>,
+    /// In the order of `GameState::bosses`.
+    bosses: Vec<Vec3>,
+}
+
+impl Previous {
+    fn new(state: &GameState) -> Self {
+        let mut previous = Self {
+            player: Vec3::ZERO,
+            enemies: Vec::with_capacity(sim::config::WAVE_MAX as usize),
+            bosses: Vec::with_capacity(state.bosses.len()),
+        };
+        previous.update(state);
+        previous
+    }
+
+    fn update(&mut self, state: &GameState) {
+        self.player = state.player.position;
+        self.enemies.clear();
+        self.enemies
+            .extend(state.enemies.iter().map(|enemy| (enemy.id, enemy.position)));
+        self.bosses.clear();
+        self.bosses
+            .extend(state.bosses.iter().map(|boss| boss.position));
+    }
 }
 
 impl Session {
-    /// Starts at `spawn`, facing the middle of the island. With `fly` the view starts
+    /// Starts a new game, facing the middle of the island. With `fly` the view starts
     /// at that debug camera instead.
-    pub fn new(map: &Heightmap, spawn: Vec3, fly: Option<Camera>) -> Self {
-        let state = GameState::new(
-            map.config().seed,
-            spawn,
-            placeholder_ship_position(map, spawn),
-            |kind| placeholder_boss_position(map, spawn, kind),
-        );
+    pub fn new(map: &Heightmap, sites: &Sites, fly: Option<Camera>) -> Self {
+        let mut state = GameState::new(map.config().seed, sites.spawn, sites.ship, |kind| {
+            sites.boss(kind)
+        });
+        state.scatter_resources(&Terrain(map));
         Self {
-            previous_position: state.player.position,
+            look: Camera::facing(sites.spawn, Vec3::ZERO),
+            fly,
+            ..Self::resume(state)
+        }
+    }
+
+    /// Goes on with a saved game. Its terrain must be the island of `world_seed`.
+    pub fn resume(state: GameState) -> Self {
+        Self {
+            previous: Previous::new(&state),
+            seconds: seconds_played(&state),
+            // `sim` measures the heading to the left, the camera to the right.
+            look: Camera::new(Vec3::ZERO, -state.player.yaw, 0.0),
             state,
             clock: TickClock::default(),
             controls: Controls::default(),
-            look: Camera::facing(spawn, Vec3::ZERO),
-            fly,
-            seconds: 0.0,
+            fly: None,
             events: Vec::new(),
+            build: None,
+            crafting: false,
+            command: None,
         }
     }
 
     pub fn state(&self) -> &GameState {
         &self.state
+    }
+
+    /// Changes the game past its rules, to set up a situation for a capture or a test.
+    pub fn arrange(&mut self, change: impl FnOnce(&mut GameState, &mut Camera)) {
+        change(&mut self.state, &mut self.look);
+        self.previous.update(&self.state);
+    }
+
+    /// What happened in the last [`Self::advance`].
+    pub fn events(&self) -> &[GameEvent] {
+        &self.events
     }
 
     /// See [`start_at_hour`].
@@ -77,6 +155,56 @@ impl Session {
     /// See [`Controls::set`].
     pub fn key(&mut self, key: KeyCode, pressed: bool, fresh: bool) {
         self.controls.set(key, pressed, fresh);
+        if pressed
+            && fresh
+            && self.fly.is_none()
+            && let Some(hotkey) = Hotkey::of(key)
+        {
+            self.hotkey(hotkey);
+        }
+    }
+
+    fn hotkey(&mut self, hotkey: Hotkey) {
+        match hotkey {
+            Hotkey::BuildMode => {
+                self.build = match self.build {
+                    Some(_) => None,
+                    None => Some(BuildMode {
+                        kind: BuildingKind::Fence,
+                        rotation: 0,
+                    }),
+                }
+            }
+            Hotkey::Choose(kind) => {
+                if let Some(build) = &mut self.build {
+                    build.kind = kind;
+                }
+            }
+            Hotkey::Rotate => {
+                if let Some(build) = &mut self.build {
+                    build.rotation = (build.rotation + 1) % 4;
+                }
+            }
+            Hotkey::Crafting => self.crafting = !self.crafting,
+        }
+    }
+
+    /// See [`Controls::click`]. The click attacks, or builds in build mode.
+    pub fn click(&mut self, cursor_captured: bool) -> Click {
+        self.controls.click(cursor_captured)
+    }
+
+    pub fn is_crafting(&self) -> bool {
+        self.crafting
+    }
+
+    pub fn close_crafting(&mut self) {
+        self.crafting = false;
+    }
+
+    /// Crafts at the next tick.
+    pub fn craft(&mut self, tool: ToolKind, tier: ToolTier) {
+        self.command = Some(PlayerCommand::Craft { tool, tier });
     }
 
     /// Forgets held keys and unused presses, because their releases will not be seen.
@@ -110,23 +238,60 @@ impl Session {
             );
         }
         self.seconds += frame.min(MAX_FRAME).as_secs_f64();
+        self.events.clear();
         for _ in 0..self.clock.advance(frame) {
-            // `sim` measures the heading to the left, the camera to the right.
-            let yaw = -self.look.yaw;
-            let input = if self.fly.is_some() {
-                PlayerInput {
-                    yaw,
-                    ..Default::default()
-                }
-            } else {
-                self.controls.take_input(yaw)
-            };
-            self.previous_position = self.state.player.position;
+            let input = self.input(map);
+            self.previous.update(&self.state);
             self.state.step(&input, &Terrain(map), &mut self.events);
         }
-        for event in self.events.drain(..) {
-            log::info!("{event:?}");
+        for event in &self.events {
+            match event {
+                GameEvent::Damaged { .. } => log::debug!("{event:?}"),
+                _ => log::info!("{event:?}"),
+            }
         }
+    }
+
+    /// The input of the next tick.
+    fn input(&mut self, map: &Heightmap) -> PlayerInput {
+        // `sim` measures the heading to the left, the camera to the right.
+        let yaw = -self.look.yaw;
+        if self.fly.is_some() {
+            return PlayerInput {
+                yaw,
+                ..Default::default()
+            };
+        }
+        let repair = self.controls.repair();
+        let mut input = self.controls.take_input(yaw);
+        input.command = self.command.take();
+        if let Some(build) = self.build {
+            let clicked = std::mem::take(&mut input.attack);
+            if clicked && input.command.is_none() {
+                input.command = Some(PlayerCommand::Build {
+                    kind: build.kind,
+                    cell: aim::cell(&self.view(map), map),
+                    rotation: build.rotation,
+                });
+            }
+        }
+        if repair && input.command.is_none() {
+            input.command = aim::building(&self.view(map), &self.state.buildings, map)
+                .map(|building| PlayerCommand::Repair(building.id));
+        }
+        input
+    }
+
+    /// The building to preview, in build mode.
+    pub fn ghost(&self, map: &Heightmap) -> Option<Ghost> {
+        let BuildMode { kind, rotation } = self.build?;
+        let cell = aim::cell(&self.view(map), map);
+        Some(Ghost {
+            kind,
+            rotation,
+            cell,
+            allowed: self.state.can_build(kind, cell, &Terrain(map)),
+        })
     }
 
     /// The camera to draw from now: the fly camera, or the player's eyes between two ticks.
@@ -135,7 +300,8 @@ impl Session {
             return camera;
         }
         let feet = self
-            .previous_position
+            .previous
+            .player
             .lerp(self.state.player.position, self.clock.fraction());
         let lowest = map.height_at(feet.x, feet.z) + MIN_EYE_CLEARANCE;
         Camera {
@@ -143,39 +309,27 @@ impl Session {
             ..self.look
         }
     }
+
+    pub fn is_flying(&self) -> bool {
+        self.fly.is_some()
+    }
+
+    /// Where an enemy is now, between two ticks.
+    pub fn enemy_position(&self, enemy: &sim::Enemy) -> Vec3 {
+        let previous = self.previous.enemies.iter().find(|(id, _)| *id == enemy.id);
+        previous.map_or(enemy.position, |(_, before)| {
+            before.lerp(enemy.position, self.clock.fraction())
+        })
+    }
+
+    /// Where the boss at `index` in `GameState::bosses` is now, between two ticks.
+    pub fn boss_position(&self, index: usize) -> Vec3 {
+        self.previous.bosses[index].lerp(self.state.bosses[index].position, self.clock.fraction())
+    }
 }
 
 fn seconds_played(state: &GameState) -> f64 {
     state.tick as f64 * f64::from(TICK_SECONDS)
-}
-
-/// Where a new game starts. Scans the whole map, so call it at load time only.
-pub fn spawn_point(map: &Heightmap) -> Vec3 {
-    map.find_spawn_point()
-        .unwrap_or_else(|| {
-            log::warn!("this island has no spawn point, starting at its centre");
-            [0.0, map.height_at(0.0, 0.0), 0.0]
-        })
-        .into()
-}
-
-/// Placeholder until ships have a real place: a few metres from the player.
-fn placeholder_ship_position(map: &Heightmap, spawn: Vec3) -> Vec3 {
-    on_ground(map, spawn + Vec3::new(8.0, 0.0, 0.0))
-}
-
-/// Placeholder until zones exist: on the way from the spawn point to the middle of the island.
-fn placeholder_boss_position(map: &Heightmap, spawn: Vec3, kind: BossKind) -> Vec3 {
-    let way = match kind {
-        BossKind::WreckWarden => 0.4,
-        BossKind::CoralGolem => 0.7,
-        BossKind::IslandLord => 1.0,
-    };
-    on_ground(map, spawn.lerp(Vec3::ZERO, way))
-}
-
-fn on_ground(map: &Heightmap, at: Vec3) -> Vec3 {
-    at.with_y(map.height_at(at.x, at.z).max(SEA_LEVEL))
 }
 
 #[cfg(test)]
@@ -184,7 +338,10 @@ mod tests {
     use std::sync::LazyLock;
 
     use glam::Vec2;
-    use sim::config::{SPRINT_SPEED, WALK_SPEED};
+    use sim::{
+        DayPhase, PlayerAction, ResourceKind, RunState,
+        config::{SPRINT_SPEED, WALK_SPEED},
+    };
     use worldgen::WorldConfig;
 
     const SECONDS: u64 = 8;
@@ -194,11 +351,11 @@ mod tests {
         [1, 2, 3].map(|seed| Heightmap::generate(&WorldConfig::with_seed(seed)).unwrap())
     });
 
-    static SPAWNS: LazyLock<[Vec3; 3]> =
-        LazyLock::new(|| [0, 1, 2].map(|i| spawn_point(&ISLANDS[i])));
+    static SITES: LazyLock<[Sites; 3]> =
+        LazyLock::new(|| [0, 1, 2].map(|i| Sites::find(&ISLANDS[i])));
 
     fn start(map: &Heightmap, yaw: f32) -> Session {
-        let mut session = Session::new(map, SPAWNS[map.config().seed as usize - 1], None);
+        let mut session = Session::new(map, &SITES[map.config().seed as usize - 1], None);
         session.look.yaw = yaw;
         session
     }
@@ -422,14 +579,143 @@ mod tests {
     }
 
     #[test]
-    fn placeholders_stand_on_dry_land() {
-        for map in ISLANDS.iter() {
-            let seed = map.config().seed;
-            let state = start(map, 0.0).state;
-            let bosses = state.bosses.iter().map(|boss| boss.position);
-            for at in bosses.chain([state.shipyard.position]) {
-                assert_eq!(at.y, map.height_at(at.x, at.z), "seed {seed}: {at}");
+    fn a_click_attacks_once_or_builds() {
+        let map = &ISLANDS[0];
+        let mut session = start(map, 0.0);
+        session.advance(Duration::from_millis(125), map);
+        assert_eq!(session.click(false), Click::CaptureCursor);
+        session.advance(Duration::from_millis(50), map);
+        assert_eq!(session.state.player.action, PlayerAction::Free);
+
+        assert_eq!(session.click(true), Click::Used);
+        session.advance(Duration::from_millis(50), map);
+        assert!(matches!(
+            session.state.player.action,
+            PlayerAction::Attack { .. }
+        ));
+        session.advance(Duration::from_millis(250), map);
+        session.advance(Duration::from_millis(250), map);
+        session.advance(Duration::from_millis(250), map);
+        assert_eq!(session.state.player.action, PlayerAction::Free);
+
+        session.arrange(|state, look| {
+            state
+                .player
+                .inventory
+                .resources
+                .insert(ResourceKind::Wood, 9);
+            look.pitch = -0.5;
+        });
+        session.key(KeyCode::KeyB, true, true);
+        // Another way, in case the ground is too steep.
+        for _ in 0..16 {
+            if session.ghost(map).unwrap().allowed.is_ok() {
+                break;
+            }
+            session.look((200.0, 0.0));
+        }
+        let ghost = session.ghost(map).unwrap();
+        session.click(true);
+        session.advance(Duration::from_millis(50), map);
+        assert_eq!(session.state.player.action, PlayerAction::Free);
+        assert_eq!(session.state.buildings.len(), 1);
+        assert_eq!(session.state.buildings[0].cell, ghost.cell);
+        assert_eq!(
+            session.ghost(map).unwrap().allowed,
+            Err(Rejection::Occupied)
+        );
+    }
+
+    #[test]
+    fn hotkeys_work_without_a_tick_and_ignore_repeats() {
+        let mut session = start(&ISLANDS[0], 0.0);
+        session.key(KeyCode::Digit3, true, true);
+        assert_eq!(session.build, None);
+        session.key(KeyCode::KeyB, true, true);
+        session.key(KeyCode::KeyB, true, false);
+        session.key(KeyCode::Digit3, true, true);
+        session.key(KeyCode::KeyR, true, true);
+        let build = BuildMode {
+            kind: BuildingKind::Torch,
+            rotation: 1,
+        };
+        assert_eq!(session.build, Some(build));
+        session.key(KeyCode::Tab, true, true);
+        assert!(session.is_crafting());
+        session.key(KeyCode::KeyB, true, true);
+        assert_eq!(session.build, None);
+    }
+
+    #[test]
+    fn a_resumed_game_looks_the_same_way() {
+        let map = &ISLANDS[0];
+        let mut session = start(map, 0.0);
+        session.look((300.0, 0.0));
+        session.advance(Duration::from_millis(125), map);
+        let resumed = Session::resume(session.state.clone());
+        let turned = resumed.view(map).forward().dot(session.view(map).forward());
+        assert!(turned > 0.9999);
+    }
+
+    #[test]
+    fn a_day_and_a_night_pass_without_a_window() {
+        let map = &ISLANDS[1];
+        let mut session = start(map, 0.0);
+        assert!(!session.state.pickups.is_empty(), "nothing to find");
+        let frame = Duration::from_micros(16_667);
+        let (mut phases, mut waves, mut most) = (Vec::new(), 0, 0);
+        let (mut found, mut built) = (0, 0);
+        let mut i = 0u64;
+        while session.state.day_night.day == 1 {
+            i += 1;
+            // Go from pickup to pickup, fight, dodge, build and craft with whatever there is.
+            session.key(KeyCode::KeyW, i % 600 < 500, true);
+            session.arrange(|state, look| {
+                let feet = state.player.position;
+                let distance = |at: Vec3| at.distance(feet);
+                let nearest = state
+                    .pickups
+                    .iter()
+                    .map(|pickup| pickup.position)
+                    .min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
+                if let Some(at) = nearest {
+                    look.yaw = Camera::facing(feet, at).yaw;
+                }
+                look.pitch = -0.5;
+                state.player.hp = 100.0;
+            });
+            if i.is_multiple_of(40) {
+                session.key(KeyCode::KeyE, true, true);
+                session.click(true);
+            }
+            if i.is_multiple_of(613) {
+                session.key(KeyCode::KeyB, true, true);
+                session.key(KeyCode::KeyC, true, true);
+                session.key(KeyCode::KeyH, true, true);
+                session.craft(ToolKind::Spear, ToolTier::Wood);
+            }
+            session.advance(frame, map);
+            for event in session.events() {
+                match event {
+                    GameEvent::PhaseChanged { phase, .. } => phases.push(*phase),
+                    GameEvent::WaveStarted { .. } => waves += 1,
+                    GameEvent::LootPickedUp(_) => found += 1,
+                    GameEvent::BuildingPlaced { .. } => built += 1,
+                    _ => {}
+                }
+            }
+            most = most.max(session.state.enemies.len());
+            for enemy in &session.state.enemies {
+                let shown = session.enemy_position(enemy);
+                assert!(shown.is_finite() && shown.distance(enemy.position) < 1.0);
+            }
+            if session.state.run == RunState::Dead {
+                panic!("died although every wound was healed");
             }
         }
+        assert_eq!(phases, [DayPhase::Night, DayPhase::Day]);
+        assert_eq!(waves, 1);
+        assert!(most > 0, "the night brought no enemies");
+        assert!(found > 10 && built > 0, "found {found}, built {built}");
     }
 }

@@ -44,6 +44,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if facing > 0.0 {
         direct = facing * light_visibility(in.world, normal);
     }
-    let color = albedo * (globals.light.rgb * direct + ambient(normal));
+    let light = globals.light.rgb * direct + ambient(normal) + torch_light(in.world, normal);
+    let color = albedo * light;
     return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
 }

@@ -5,9 +5,12 @@ use std::{error::Error, sync::Arc, thread, time::Duration};
 use wgpu::CurrentSurfaceTexture;
 use winit::{dpi::PhysicalSize, event_loop::OwnedDisplayHandle, window::Window};
 
+use super::timer;
+
 pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    pub device_type: wgpu::DeviceType,
     instance: wgpu::Instance,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -42,7 +45,12 @@ impl Gpu {
             info.backend
         );
 
-        let (device, queue) = adapter.request_device(&Default::default()).await?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features: adapter.features() & timer::FEATURES,
+                ..Default::default()
+            })
+            .await?;
 
         let size = window.inner_size();
         let mut config = surface
@@ -57,16 +65,13 @@ impl Gpu {
         {
             config.format = format;
         }
-        config.present_mode = if vsync {
-            wgpu::PresentMode::AutoVsync
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
+        config.present_mode = present_mode(vsync);
         surface.configure(&device, &config);
 
         Ok(Self {
             device,
             queue,
+            device_type: info.device_type,
             instance,
             window,
             surface,
@@ -81,6 +86,14 @@ impl Gpu {
         if !self.minimized {
             self.config.width = size.width;
             self.config.height = size.height;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    pub fn set_vsync(&mut self, vsync: bool) {
+        let mode = present_mode(vsync);
+        if mode != self.config.present_mode {
+            self.config.present_mode = mode;
             self.surface.configure(&self.device, &self.config);
         }
     }
@@ -128,5 +141,13 @@ impl Gpu {
     pub fn present(&self, frame: wgpu::SurfaceTexture) {
         self.window.pre_present_notify();
         self.queue.present(frame);
+    }
+}
+
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
     }
 }

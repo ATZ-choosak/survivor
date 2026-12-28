@@ -18,7 +18,8 @@ const LODS: usize = LOD_COUNT as usize;
 ///
 /// Skirts only hide a difference of one LOD between neighbours. That always holds: distances
 /// to neighbouring chunks differ by at most one chunk side (see [`chunk_distance`]), while
-/// every LOD in between two others covers at least two.
+/// every LOD in between two others covers at least two. The terrain detail setting scales the
+/// distances, so its factor must be at least 0.5.
 const LOD_REACH: [f32; LODS - 1] = [2.0, 4.0, 8.0];
 
 #[repr(C)]
@@ -47,11 +48,38 @@ struct Chunk {
 pub struct TerrainMesh {
     vertices: Vec<Vertex>,
     indices: Vec<u16>,
+    layout: Layout,
+}
+
+/// Where the parts of the island are, in the world and in its buffers.
+struct Layout {
     index_ranges: [Range<u32>; LODS],
     chunks: Vec<Chunk>,
     chunk_side: f32,
     /// Highest point of the island.
     top: f32,
+}
+
+impl Layout {
+    /// The chunks inside `frustum`, each with its LOD.
+    fn visible<'a>(
+        &'a self,
+        frustum: &'a Frustum,
+        lods: LodChoice,
+    ) -> impl Iterator<Item = (&'a Chunk, usize)> {
+        self.chunks
+            .iter()
+            .filter(|chunk| frustum.intersects(chunk.min, chunk.max))
+            .map(move |chunk| {
+                let distance = chunk_distance(lods.camera, chunk.min, chunk.max, self.top);
+                let lod = lod_at(distance, self.chunk_side, lods.scale) + lods.coarser;
+                (chunk, lod.min(LODS - 1))
+            })
+    }
+
+    fn triangles(&self, lod: usize) -> u32 {
+        self.index_ranges[lod].len() as u32 / 3
+    }
 }
 
 impl TerrainMesh {
@@ -61,10 +89,12 @@ impl TerrainMesh {
         let mut mesh = Self {
             vertices: Vec::new(),
             indices: Vec::new(),
-            index_ranges: Default::default(),
-            chunks: Vec::with_capacity((side * side) as usize),
-            chunk_side: config.chunk_cells as f32 * config.spacing,
-            top: f32::NEG_INFINITY,
+            layout: Layout {
+                index_ranges: Default::default(),
+                chunks: Vec::with_capacity((side * side) as usize),
+                chunk_side: config.chunk_cells as f32 * config.spacing,
+                top: f32::NEG_INFINITY,
+            },
         };
         for cz in 0..side {
             for cx in 0..side {
@@ -104,14 +134,14 @@ impl TerrainMesh {
                 ));
 
             // Indices depend only on the LOD, so the first chunk's serve all of them.
-            if self.chunks.is_empty() {
+            if self.layout.chunks.is_empty() {
                 let start = self.indices.len() as u32;
                 self.indices.extend_from_slice(&mesh.indices);
-                self.index_ranges[lod] = start..self.indices.len() as u32;
+                self.layout.index_ranges[lod] = start..self.indices.len() as u32;
             }
         }
-        self.top = self.top.max(chunk.max.y);
-        self.chunks.push(chunk);
+        self.layout.top = self.layout.top.max(chunk.max.y);
+        self.layout.chunks.push(chunk);
     }
 
     /// Bytes of GPU memory taken by the vertex and index buffers.
@@ -135,52 +165,70 @@ fn chunk_distance(camera: Vec3, min: Vec3, max: Vec3, top: f32) -> f32 {
     Vec3::new(camera.x - nearest.x, above, camera.z - nearest.z).length()
 }
 
-fn lod_at(distance: f32, chunk_side: f32) -> usize {
+/// `scale` stretches the ranges, see [`crate::settings::TerrainDetail::lod_scale`].
+fn lod_at(distance: f32, chunk_side: f32, scale: f32) -> usize {
     LOD_REACH
         .iter()
-        .take_while(|&&reach| distance > reach * chunk_side)
+        .take_while(|&&reach| distance > reach * scale * chunk_side)
         .count()
 }
 
-pub struct Terrain {
-    pipeline: wgpu::RenderPipeline,
-    shadow_pipeline: wgpu::RenderPipeline,
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_ranges: [Range<u32>; LODS],
-    chunks: Vec<Chunk>,
-    chunk_side: f32,
-    top: f32,
+/// Draws terrain; the island itself comes separately, because it can change.
+pub struct TerrainPipelines {
+    main: wgpu::RenderPipeline,
+    shadow: wgpu::RenderPipeline,
 }
 
-impl Terrain {
+impl TerrainPipelines {
     /// `shadow_layout` is the pipeline layout for drawing into the shadow maps.
     pub fn new(
         device: &wgpu::Device,
         pipelines: &PipelineBuilder,
         shadow_layout: &wgpu::PipelineLayout,
-        mesh: TerrainMesh,
     ) -> Self {
         let buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &VERTEX_ATTRIBUTES,
         })];
-        let pipeline = pipelines.build(
-            device,
-            "terrain",
-            include_str!("shaders/terrain.wgsl"),
-            &buffers,
-            wgpu::PrimitiveState {
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            Layer::Solid,
-        );
         Self {
-            pipeline,
-            shadow_pipeline: shadow_pipeline(device, shadow_layout, &buffers),
+            main: pipelines.build(
+                device,
+                "terrain",
+                include_str!("shaders/terrain.wgsl"),
+                &buffers,
+                wgpu::PrimitiveState {
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                Layer::Solid,
+            ),
+            shadow: shadow_pipeline(device, shadow_layout, &buffers),
+        }
+    }
+}
+
+/// One island on the GPU.
+pub struct Terrain {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    layout: Layout,
+}
+
+/// How to pick the LOD of a chunk.
+#[derive(Debug, Clone, Copy)]
+pub struct LodChoice {
+    pub camera: Vec3,
+    /// See [`lod_at`].
+    pub scale: f32,
+    /// This many LODs coarser than the distance asks for.
+    pub coarser: usize,
+}
+
+impl Terrain {
+    pub fn new(device: &wgpu::Device, mesh: TerrainMesh) -> Self {
+        Self {
             vertices: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("terrain vertices"),
                 contents: bytemuck::cast_slice(&mesh.vertices),
@@ -191,10 +239,7 @@ impl Terrain {
                 contents: bytemuck::cast_slice(&mesh.indices),
                 usage: wgpu::BufferUsages::INDEX,
             }),
-            index_ranges: mesh.index_ranges,
-            chunks: mesh.chunks,
-            chunk_side: mesh.chunk_side,
-            top: mesh.top,
+            layout: mesh.layout,
         }
     }
 
@@ -202,47 +247,45 @@ impl Terrain {
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        camera: Vec3,
+        pipelines: &TerrainPipelines,
         frustum: &Frustum,
+        lods: LodChoice,
     ) -> DrawStats {
-        pass.set_pipeline(&self.pipeline);
-        self.draw_chunks(pass, camera, frustum)
+        pass.set_pipeline(&pipelines.main);
+        self.draw_chunks(pass, frustum, lods)
     }
 
     /// Draws the chunks inside the volume of one shadow map, seen by the main camera or not.
     /// Expects a pass from [`super::shadow::ShadowMaps::begin`].
     ///
     /// LODs still follow from the distance to the main camera: a chunk then casts shadows from
-    /// the same surface that receives them, while another LOD would shadow itself in patches.
+    /// the same surface that receives them. Casters that are coarser than that have to sink
+    /// below it, or they would shadow it in patches.
     pub fn draw_shadow(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        camera: Vec3,
+        pipelines: &TerrainPipelines,
         volume: &Frustum,
+        lods: LodChoice,
     ) -> DrawStats {
-        pass.set_pipeline(&self.shadow_pipeline);
-        self.draw_chunks(pass, camera, volume)
+        pass.set_pipeline(&pipelines.shadow);
+        self.draw_chunks(pass, volume, lods)
     }
 
     fn draw_chunks(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        camera: Vec3,
         frustum: &Frustum,
+        lods: LodChoice,
     ) -> DrawStats {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
 
         let mut stats = DrawStats::default();
-        for chunk in &self.chunks {
-            if !frustum.intersects(chunk.min, chunk.max) {
-                continue;
-            }
-            let distance = chunk_distance(camera, chunk.min, chunk.max, self.top);
-            let lod = lod_at(distance, self.chunk_side);
-            let indices = self.index_ranges[lod].clone();
+        for (chunk, lod) in self.layout.visible(frustum, lods) {
             stats.chunks += 1;
-            stats.triangles += indices.len() as u32 / 3;
+            stats.triangles += self.layout.triangles(lod);
+            let indices = self.layout.index_ranges[lod].clone();
             pass.draw_indexed(indices, chunk.base_vertex[lod], 0..1);
         }
         stats
@@ -288,6 +331,11 @@ fn shadow_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        camera::Camera,
+        render::shadow::{cascade, shadow_plan},
+        settings::{Level, Quality, TerrainDetail},
+    };
     use worldgen::WorldConfig;
 
     const TRIANGLE_BUDGET: u32 = 500_000;
@@ -298,12 +346,13 @@ mod tests {
         (map, mesh)
     }
 
-    fn lods(mesh: &TerrainMesh, camera: Vec3) -> Vec<usize> {
-        mesh.chunks
+    fn lods(mesh: &TerrainMesh, camera: Vec3, scale: f32) -> Vec<usize> {
+        mesh.layout
+            .chunks
             .iter()
             .map(|chunk| {
-                let distance = chunk_distance(camera, chunk.min, chunk.max, mesh.top);
-                lod_at(distance, mesh.chunk_side)
+                let distance = chunk_distance(camera, chunk.min, chunk.max, mesh.layout.top);
+                lod_at(distance, mesh.layout.chunk_side, scale)
             })
             .collect()
     }
@@ -341,7 +390,7 @@ mod tests {
         let (map, mesh) = island(3);
         let side = map.config().chunks_per_side();
         for lod in 0..LODS {
-            let range = &mesh.index_ranges[lod];
+            let range = &mesh.layout.index_ranges[lod];
             let shared = &mesh.indices[range.start as usize..range.end as usize];
             for cz in 0..side {
                 for cx in 0..side {
@@ -357,7 +406,7 @@ mod tests {
         let (map, mesh) = island(2);
         let config = map.config();
         for (cx, cz) in [(0, 0), (15, 15), (7, 9)] {
-            let chunk = &mesh.chunks[(cz * config.chunks_per_side() + cx) as usize];
+            let chunk = &mesh.layout.chunks[(cz * config.chunks_per_side() + cx) as usize];
             let [center_x, center_z] = map.chunk_center(cx, cz);
             for lod in 0..LODS {
                 let source = build_chunk_mesh(&map, cx, cz, lod as u32);
@@ -381,7 +430,8 @@ mod tests {
 
     #[test]
     fn lod_ranges_match_the_plan() {
-        let lods = [0.0, 128.0, 129.0, 256.0, 257.0, 512.0, 513.0, 9000.0].map(|d| lod_at(d, 64.0));
+        let lods =
+            [0.0, 128.0, 129.0, 256.0, 257.0, 512.0, 513.0, 9000.0].map(|d| lod_at(d, 64.0, 1.0));
         assert_eq!(lods, [0, 0, 1, 1, 2, 2, 3, 3]);
     }
 
@@ -390,8 +440,9 @@ mod tests {
         let (map, mesh) = island(1);
         let side = map.config().chunks_per_side() as usize;
         let mut boundaries = 0;
-        for camera in cameras() {
-            let lods = lods(&mesh, camera);
+        let scales = TerrainDetail::ALL.map(TerrainDetail::lod_scale);
+        for (camera, scale) in cameras().flat_map(|c| scales.map(|scale| (c, scale))) {
+            let lods = lods(&mesh, camera, scale);
             for (i, &lod) in lods.iter().enumerate() {
                 let east = (i % side + 1 < side).then(|| lods[i + 1]);
                 let south = lods.get(i + side).copied();
@@ -410,14 +461,73 @@ mod tests {
             let (_, mesh) = island(seed);
             let most = cameras()
                 .map(|camera| {
-                    lods(&mesh, camera)
+                    lods(&mesh, camera, 1.0)
                         .into_iter()
-                        .map(|lod| mesh.index_ranges[lod].len() as u32 / 3)
+                        .map(|lod| mesh.layout.index_ranges[lod].len() as u32 / 3)
                         .sum::<u32>()
                 })
                 .max()
                 .unwrap();
             assert!(most <= TRIANGLE_BUDGET, "{most} triangles");
+        }
+    }
+
+    /// What one frame draws of the island in a quality level: on screen, and in all shadow maps
+    /// if every one of them is updated.
+    fn frame_triangles(mesh: &TerrainMesh, camera: &Camera, level: Level) -> (u32, u32) {
+        const ASPECT: f32 = 16.0 / 9.0;
+        let quality = Quality::preset(level);
+        let count = |frustum: &Frustum, coarser| {
+            let lods = LodChoice {
+                camera: camera.position,
+                scale: quality.terrain.lod_scale(),
+                coarser,
+            };
+            (mesh.layout.visible(frustum, lods))
+                .map(|(_, lod)| mesh.layout.triangles(lod))
+                .sum::<u32>()
+        };
+        let to_light = Vec3::new(0.7, 0.5, 0.3).normalize();
+        let shadows = shadow_plan(quality.shadows);
+        let casters = shadows
+            .cascades
+            .iter()
+            .map(|plan| {
+                let cascade = cascade(camera, ASPECT, to_light, plan, shadows.resolution);
+                count(&Frustum::new(&cascade.from_world), plan.coarser)
+            })
+            .sum();
+        (count(&Frustum::new(&camera.view_proj(ASPECT)), 0), casters)
+    }
+
+    #[test]
+    fn every_level_draws_no_more_than_it_may() {
+        let (map, mesh) = island(2);
+        let mut most = [(0, 0); 4];
+        for i in 0..400 {
+            let (x, z) = (
+                (i % 20) as f32 * 40.0 - 380.0,
+                (i / 20) as f32 * 40.0 - 380.0,
+            );
+            let y = map.height_at(x, z).max(0.0) + if i % 3 == 0 { 40.0 } else { 1.7 };
+            let camera = Camera::new(Vec3::new(x, y, z), i as f32 * 0.7, -0.1);
+            for (level, most) in Level::ALL.into_iter().zip(&mut most) {
+                let (seen, casters) = frame_triangles(&mesh, &camera, level);
+                *most = (most.0.max(seen), most.1.max(casters));
+            }
+        }
+        println!("most triangles on screen and in shadow maps: {most:?}");
+        let limits = [
+            (150_000, 0),
+            (250_000, 220_000),
+            (TRIANGLE_BUDGET, 950_000),
+            (TRIANGLE_BUDGET, 1_300_000),
+        ];
+        for (most, limit) in most.into_iter().zip(limits) {
+            assert!(
+                most.0 <= limit.0 && most.1 <= limit.1,
+                "{most:?} > {limit:?}"
+            );
         }
     }
 }
