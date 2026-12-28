@@ -52,6 +52,21 @@ impl Heightmap {
         })
     }
 
+    /// A map with hand-made heights, for tests of code that reads them.
+    #[cfg(test)]
+    pub(crate) fn from_fn(config: WorldConfig, height: impl Fn(f32, f32) -> f32) -> Self {
+        let side = config.samples_per_side();
+        let heights = (0..side * side)
+            .map(|i| {
+                height(
+                    world_coord(&config, i % side),
+                    world_coord(&config, i / side),
+                )
+            })
+            .collect();
+        Self { config, heights }
+    }
+
     pub fn config(&self) -> &WorldConfig {
         &self.config
     }
@@ -142,7 +157,7 @@ impl Heightmap {
     }
 
     /// Full-resolution heights of one chunk as `heights[x][z]`, the order taken by
-    /// `avian3d::Collider::heightfield`. Pair it with a scale of the chunk side length in `x`
+    /// a parry3d heightfield. Pair it with a scale of the chunk side length in `x`
     /// and `z` (1 in `y`), placed at [`Self::chunk_center`] with `y = 0`.
     ///
     /// # Panics
@@ -251,7 +266,7 @@ impl<'a> IslandShape<'a> {
 
 fn make_noise(seed: u32, index: u32, layer: NoiseLayer, fractal: FractalType) -> Noise {
     let hash = layer_hash(seed, index);
-    let mut noise = FastNoiseLite::with_seed(hash as i32);
+    let mut noise = FastNoiseLite::with_seed(noise_seed(hash, layer.octaves));
     noise.set_noise_type(Some(NoiseType::OpenSimplex2));
     noise.set_frequency(Some(layer.frequency));
     noise.set_fractal_type(Some(fractal));
@@ -266,10 +281,35 @@ fn make_noise(seed: u32, index: u32, layer: NoiseLayer, fractal: FractalType) ->
     }
 }
 
+/// The `i32` seed of a layer. `fastnoise-lite` 1.1.1 does an unchecked `seed += 1` after every
+/// octave, so the seed is capped to leave room for `octaves` increments. Seeds up to the cap,
+/// which is nearly all of them, are used unchanged.
+fn noise_seed(hash: u64, octaves: u8) -> i32 {
+    (hash as i32).min(i32::MAX - i32::from(octaves))
+}
+
 /// SplitMix64 finaliser: decorrelates layers and neighbouring seeds.
 fn layer_hash(seed: u32, index: u32) -> u64 {
     let mut v = (u64::from(seed) << 32 | u64::from(index)).wrapping_add(0x9E37_79B9_7F4A_7C15);
     v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     v ^ (v >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::noise_seed;
+
+    #[test]
+    fn noise_seed_is_capped_only_where_octaves_would_overflow() {
+        for octaves in 1..=10u8 {
+            let cap = i32::MAX - i32::from(octaves);
+            for seed in [i32::MIN, -1, 0, 1, cap - 1, cap] {
+                assert_eq!(noise_seed(seed as u64, octaves), seed);
+            }
+            for seed in [cap + 1, i32::MAX] {
+                assert_eq!(noise_seed(seed as u64, octaves), cap);
+            }
+        }
+    }
 }

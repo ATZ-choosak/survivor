@@ -1,6 +1,6 @@
 [package]
 name = "worldgen"
-description = "Deterministic island generation. Pure Rust: must not depend on Bevy."
+description = "Deterministic island generation. Pure Rust: must not depend on a renderer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

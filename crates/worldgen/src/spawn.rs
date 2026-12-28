@@ -1,23 +1,29 @@
 use crate::config::SEA_LEVEL;
 use crate::heightmap::Heightmap;
 
-/// Allowed spawn height above sea level.
-const MIN_HEIGHT: f32 = 1.0;
-const MAX_HEIGHT: f32 = 6.0;
+/// Spawn ground lies at least this far above high tide.
+const TIDE_CLEARANCE: f32 = 0.5;
+/// Height of the allowed band above the lowest spawn height.
+const HEIGHT_BAND: f32 = 4.0;
 /// Minimum `normal.y`: at most about 10 degrees of slope.
 const MIN_NORMAL_Y: f32 = 0.985;
 /// Water must lie within this many metres along one of the eight compass directions.
 const MAX_COAST_DISTANCE: f32 = 64.0;
 
 impl Heightmap {
-    /// A deterministic start position on the main landmass: dry, gently sloped and near the
-    /// coast. The returned `y` is the terrain height. Which side of the island is picked
+    /// A deterministic start position on the main landmass: gently sloped, near the coast and
+    /// at least 0.5 m above [`WorldConfig::high_tide`](crate::WorldConfig::high_tide). The
+    /// landmass is the one left at high tide, so the rising sea never cuts the player off
+    /// from it. The returned `y` is the terrain height. Which side of the island is picked
     /// depends on the seed. `None` if no sample qualifies.
     ///
     /// Scans the whole map, so call it at load time only.
     pub fn find_spawn_point(&self) -> Option<[f32; 3]> {
         let side = self.samples_per_side();
-        let land = self.largest_landmass();
+        let high_water = SEA_LEVEL + self.config().high_tide;
+        let lowest = high_water + TIDE_CLEARANCE;
+        let heights = lowest..=lowest + HEIGHT_BAND;
+        let land = self.largest_landmass(high_water);
         let half = self.config().half_size();
         // A point on the map border; the qualifying sample nearest to it wins.
         let along = half * 0.5;
@@ -32,7 +38,7 @@ impl Heightmap {
         for iz in (0..side).step_by(2) {
             for ix in (0..side).step_by(2) {
                 let height = self.samples()[iz * side + ix];
-                if !land[iz * side + ix] || !(MIN_HEIGHT..=MAX_HEIGHT).contains(&height) {
+                if !land[iz * side + ix] || !heights.contains(&height) {
                     continue;
                 }
                 let (x, z) = (self.world_coord(ix), self.world_coord(iz));
@@ -78,8 +84,8 @@ impl Heightmap {
         })
     }
 
-    /// Mask of the samples in the largest 4-connected region above sea level.
-    fn largest_landmass(&self) -> Vec<bool> {
+    /// Mask of the samples in the largest 4-connected region above `water`.
+    fn largest_landmass(&self, water: f32) -> Vec<bool> {
         let side = self.samples_per_side();
         let heights = self.samples();
         let mut label = vec![0u32; heights.len()];
@@ -87,7 +93,7 @@ impl Heightmap {
         let (mut next, mut best, mut best_size) = (0u32, 0u32, 0usize);
 
         for start in 0..heights.len() {
-            if label[start] != 0 || heights[start] <= SEA_LEVEL {
+            if label[start] != 0 || heights[start] <= water {
                 continue;
             }
             next += 1;
@@ -104,7 +110,7 @@ impl Heightmap {
                     (iz + 1 < side).then(|| at + side),
                 ];
                 for n in neighbours.into_iter().flatten() {
-                    if label[n] == 0 && heights[n] > SEA_LEVEL {
+                    if label[n] == 0 && heights[n] > water {
                         label[n] = next;
                         stack.push(n);
                     }
@@ -116,5 +122,51 @@ impl Heightmap {
         }
 
         label.iter().map(|&l| best != 0 && l == best).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Heightmap, WorldConfig};
+
+    fn inside(x: f32, z: f32, [x0, x1, z0, z1]: [f32; 4]) -> bool {
+        (x0..=x1).contains(&x) && (z0..=z1).contains(&z)
+    }
+
+    /// A main island in the west and an islet nearer the spawn target of seed 1 (the east
+    /// side), joined by a sandbar that is dry at mean sea level.
+    fn islands(high_tide: f32, ground: f32) -> Heightmap {
+        let config = WorldConfig {
+            cells: 64,
+            chunk_cells: 8,
+            high_tide,
+            ..WorldConfig::with_seed(1)
+        };
+        Heightmap::from_fn(config, |x, z| {
+            if inside(x, z, [-24.0, 0.0, -24.0, 24.0]) || inside(x, z, [14.0, 26.0, -22.0, -10.0]) {
+                ground
+            } else if inside(x, z, [0.0, 14.0, -17.0, -15.0]) {
+                0.5
+            } else {
+                -5.0
+            }
+        })
+    }
+
+    #[test]
+    fn spawn_is_not_on_land_that_high_tide_cuts_off() {
+        let [x, _, _] = islands(1.5, 3.0).find_spawn_point().unwrap();
+        assert!(x < 0.0, "spawn on the tidal islet at x = {x}");
+        // With no tide the sandbar stays dry, so the islet is part of the main landmass.
+        let [x, _, _] = islands(0.0, 3.0).find_spawn_point().unwrap();
+        assert!(x > 14.0, "spawn at x = {x}");
+    }
+
+    #[test]
+    fn spawn_ground_clears_high_tide_by_half_a_metre() {
+        for tide in [0.0, 1.5, 4.0] {
+            assert!(islands(tide, tide + 0.5).find_spawn_point().is_some());
+            assert!(islands(tide, tide + 0.49).find_spawn_point().is_none());
+        }
     }
 }

@@ -10,15 +10,26 @@ rust-version = "1.97.1"
 publish = false
 
 [workspace.dependencies]
+sim = { path = "crates/sim" }
 worldgen = { path = "crates/worldgen" }
-bevy = { version = "=0.20.1", default-features = false, features = ["3d"] }
+# Turns vertex and uniform structs into bytes for GPU uploads without unsafe code here.
+bytemuck = { version = "1.25.2", features = ["derive"] }
+env_logger = "0.11.13"
+log = "0.4"
+pollster = "1.0.3"
+# 30 rather than 31: egui-wgpu 0.38 requires it.
+wgpu = "30.0"
+winit = "0.30.13"
+# 0.33 matches the glam used by Rapier.
+glam = { version = "0.33", features = ["serde"] }
+rand_chacha = { version = "0.10.1", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 fastnoise-lite = "=1.1.1"
 criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
-[workspace.lints.clippy]
-# Both fire on ordinary Bevy systems.
-too_many_arguments = "allow"
-type_complexity = "allow"
+[workspace.lints.rust]
+unsafe_code = "deny"
 
 [profile.dev]
 opt-level = 1

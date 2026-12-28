@@ -1,3 +1,0 @@
-# Assets live at the workspace root, not next to crates/game.
-[env]
-BEVY_ASSET_ROOT = { value = ".", relative = true }

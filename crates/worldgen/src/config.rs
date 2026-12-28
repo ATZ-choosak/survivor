@@ -24,7 +24,11 @@ impl NoiseLayer {
     }
 }
 
-/// Everything that determines the generated world. Lengths are in metres.
+/// Largest frequency the finest octave of a layer may reach, in cycles per metre. It keeps
+/// noise coordinates well inside `i32`, which `fastnoise-lite` needs to not overflow.
+const MAX_OCTAVE_FREQUENCY: f32 = 1000.0;
+
+/// Everything that determines the generated world and its spawn point. Lengths are in metres.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldConfig {
     pub seed: u32,
@@ -57,6 +61,11 @@ pub struct WorldConfig {
     pub hills: NoiseLayer,
     pub mountains: NoiseLayer,
     pub warp: NoiseLayer,
+
+    /// Highest water level above [`SEA_LEVEL`] that the tide reaches. It does not change the
+    /// terrain, only where [`Heightmap::find_spawn_point`](crate::Heightmap::find_spawn_point)
+    /// may put the player. Pass the tide amplitude of the game rules.
+    pub high_tide: f32,
 }
 
 impl Default for WorldConfig {
@@ -82,6 +91,7 @@ impl Default for WorldConfig {
                 ..NoiseLayer::new(420.0, 4)
             },
             warp: NoiseLayer::new(330.0, 4),
+            high_tide: 1.5,
         }
     }
 }
@@ -108,6 +118,8 @@ impl WorldConfig {
         self.cells as f32 * self.spacing * 0.5
     }
 
+    /// Checks every value against its practical range. NaN and infinities are outside all
+    /// ranges.
     pub fn validate(&self) -> Result<(), ConfigError> {
         let fail = |message| Err(ConfigError(message));
         if !(8..=240).contains(&self.chunk_cells) || !self.chunk_cells.is_multiple_of(8) {
@@ -117,20 +129,23 @@ impl WorldConfig {
         if self.cells == 0 || self.cells > 8192 || !self.cells.is_multiple_of(self.chunk_cells) {
             return fail("cells must be a positive multiple of chunk_cells, at most 8192");
         }
-        let positive = [
-            self.spacing,
-            self.seabed_depth,
-            self.shore_radius,
-            self.beach_slope,
-            self.hill_inland_width,
-            self.mountain_inland_width,
+        #[rustfmt::skip]
+        let ranges = [
+            (self.spacing, 0.1, 16.0, "spacing must be in 0.1..=16"),
+            (self.seabed_depth, 1.0, 500.0, "seabed_depth must be in 1..=500"),
+            (self.shore_radius, 0.05, 1.0, "shore_radius must be in 0.05..=1"),
+            (self.beach_slope, 0.001, 1.0, "beach_slope must be in 0.001..=1"),
+            (self.hill_inland_width, 1.0, 10_000.0, "hill_inland_width must be in 1..=10000"),
+            (self.mountain_inland_width, 1.0, 10_000.0, "mountain_inland_width must be in 1..=10000"),
+            (self.hill_height, 0.0, 200.0, "hill_height must be in 0..=200"),
+            (self.mountain_height, 0.0, 1000.0, "mountain_height must be in 0..=1000"),
+            (self.warp_amplitude, 0.0, 1000.0, "warp_amplitude must be in 0..=1000"),
+            (self.high_tide, 0.0, 10.0, "high_tide must be in 0..=10"),
         ];
-        if !positive.iter().all(|v| v.is_finite() && *v > 0.0) {
-            return fail("sizes, depths, slopes and widths must be finite and positive");
-        }
-        let non_negative = [self.hill_height, self.mountain_height, self.warp_amplitude];
-        if !non_negative.iter().all(|v| v.is_finite() && *v >= 0.0) {
-            return fail("heights and warp_amplitude must be finite and not negative");
+        for (value, min, max, message) in ranges {
+            if !(min..=max).contains(&value) {
+                return fail(message);
+            }
         }
         if !(0.0 <= self.edge_fade_start
             && self.edge_fade_start < self.edge_fade_end
@@ -139,9 +154,21 @@ impl WorldConfig {
             return fail("edge fade must satisfy 0 <= start < end < 1");
         }
         for layer in [self.hills, self.mountains, self.warp] {
-            let values = [layer.frequency, layer.lacunarity, layer.gain];
-            if layer.octaves == 0 || !values.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return fail("noise layers need octaves and finite positive parameters");
+            if !(1..=10).contains(&layer.octaves) {
+                return fail("noise octaves must be in 1..=10");
+            }
+            if !(1e-5..=1.0).contains(&layer.frequency) {
+                return fail("noise frequency must be in 0.00001..=1");
+            }
+            if !(1.0..=4.0).contains(&layer.lacunarity) {
+                return fail("noise lacunarity must be in 1..=4");
+            }
+            if !(0.01..=1.0).contains(&layer.gain) {
+                return fail("noise gain must be in 0.01..=1");
+            }
+            let finest = layer.frequency * layer.lacunarity.powi(i32::from(layer.octaves) - 1);
+            if finest > MAX_OCTAVE_FREQUENCY {
+                return fail("the finest noise octave must not exceed 1000 cycles per metre");
             }
         }
         Ok(())

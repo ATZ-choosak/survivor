@@ -1,28 +1,29 @@
 # Survivor
 
-First-person 3D game in Rust: Bevy 0.20.1, Avian 0.8. Scope, budgets and milestones are in `docs/PLAN.md`; read the relevant section before starting work. Reply to the user in Thai; write code and comments in English. This project does not use git: do not run `git init` or commit.
+First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code and comments in English. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
 
 ## Architecture
 
-- `crates/worldgen` is pure Rust. It must never depend on Bevy or Avian. Same seed and config must give bit-identical output at any thread count.
-- `crates/game` holds one Bevy plugin per feature folder. `main.rs` only starts the app.
-- Dependencies point `game -> worldgen` only. `player` and `world` share data through components and resources, never by calling each other's systems.
-- The heightmap is the only source of terrain height for meshes, colliders and water.
-- Simulation runs in `FixedUpdate`; look rotation and presentation run every frame. Gameplay reads `PlayerIntent`, never raw input.
+- `crates/worldgen` generates the island. Same seed and config must give bit-identical output at any thread count.
+- `crates/sim` holds all game rules and saved state. Timers are whole ticks. Use enums with exhaustive `match`, without `_` arms, for kinds and states.
+- `crates/game` holds the window, input, rendering and collision queries. It reads sim state and events, and changes the game only by passing `sim::PlayerInput` to a tick.
+- Dependencies point `game -> sim` and `game -> worldgen` only. `sim` and `worldgen` never depend on each other or on wgpu, winit or egui.
+- The heightmap is the only source of terrain height for meshes, collision and water.
+- The simulation runs at a fixed 64 Hz. Rendering interpolates between ticks; look rotation updates every frame.
 
 ## Performance rules
 
-- No per-frame heap allocation, mesh generation or asset creation in gameplay systems. Reuse mesh and material handles.
-- Work over about 1 ms goes to load time or a task pool, never a frame.
-- Use change detection and query filters instead of scanning every entity.
+- Create pipelines, buffers, textures and bind groups at load or resize, never per frame. Update existing buffers with `Queue::write_buffer`.
+- No heap allocation in per-tick or per-frame hot loops; reuse buffers.
+- Work over about 1 ms goes to load time or a worker thread, never a frame.
 - Performance claims need a before/after measurement in a release build with the GTX 1050 selected.
 
-## Bevy API
+## Pinned APIs
 
-Bevy changes every release and remembered APIs are often wrong. Before using an API you have not already seen in this repo, check it in the pinned source under `~/.cargo/registry/src/*/bevy_*-0.20.1/`. Known 0.20 changes: shaders with imports or conditionals are WESL (`.wesl`, `import a::b;`, `@if(X)`), and observers use `On<Add<T>>`.
+wgpu breaks its API every few months and remembered code is often wrong. Before using a call not already in this repo, check it in the pinned source under `~/.cargo/registry/src/*/wgpu-30.*/` and `wgpu-types-30.*/`. Stay on wgpu 30 until egui-wgpu supports a newer one.
 
 ## Conventions
 
 - Pin dependency versions in the workspace `Cargo.toml`. Do not add a dependency without stating why.
 - Do not build features outside the current milestone.
-- Before reporting done, run `scripts/check.ps1` (created in M0) and report its real result.
+- Before reporting done, run `scripts/check.ps1` and report its real result.

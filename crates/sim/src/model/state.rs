@@ -1,0 +1,173 @@
+use std::f32::consts::TAU;
+
+use glam::{Vec2, Vec3};
+use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    Boss, BossKind, BossState, Building, Enemy, EntityId, Inventory, Loot, Pickup, Shipyard,
+};
+use crate::config;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DayPhase {
+    Day,
+    Night,
+}
+
+impl DayPhase {
+    pub const fn duration_ticks(self) -> u32 {
+        match self {
+            Self::Day => config::DAY_TICKS,
+            Self::Night => config::NIGHT_TICKS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayNightState {
+    /// Starts at 1.
+    pub day: u32,
+    pub phase: DayPhase,
+    pub elapsed_ticks: u32,
+}
+
+impl DayNightState {
+    /// How far through the current phase, from 0 to 1. Drives lighting and the HUD clock.
+    pub fn progress(&self) -> f32 {
+        self.elapsed_ticks as f32 / self.phase.duration_ticks() as f32
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayerAction {
+    Free,
+    Attack { ticks_left: u32 },
+    Dodge { ticks_left: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Player {
+    /// Feet position in world space.
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Heading in radians: 0 looks along -z, and positive turns left.
+    pub yaw: f32,
+    pub grounded: bool,
+    pub hp: f32,
+    pub stamina: f32,
+    pub action: PlayerAction,
+    pub inventory: Inventory,
+}
+
+/// Player intent for one tick, already translated from keys and mouse.
+///
+/// `jump`, `dodge`, `attack` and `interact` are presses: set them for a single tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PlayerInput {
+    /// Local movement: x is right, y is forward. Length at most 1.
+    pub movement: Vec2,
+    pub yaw: f32,
+    pub sprint: bool,
+    pub jump: bool,
+    pub dodge: bool,
+    pub attack: bool,
+    pub interact: bool,
+}
+
+/// Overall progress of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunState {
+    Surviving,
+    /// All parts are installed: hold the ship until the timer runs out.
+    Departing {
+        ticks_left: u32,
+    },
+    Escaped,
+    Dead,
+}
+
+/// Everything needed to resume a run. Terrain is rebuilt from `world_seed`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameState {
+    pub world_seed: u32,
+    pub rng: ChaCha8Rng,
+    pub tick: u64,
+    pub run: RunState,
+    pub day_night: DayNightState,
+    pub player: Player,
+    pub shipyard: Shipyard,
+    pub buildings: Vec<Building>,
+    pub pickups: Vec<Pickup>,
+    pub enemies: Vec<Enemy>,
+    pub bosses: Vec<Boss>,
+    next_id: u32,
+}
+
+impl GameState {
+    /// `boss_position` places each boss; the caller knows where the zones are.
+    pub fn new(
+        world_seed: u32,
+        player_position: Vec3,
+        ship_position: Vec3,
+        boss_position: impl Fn(BossKind) -> Vec3,
+    ) -> Self {
+        Self {
+            world_seed,
+            rng: ChaCha8Rng::seed_from_u64(world_seed.into()),
+            tick: 0,
+            run: RunState::Surviving,
+            day_night: DayNightState {
+                day: 1,
+                phase: DayPhase::Day,
+                elapsed_ticks: 0,
+            },
+            player: Player {
+                position: player_position,
+                velocity: Vec3::ZERO,
+                yaw: 0.0,
+                grounded: false,
+                hp: config::PLAYER_MAX_HP,
+                stamina: config::PLAYER_MAX_STAMINA,
+                action: PlayerAction::Free,
+                inventory: Inventory::default(),
+            },
+            shipyard: Shipyard::new(ship_position),
+            buildings: Vec::new(),
+            pickups: Vec::new(),
+            enemies: Vec::new(),
+            bosses: BossKind::ALL
+                .map(|kind| {
+                    let position = boss_position(kind);
+                    Boss {
+                        kind,
+                        position,
+                        hp: kind.spec().max_hp,
+                        state: BossState::Patrol { waypoint: position },
+                    }
+                })
+                .into(),
+            next_id: 0,
+        }
+    }
+
+    /// Returns an id that this run has never used.
+    pub fn allocate_id(&mut self) -> EntityId {
+        let id = EntityId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    pub fn spawn_pickup(&mut self, loot: Loot, position: Vec3) -> EntityId {
+        let id = self.allocate_id();
+        self.pickups.push(Pickup { id, loot, position });
+        id
+    }
+
+    /// Sea height relative to its mean level, in metres.
+    pub fn tide_level(&self) -> f32 {
+        let period = u64::from(config::TIDE_PERIOD_TICKS);
+        let cycle = (self.tick % period) as f32 / period as f32;
+        config::TIDE_AMPLITUDE * (cycle * TAU).sin()
+    }
+}

@@ -14,7 +14,7 @@
 | รายการ | งบ |
 |---|---|
 | Frame time ที่ 1080p, release | p95 ≤ 16.6 ms, p99 ≤ 25 ms |
-| ระบบใน `FixedUpdate` รวม physics | ≤ 2 ms ต่อ tick |
+| Fixed update (กติกา + การชน) | ≤ 2 ms ต่อ tick |
 | Terrain ก่อน culling | ≤ 500k triangles |
 | โหลดโลกจนเดินได้ | ≤ 3 s |
 | VRAM ของ terrain mesh | ≤ 80 MB |
@@ -25,13 +25,14 @@
 
 | ส่วน | เลือก | เหตุผล |
 |---|---|---|
-| Engine | Bevy 0.20.1 | ECS รันระบบแบบขนาน, มี GPU culling, atmosphere และ LOD ในตัว |
-| Physics | Avian 0.8 | รองรับ Bevy 0.20, มี heightfield และ `MoveAndSlide` สำหรับตัวละคร |
+| หน้าต่าง/input | winit 0.30 | มาตรฐานของ Rust บนทุก OS |
+| Renderer | wgpu 30 | คุม pipeline เอง ทำงานบน Vulkan/DX12 ใช้ 30 แทน 31 เพราะ `egui-wgpu` ยังไม่รองรับ 31 |
+| คณิตศาสตร์ | glam 0.33 | รุ่นเดียวกับที่ Parry/Rapier ใช้ |
+| HUD | egui 0.38 | เพิ่มเมื่อเริ่มทำ HUD |
 | Noise | fastnoise-lite 1.1 | มี FBm, ridged และ domain warp, ไม่มี dependency |
 | Benchmark | criterion 0.8 | วัดเวลาสร้างโลก |
 
-ยังไม่ใส่ library สำหรับ input, inspector หรือ asset loading จนกว่าจะมีงานที่ต้องใช้จริง
-Bevy มี breaking change แทบทุกรุ่น จึงล็อกเวอร์ชันไว้ และอัปเกรดเป็นงานแยกเมื่อ Avian รองรับแล้วเท่านั้น
+เพิ่ม library เมื่อมีงานที่ต้องใช้จริงเท่านั้น และอัปเกรด `wgpu`, `winit`, `egui` พร้อมกันเป็นงานแยก
 
 ## โครงสร้างโปรเจกต์
 
@@ -40,11 +41,10 @@ survivor/
 ├── Cargo.toml              workspace, เวอร์ชัน dependency, build profiles
 ├── CLAUDE.md               กฎที่ทุก agent ต้องทำตาม
 ├── .claude/agents/
-├── docs/PLAN.md
-├── assets/shaders/         terrain และ water
+├── docs/                   PLAN.md (โลก/ภาพ), DESIGN.md (กติกาเกม)
 ├── scripts/check.ps1       fmt + clippy + test ในคำสั่งเดียว
 └── crates/
-    ├── worldgen/           Rust ล้วน ไม่รู้จัก Bevy
+    ├── worldgen/           Rust ล้วน ไม่รู้จัก renderer
     │   ├── src/
     │   │   ├── lib.rs
     │   │   ├── config.rs       seed, ขนาดเกาะ, ค่า noise
@@ -52,20 +52,23 @@ survivor/
     │   │   └── chunk_mesh.rs   vertices/normals/indices ต่อ LOD
     │   ├── tests/
     │   └── benches/
+    ├── sim/                กติกาและ state ดู DESIGN.md
     └── game/
         └── src/
-            ├── main.rs         เปิด App อย่างเดียว
-            ├── lib.rs          GamePlugin รวมทุก plugin
-            ├── state.rs        Loading → Playing
-            ├── world/          terrain.rs, water.rs, sky.rs
-            ├── player/         input.rs, movement.rs, camera.rs
-            └── debug.rs        FPS, frame time, ค่าวัดต่าง ๆ
+            ├── main.rs         เริ่ม event loop
+            ├── app.rs          หน้าต่าง, input, fixed timestep
+            ├── camera.rs       กล้องและ frustum
+            ├── collision.rs    ตอบคำถามการชนให้ sim
+            └── render/
+                ├── mod.rs      ลำดับ render pass
+                ├── gpu.rs      device, queue, surface
+                ├── terrain.rs, water.rs, sky.rs, shadow.rs, hud.rs
+                └── shaders/    WGSL ฝังในโปรแกรมด้วย `include_wgsl!`
 ```
 
-เริ่มที่ 2 crates เพราะเส้นแบ่งนี้ให้ผลจริง: `worldgen` compile และ test ได้โดยไม่ต้องรอ Bevy
-ระบบใหม่ในอนาคต (inventory, crafting, AI) เริ่มเป็นโฟลเดอร์ + plugin ใน `game` แล้วแยก crate เมื่อ incremental build ช้าจนรบกวนงาน
+`worldgen` และ `sim` compile และ test ได้โดยไม่ต้องแตะ GPU ส่วน `game` เพิ่มไฟล์ตาม milestone ที่ทำอยู่
 
-ทิศทาง dependency: `game → worldgen` เท่านั้น ส่วน `player` และ `world` คุยกันผ่าน physics, component และ resource โดยไม่เรียก system ของกันและกัน
+ทิศทาง dependency: `game → sim` และ `game → worldgen` เท่านั้น renderer อ่าน `GameState` และ `GameEvent` แต่แก้ state ไม่ได้
 
 ## การตัดสินใจด้านเทคนิค
 
@@ -79,22 +82,22 @@ survivor/
 ### Terrain rendering
 
 - แบ่ง 16 × 16 chunks, chunk ละ 64 m
-- 4 LOD (64/32/16/8 quads ต่อด้าน) สร้างทั้งหมดตอนโหลด แล้วสลับด้วย `VisibilityRange` ที่มากับ Bevy จึงไม่มีการสร้าง mesh ระหว่างเล่น
+- 4 LOD (64/32/16/8 quads ต่อด้าน) สร้างทั้งหมดตอนโหลด แล้ว CPU เลือก LOD และทำ frustum culling ต่อ chunk ทุก frame มีแค่ 256 chunks จึงไม่ต้องทำ GPU culling
 - ระยะเริ่มต้น: LOD0 ถึง 128 m, LOD1 ถึง 256 m, LOD2 ถึง 512 m, ไกลกว่านั้น LOD3 ประเมินไว้ราว 400k triangles ก่อน culling และราว 50 MB สำหรับ position + normal + `u16` index
-- ปิดรอยต่อระหว่าง LOD ด้วย skirt ส่วน normal คำนวณจาก heightmap รวม จึงไม่เห็นตะเข็บระหว่าง chunk
-- ทุก chunk ใช้ material เดียวกันเพื่อให้ batch ได้ สีทราย/หญ้า/หินเลือกใน shader จากความสูงและความชัน
-- Mesh ใช้ `RenderAssetUsages::RENDER_WORLD` เพื่อไม่เก็บสำเนาใน RAM และต้องใส่ `Aabb` ให้ culling ทำงานถูก
+- ปิดรอยต่อระหว่าง LOD ด้วย skirt ส่วน normal คำนวณจาก heightmap รวม จึงไม่เห็นตะเข็บระหว่าง chunk ระยะ LOD ต้องทำให้ chunk ที่ติดกันต่างกันไม่เกิน 1 ระดับ เพราะ skirt ปิดได้แค่นั้น
+- รวม vertex ทุก chunk ไว้ใน buffer เดียว และใช้ index ร่วมกันต่อ LOD จึงวาดทั้งเกาะโดยไม่ต้องสลับ buffer หรือ pipeline สีทราย/หญ้า/หินเลือกใน shader จากความสูงและความชัน
+- Depth แบบ reverse-Z (`Depth32Float`) เพื่อไม่ให้ภาพไกลกะพริบ
 
-### Physics
+### การชน
 
-- หนึ่ง heightfield collider ต่อ chunk จากข้อมูลความละเอียดเต็ม สร้างครบตอนโหลด จึงไม่มีจังหวะที่พื้นยังไม่มา
-- Avian รับ `heights[x][z]` ต้องมี test เทียบความสูงจาก raycast กับ mesh LOD0 รวมจุดกลาง quad เพื่อจับทั้งแกนสลับและเส้นทแยงที่ไม่ตรงกัน
+- เริ่มจาก heightmap โดยตรง: `height_at` ให้ความสูงบนสามเหลี่ยมเดียวกับ mesh LOD0 และ `normal_at` ให้ความชัน เร็วพอสำหรับศัตรูทั้งฝูงและไม่ต้องใช้ physics engine
+- เพิ่ม `parry3d` เมื่อมีสิ่งก่อสร้าง หิน หรือถ้ำให้ชน `worldgen` เตรียมข้อมูล heightfield ไว้แล้ว โดย reviewer เทียบกับ parry 0.31.1 ว่าสามเหลี่ยมตรงกัน
 
 ### ผู้เล่น
 
-- Kinematic capsule + `MoveAndSlide` สูง 1.8 m, เดิน 5 m/s, วิ่ง 8 m/s
-- เดินที่ 64 Hz ใน `FixedUpdate` และ interpolate ตำแหน่งตอน render ส่วนการหมุนกล้องอัปเดตทุก frame
-- `input.rs` เขียนลง component `PlayerIntent` และ `movement.rs` อ่านจากตรงนั้นอย่างเดียว จึงใส่ rebinding, AI, replay หรือ network ภายหลังได้โดยไม่แก้ movement
+- Capsule สูง 1.8 m, เดิน 5 m/s, วิ่ง 8 m/s กติกาการเดินอยู่ใน `sim` และเรียกการชนผ่าน trait
+- Simulation เดินที่ 64 Hz แบบคงที่ แล้วภาพ interpolate ระหว่างสอง tick ส่วนการหมุนกล้องอัปเดตทุก frame
+- `game` แปลงปุ่มและเมาส์เป็น `sim::PlayerInput` จึงใส่ rebinding หรือ replay ภายหลังได้โดยไม่แก้กติกา
 - การกดกระโดดต้องค้างไว้จน fixed tick ถัดไปอ่าน ไม่หายเมื่อ frame rate สูงกว่า 64
 - v0.1 ยังว่ายน้ำไม่ได้: เดินลุยน้ำตื้นได้และถูกกันไม่ให้ลงน้ำลึก
 
@@ -102,14 +105,13 @@ survivor/
 
 - ผิวน้ำเป็น plane เดียวยาวเลยขอบเกาะไปถึงหมอก คลื่นขยับด้วย normal ใน shader
 - ส่ง heightmap เป็น texture ให้ shader น้ำ ใช้คำนวณความลึก สี และฟองชายฝั่ง โดยไม่ต้องเพิ่ม depth prepass
-- Directional light + cascaded shadows จำกัดระยะ, distance fog และ atmosphere ของ Bevy ถ้า atmosphere เกินงบให้เปลี่ยนเป็นสีพื้น + fog
+- Directional light + cascaded shadows จำกัดระยะ, distance fog และท้องฟ้าไล่สีตามเวลาใน shader
 
 ### Build profiles
 
 - `dev`: โค้ดเรา `opt-level = 1`, dependency `opt-level = 3`
 - `release`: thin LTO, `codegen-units = 1`
 - `profiling`: สืบทอดจาก release + debug symbols
-- เปิดเฉพาะ feature `3d` ของ Bevy ส่วนเครื่องมือ debug อยู่หลัง feature `dev`
 
 ## Milestones
 
@@ -117,21 +119,21 @@ survivor/
 
 | ขั้น | งาน | ผู้สร้าง | ผ่านเมื่อ |
 |---|---|---|---|
-| M0 | workspace, profiles, `check.ps1`, หน้าต่างเปล่า | `bevy-engineer` | `check.ps1` ผ่าน, เปิดหน้าต่างได้, log แสดง GTX 1050 |
+| M0 | workspace, profiles, `check.ps1`, หน้าต่างเปล่า | `graphics-engineer` | `check.ps1` ผ่าน, เปิดหน้าต่างได้, log แสดง GTX 1050 |
 | M1 | heightmap + chunk mesh + benchmark | `worldgen-engineer` | test ผ่าน: seed เดิมได้ผลเดิม, ขอบอยู่ใต้น้ำ, ขอบ chunk ตรงกัน, ไม่มี NaN |
-| M2 | แสดงเกาะ, LOD, collider, กล้องบินชั่วคราว | `bevy-engineer` | ไม่เห็นรอยแยก, collider ตรงกับ mesh, triangles อยู่ในงบ |
-| M3 | ผู้เล่นบุคคลที่หนึ่ง | `bevy-engineer` | เดินขึ้นลงเนินไม่สั่น, ไม่ทะลุพื้น, ความเร็วเท่ากันที่ 30 และ 144 FPS |
-| M4 | น้ำ, ท้องฟ้า, เงา, หมอก | `bevy-engineer` | เห็นแนวชายฝั่งชัด, ไม่เห็นขอบ plane น้ำ |
+| M2 | แสดงเกาะ, LOD, กล้องบินชั่วคราว | `graphics-engineer` | ไม่เห็นรอยแยก, ไม่มี validation error, triangles อยู่ในงบ |
+| M3 | ผู้เล่นบุคคลที่หนึ่ง | `graphics-engineer` | เดินขึ้นลงเนินไม่สั่น, ไม่ทะลุพื้น, ความเร็วเท่ากันที่ 30 และ 144 FPS |
+| M4 | น้ำ, ท้องฟ้า, เงา, หมอก | `graphics-engineer` | เห็นแนวชายฝั่งชัด, ไม่เห็นขอบ plane น้ำ |
 | M5 | วัดและปรับ performance | `perf-auditor` วัด, ผู้สร้างแก้ | ทุกงบในตารางผ่านบนเส้นทางกล้องที่กำหนดตายตัว |
 
-M0 กับ M1 ทำต่อกัน ตั้งแต่ M2 ไฟล์ทับกันมากจึงทำทีละงาน
+ตั้งแต่ M2 ไฟล์ใน `game` ทับกันมากจึงทำทีละงาน ส่วน S1–S4 ใน DESIGN.md อยู่ใน `sim` จึงทำขนานกับ M2 และ M4 ได้ แต่ S1 ต้องเสร็จก่อน M3
 
 ## Agents
 
 | Agent | Model | Effort | หน้าที่ | แก้โค้ด |
 |---|---|---|---|---|
 | `worldgen-engineer` | Sonnet | medium | algorithm ล้วนใน `crates/worldgen` มี test ชี้ถูกผิดได้ชัด | ได้ |
-| `bevy-engineer` | Opus | high | rendering, shader, physics, player ซึ่ง API เปลี่ยนบ่อยและบั๊กหายาก | ได้ |
+| `graphics-engineer` | Opus | high | `crates/game`: wgpu, shader, กล้อง, input, HUD ซึ่งผิดแล้วหาสาเหตุยาก | ได้ |
 | `code-reviewer` | Opus | high | หาบั๊กและจุดที่ผิดโครงสร้าง โดยเริ่มจาก context ใหม่ | ไม่ |
 | `perf-auditor` | Sonnet | medium | วัดตามขั้นตอนและเทียบกับงบ | ไม่ |
 
@@ -143,16 +145,17 @@ M0 กับ M1 ทำต่อกัน ตั้งแต่ M2 ไฟล์�
 | ของที่จะเพิ่ม | จุดที่ต่อ |
 |---|---|
 | ต้นไม้ หิน หญ้า | ฟังก์ชันวางตำแหน่งจาก seed ใน `worldgen`, วาดแบบ instancing ต่อ chunk |
-| เกาะใหญ่ขึ้นหรือหลายเกาะ | chunk เป็นหน่วยของ mesh และ collider อยู่แล้ว เพิ่มการโหลดตามระยะ |
+| เกาะใหญ่ขึ้นหรือหลายเกาะ | chunk เป็นหน่วยของ mesh อยู่แล้ว เพิ่มการโหลดตามระยะ |
 | Save | เก็บ seed + เวอร์ชัน generator + สิ่งที่ผู้เล่นเปลี่ยน ไม่เก็บทั้งโลก |
 | ขุดหรือปรับพื้น | แก้ heightmap แล้วสร้างใหม่เฉพาะ chunk นั้น |
 
-ข้อจำกัดที่ต้องรู้: heightmap ทำถ้ำหรือชะง่อนผาไม่ได้ ถ้าต้องการขุดอุโมงค์อิสระหรือมีถ้ำในตัวโลก ต้องเปลี่ยนไปใช้ voxel ซึ่งกระทบ M1 และ M2 โดยตรง จึงควรตัดสินใจก่อนเริ่ม M1
+ข้อจำกัดที่ต้องรู้: heightmap ทำถ้ำหรือชะง่อนผาไม่ได้ ถ้าต้องการขุดอุโมงค์อิสระหรือมีถ้ำในตัวโลก ต้องเปลี่ยนไปใช้ voxel ถ้ำน้ำขึ้นน้ำลงใน DESIGN.md ใช้โมเดลหินครอบแทน
 
 ## ความเสี่ยง
 
 | ความเสี่ยง | วิธีรับมือ |
 |---|---|
-| Agent เขียน Bevy API รุ่นเก่า (0.20 เปลี่ยน shader เป็น WESL และแก้ observer) | กฎใน CLAUDE.md: เช็กจาก source ที่ล็อกไว้ก่อนใช้ |
-| GTX 1050 ไม่ไหวกับเงา + atmosphere | วัดตั้งแต่ M2 และปรับ cascade, ระยะเงา, atmosphere ตามผล |
-| LOD crossfade เห็นการเปลี่ยนชัด | ปรับช่วงซ้อนของ `VisibilityRange` ก่อนคิดทำระบบ LOD เอง |
+| เขียน wgpu API ผิดรุ่น (เปลี่ยนทุกไตรมาส) | กฎใน CLAUDE.md: เช็กจาก source รุ่นที่ล็อกไว้ก่อนใช้ |
+| ต้องเขียนเงา, animation, เสียง และโหลดโมเดลเอง | ทำทีละส่วนเมื่อ milestone ต้องใช้ และทดสอบกติกาใน `sim` ไปก่อนด้วยรูปทรงง่าย ๆ |
+| GTX 1050 ไม่ไหวกับเงา | วัดตั้งแต่ M2 และปรับจำนวน cascade กับระยะเงาตามผล |
+| เห็นจังหวะเปลี่ยน LOD | ใช้ระยะเข้า/ออกต่างกัน แล้วค่อยเพิ่ม dither ถ้ายังเห็น |

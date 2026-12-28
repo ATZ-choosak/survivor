@@ -3,7 +3,7 @@ mod common;
 use std::num::NonZeroUsize;
 
 use common::maps;
-use worldgen::{Heightmap, SEA_LEVEL, WorldConfig};
+use worldgen::{Heightmap, NoiseLayer, SEA_LEVEL, WorldConfig, build_chunk_mesh};
 
 fn bits(map: &Heightmap) -> Vec<u32> {
     map.samples().iter().map(|h| h.to_bits()).collect()
@@ -232,7 +232,7 @@ fn spawn_point_is_dry_gentle_coastal_and_deterministic() {
         assert_eq!(map.find_spawn_point(), Some(spawn));
         let [x, y, z] = spawn;
         assert_eq!(y, map.height_at(x, z));
-        assert!((1.0..=6.0).contains(&y), "seed {seed}: height {y}");
+        assert!((2.0..=6.0).contains(&y), "seed {seed}: height {y}");
         assert!(map.normal_at(x, z)[1] >= 0.985, "seed {seed}");
 
         let near_water = (-64..=64).any(|dz| {
@@ -245,23 +245,173 @@ fn spawn_point_is_dry_gentle_coastal_and_deterministic() {
     }
 }
 
+/// FNV-1a (64 bit) taking each height's `u32` bit pattern as one input unit, in
+/// [`Heightmap::samples`] order.
+fn fingerprint(map: &Heightmap) -> u64 {
+    map.samples().iter().fold(0xcbf2_9ce4_8422_2325, |hash, h| {
+        (hash ^ u64::from(h.to_bits())).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// A failure here means that existing saves, which store only the seed, now load a different
+/// island. Do not update the values without a generator version change that handles that.
 #[test]
-fn invalid_configs_are_rejected() {
-    let valid = WorldConfig::default();
-    assert!(valid.validate().is_ok());
-    let cases: [fn(&mut WorldConfig); 7] = [
-        |c| c.cells = 1000,
-        |c| c.chunk_cells = 60,
-        |c| c.chunk_cells = 256,
-        |c| c.spacing = 0.0,
-        |c| c.seabed_depth = f32::NAN,
-        |c| c.edge_fade_end = 1.0,
-        |c| c.hills.octaves = 0,
+fn golden_output_is_unchanged() {
+    for (seed, expected) in [(1, 0xdae1_2845_e7a7_840c), (42, 0x91f4_9217_f9df_a89d)] {
+        let map = maps().iter().find(|m| m.config().seed == seed).unwrap();
+        assert_eq!(fingerprint(map), expected, "seed {seed}");
+    }
+}
+
+/// The full island at an eighth of the resolution.
+fn coarse(seed: u32) -> WorldConfig {
+    WorldConfig {
+        cells: 128,
+        spacing: 8.0,
+        chunk_cells: 8,
+        ..WorldConfig::with_seed(seed)
+    }
+}
+
+/// These seeds hash to a layer seed next to `i32::MAX`, which overflowed inside
+/// `fastnoise-lite`. Only builds with overflow checks, such as the test profile, panic.
+#[test]
+fn seeds_near_the_noise_seed_limit_generate() {
+    for seed in [561_677_400, 879_147_066, 1_085_045_213] {
+        let map = Heightmap::generate(&coarse(seed)).unwrap();
+        assert!(map.samples().iter().all(|h| h.is_finite()), "seed {seed}");
+    }
+}
+
+type Case = (&'static str, fn(&mut WorldConfig));
+
+#[test]
+fn every_bound_is_enforced() {
+    // Each entry breaks one bound; the text must appear in the error.
+    let cases: &[Case] = &[
+        ("chunk_cells", |c| c.chunk_cells = 0),
+        ("chunk_cells", |c| c.chunk_cells = 60),
+        ("chunk_cells", |c| c.chunk_cells = 248),
+        ("cells must", |c| c.cells = 0),
+        ("cells must", |c| c.cells = 1000),
+        ("cells must", |c| c.cells = 8256),
+        ("spacing", |c| c.spacing = 1e-40),
+        ("spacing", |c| c.spacing = 0.09),
+        ("spacing", |c| c.spacing = 16.1),
+        ("spacing", |c| c.spacing = 1e37),
+        ("seabed_depth", |c| c.seabed_depth = 0.9),
+        ("seabed_depth", |c| c.seabed_depth = 501.0),
+        ("seabed_depth", |c| c.seabed_depth = f32::NAN),
+        ("shore_radius", |c| c.shore_radius = 0.04),
+        ("shore_radius", |c| c.shore_radius = 1.1),
+        ("beach_slope", |c| c.beach_slope = 0.0009),
+        ("beach_slope", |c| c.beach_slope = 1.1),
+        ("hill_inland_width", |c| c.hill_inland_width = 0.9),
+        ("hill_inland_width", |c| c.hill_inland_width = 10_001.0),
+        ("mountain_inland_width", |c| c.mountain_inland_width = 0.9),
+        ("mountain_inland_width", |c| {
+            c.mountain_inland_width = 10_001.0
+        }),
+        ("hill_height", |c| c.hill_height = -0.1),
+        ("hill_height", |c| c.hill_height = 201.0),
+        ("mountain_height", |c| c.mountain_height = -0.1),
+        ("mountain_height", |c| c.mountain_height = 1001.0),
+        ("warp_amplitude", |c| c.warp_amplitude = -0.1),
+        ("warp_amplitude", |c| c.warp_amplitude = 1001.0),
+        ("warp_amplitude", |c| c.warp_amplitude = 1e30),
+        ("high_tide", |c| c.high_tide = -0.1),
+        ("high_tide", |c| c.high_tide = 10.1),
+        ("high_tide", |c| c.high_tide = f32::INFINITY),
+        ("edge fade", |c| c.edge_fade_start = -0.1),
+        ("edge fade", |c| c.edge_fade_start = c.edge_fade_end),
+        ("edge fade", |c| c.edge_fade_end = 1.0),
+        ("octaves", |c| c.hills.octaves = 0),
+        ("octaves", |c| c.mountains.octaves = 11),
+        ("octaves", |c| c.warp.octaves = 140),
+        ("frequency", |c| c.hills.frequency = 0.9e-5),
+        ("frequency", |c| c.mountains.frequency = 1.1),
+        ("lacunarity", |c| c.warp.lacunarity = 0.9),
+        ("lacunarity", |c| c.hills.lacunarity = 4.1),
+        ("lacunarity", |c| c.hills.lacunarity = 10.0),
+        ("gain", |c| c.mountains.gain = 0.009),
+        ("gain", |c| c.warp.gain = 1.1),
+        ("finest noise octave", |c| {
+            (c.hills.frequency, c.hills.lacunarity, c.hills.octaves) = (1.0, 4.0, 6);
+        }),
     ];
-    for (i, break_it) in cases.iter().enumerate() {
-        let mut config = valid.clone();
+    assert!(WorldConfig::default().validate().is_ok());
+    for (i, (expected, break_it)) in cases.iter().enumerate() {
+        let mut config = WorldConfig::default();
         break_it(&mut config);
-        assert!(Heightmap::generate(&config).is_err(), "case {i}");
+        let error = Heightmap::generate(&config)
+            .expect_err(expected)
+            .to_string();
+        assert!(error.contains(expected), "case {i}: {error}");
+    }
+}
+
+#[test]
+fn configs_at_the_limits_give_finite_maps_and_meshes() {
+    let layer = |frequency, octaves, lacunarity, gain| NoiseLayer {
+        frequency,
+        octaves,
+        lacunarity,
+        gain,
+    };
+    let lowest = |seed| WorldConfig {
+        spacing: 0.1,
+        seabed_depth: 1.0,
+        shore_radius: 0.05,
+        beach_slope: 0.001,
+        hill_inland_width: 1.0,
+        mountain_inland_width: 1.0,
+        hill_height: 0.0,
+        mountain_height: 0.0,
+        warp_amplitude: 0.0,
+        high_tide: 0.0,
+        hills: layer(1e-5, 1, 1.0, 0.01),
+        mountains: layer(1e-5, 1, 1.0, 0.01),
+        warp: layer(1e-5, 1, 1.0, 0.01),
+        ..coarse(seed)
+    };
+    // The largest map, with noise at both ends of the finest-octave limit.
+    let highest = |seed| WorldConfig {
+        cells: 8192,
+        chunk_cells: 128,
+        spacing: 16.0,
+        seabed_depth: 500.0,
+        shore_radius: 1.0,
+        beach_slope: 1.0,
+        hill_inland_width: 10_000.0,
+        mountain_inland_width: 10_000.0,
+        hill_height: 200.0,
+        mountain_height: 1000.0,
+        warp_amplitude: 1000.0,
+        high_tide: 10.0,
+        hills: layer(1.0, 10, 2.0, 1.0),
+        mountains: layer(1000.0 / 262_144.0, 10, 4.0, 1.0),
+        warp: layer(1.0, 5, 4.0, 1.0),
+        ..WorldConfig::with_seed(seed)
+    };
+    // The largest map is too slow to generate here, so its noise and ranges run on a grid
+    // with the same extent: 16 m * 8192 = 128 km.
+    let highest_extent = |seed| WorldConfig {
+        cells: 512,
+        spacing: 16.0,
+        chunk_cells: 64,
+        ..highest(seed)
+    };
+    for seed in [1, 42, u32::MAX] {
+        assert!(highest(seed).validate().is_ok());
+        for config in [lowest(seed), highest_extent(seed)] {
+            let map = Heightmap::generate(&config).unwrap();
+            assert!(map.samples().iter().all(|h| h.is_finite()));
+            assert_eq!(map.sample(0, 0), -config.seabed_depth);
+            let middle = config.chunks_per_side() / 2;
+            let mesh = build_chunk_mesh(&map, middle, middle, 0);
+            assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+            assert!(mesh.normals.iter().flatten().all(|v| v.is_finite()));
+        }
     }
 }
 

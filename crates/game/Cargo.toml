@@ -9,12 +9,16 @@ publish.workspace = true
 name = "survivor"
 path = "src/main.rs"
 
-[features]
-# Developer tooling, never enabled in shipped builds.
-dev = []
-
 [dependencies]
-bevy.workspace = true
+bytemuck.workspace = true
+env_logger.workspace = true
+glam.workspace = true
+log.workspace = true
+pollster.workspace = true
+sim.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+worldgen.workspace = true
 
 [lints]
 workspace = true

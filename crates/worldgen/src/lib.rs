@@ -20,7 +20,7 @@
 //! `(p00, p10, p01)` and `(p10, p11, p01)`, where `p10` is `(x0, z1)` and `p01` is `(x1, z0)`.
 //! LOD meshes and [`Heightmap::height_at`] use the same split, so physics matches visuals.
 //! This diagonal maps onto itself when `x` and `z` are swapped, but the heights do not: see
-//! [`Heightmap::chunk_heights_xz`] for the axis order Avian expects.
+//! [`Heightmap::chunk_heights_xz`] for the axis order a parry3d heightfield expects.
 
 mod chunk_mesh;
 mod config;
