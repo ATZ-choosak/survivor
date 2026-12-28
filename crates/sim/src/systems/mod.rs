@@ -5,7 +5,9 @@ mod building;
 mod combat;
 mod crafting;
 mod day_night;
+mod departure;
 mod enemies;
+mod forage;
 mod loot;
 mod movement;
 mod player;
@@ -38,6 +40,7 @@ impl GameState {
         }
         self.tick += 1;
         day_night::step(&mut self.day_night, events);
+        forage::step(self, ground);
         wave::step(self, ground, events);
         let around = Surroundings {
             ground,
@@ -45,6 +48,7 @@ impl GameState {
         };
         player::step(&mut self.player, input, &around);
         self.player.heal(self.day_night.phase);
+        combat::drown(self, events);
         combat::swing(self, events);
         if input.interact {
             loot::interact(self, events);
@@ -58,6 +62,7 @@ impl GameState {
         boss::step(self, ground, events);
         combat::spring_traps(self, events);
         combat::remove_destroyed(self, events);
+        departure::step(self, events);
     }
 
     fn carry_out(

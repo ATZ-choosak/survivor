@@ -1,6 +1,9 @@
 //! Every state change of a boss, and the way from the first blow to the installed ship part.
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+mod common;
+
+use common::duel;
+use glam::{Vec2, Vec3};
 use sim::{config::*, save, *};
 
 struct Land<F>(F);
@@ -313,43 +316,6 @@ fn blows_wake_it_and_hurt_more_while_it_staggers() {
     }
 }
 
-/// A patient fighter: walks out of a swipe, dodges the rest as it lands, and strikes in between.
-fn duel(state: &GameState, kind: BossKind) -> PlayerInput {
-    let boss = state.bosses.iter().find(|b| b.kind == kind).unwrap();
-    let offset = (boss.position - state.player.position).xz();
-    let input = PlayerInput {
-        yaw: (-offset.x).atan2(-offset.y),
-        ..Default::default()
-    };
-    let close = offset.length() < ATTACK_RANGE + 0.5;
-    let approach = PlayerInput {
-        movement: if close { Vec2::ZERO } else { Vec2::Y },
-        ..input
-    };
-    let can_dodge = state.player.stamina >= DODGE_STAMINA;
-    match boss.state {
-        BossState::Telegraph {
-            attack: BossAttack::Swipe,
-            ..
-        } => PlayerInput {
-            movement: Vec2::NEG_Y,
-            ..input
-        },
-        BossState::Telegraph { ticks_left, .. } if ticks_left <= 4 && can_dodge => PlayerInput {
-            dodge: true,
-            movement: Vec2::X,
-            ..input
-        },
-        BossState::Telegraph { .. } | BossState::Attack { .. } => input,
-        BossState::Stagger { .. } => PlayerInput {
-            attack: close && state.player.stamina > DODGE_STAMINA + ATTACK_STAMINA,
-            ..approach
-        },
-        BossState::Patrol { .. } | BossState::Chase => approach,
-        BossState::Defeated => PlayerInput::default(),
-    }
-}
-
 #[test]
 fn the_first_boss_can_be_beaten_and_its_part_reaches_the_ship() {
     let mut state = meet(WARDEN, 10.0);
@@ -432,5 +398,51 @@ fn impossible_bosses_are_rejected_on_load() {
             matches!(result, Err(save::SaveError::Invalid("boss"))),
             "{index}"
         );
+    }
+}
+
+#[test]
+fn the_golem_is_shielded_while_the_sea_covers_its_feet() {
+    let golem = BossKind::CoralGolem;
+    let swing = PlayerInput {
+        attack: true,
+        ..Default::default()
+    };
+    let shore = Land(|_, _| 0.0);
+    let quarter = u64::from(TIDE_PERIOD_TICKS / 4);
+    for (tick, factor) in [(quarter, GOLEM_WET_FACTOR), (3 * quarter, 1.0)] {
+        for (kind, factor) in [(golem, factor), (WARDEN, 1.0)] {
+            let mut state = meet(kind, 3.0);
+            state.tick = tick;
+            boss(&mut state, kind).state = BossState::Stagger {
+                ticks_left: BOSS_CRASH_TICKS,
+            };
+            boss(&mut state, kind).position.y = 0.0;
+            state.player.position.y = 0.0;
+            let events = run_on(&mut state, swing, &shore, ATTACK_TICKS);
+            let expected = BARE_HANDS_DAMAGE * STAGGER_BONUS * factor;
+            assert_eq!(hurt(&events, Target::Boss(kind)), [expected]);
+        }
+    }
+}
+
+#[test]
+fn only_the_island_lord_rages_and_only_below_half() {
+    let telegraph = |kind: BossKind, share: f32| {
+        let mut state = meet(kind, 2.0);
+        boss(&mut state, kind).hp = kind.spec().max_hp * share;
+        boss(&mut state, kind).state = BossState::Chase;
+        idle(&mut state, 1);
+        match state_of(&state, kind) {
+            BossState::Telegraph { attack, ticks_left } => {
+                ticks_left as f32 / attack.spec().telegraph_ticks as f32
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    for kind in BossKind::ALL {
+        assert_eq!(telegraph(kind, 0.51), 1.0);
+        let raging = telegraph(kind, 0.49) < 0.7;
+        assert_eq!(raging, kind == BossKind::IslandLord);
     }
 }

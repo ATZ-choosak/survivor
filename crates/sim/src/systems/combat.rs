@@ -6,7 +6,7 @@ use crate::{
     config,
     model::{
         Boss, BossState, Building, BuildingKind, Enemy, GameEvent, GameState, GridCell, Loot,
-        Player, PlayerAction, RunState, Target, ToolKind,
+        Player, PlayerAction, RunState, Shipyard, Target, ToolKind,
     },
 };
 
@@ -33,12 +33,42 @@ pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
             hurt_enemy(enemy, damage, events);
         }
     }
+    let sea = state.tide_level();
     for boss in &mut state.bosses {
         let reach = config::ATTACK_RANGE + config::BOSS_RADIUS;
         if in_arc(player.position, facing, boss.position, reach) {
-            hurt_boss(boss, damage, events);
+            let factor = if boss.is_shielded(sea) {
+                config::GOLEM_WET_FACTOR
+            } else {
+                1.0
+            };
+            hurt_boss(boss, damage * factor, events);
         }
     }
+}
+
+/// Runs down the breath of a player whose head is under water, then their hit points.
+pub fn drown(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let sea = state.tide_level();
+    let player = &mut state.player;
+    if sea <= player.position.y + config::MOUTH_HEIGHT {
+        player.breath_ticks =
+            (player.breath_ticks + config::BREATH_RECOVERY).min(config::BREATH_TICKS);
+        return;
+    }
+    player.breath_ticks = player.breath_ticks.saturating_sub(1);
+    if player.breath_ticks == 0 && state.tick.is_multiple_of(config::TICK_HZ.into()) {
+        // Dodging does not help against this.
+        wound(player, config::DROWNING_DAMAGE, events);
+    }
+}
+
+pub fn hurt_ship(ship: &mut Shipyard, amount: f32, events: &mut Vec<GameEvent>) {
+    ship.hp = (ship.hp - amount).max(0.0);
+    events.push(GameEvent::Damaged {
+        target: Target::Ship,
+        amount,
+    });
 }
 
 /// Whether a melee attack from `at` towards `facing` connects with somebody at `other`.
@@ -79,10 +109,12 @@ pub fn spring_traps(state: &mut GameState, events: &mut Vec<GameEvent>) {
 }
 
 pub fn hurt_player(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
-    match player.action {
-        PlayerAction::Dodge { .. } => return,
-        PlayerAction::Free | PlayerAction::Attack { .. } => {}
+    if !player.is_dodging() {
+        wound(player, amount, events);
     }
+}
+
+fn wound(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
     player.hp = (player.hp - amount).max(0.0);
     events.push(GameEvent::Damaged {
         target: Target::Player,

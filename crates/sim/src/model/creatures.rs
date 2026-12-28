@@ -2,6 +2,7 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{EntityId, ShipPart};
+use crate::config;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum EnemyKind {
@@ -92,4 +93,22 @@ pub struct Boss {
     pub facing: Vec2,
     pub hp: f32,
     pub state: BossState,
+}
+
+impl Boss {
+    /// The island lord fights harder once it is half beaten.
+    pub fn is_raging(&self) -> bool {
+        match self.kind {
+            BossKind::WreckWarden | BossKind::CoralGolem => false,
+            BossKind::IslandLord => self.hp < self.kind.spec().max_hp * config::LORD_RAGE_HP,
+        }
+    }
+
+    /// Whether the sea at this level shields it. The golem has to be fought at low tide.
+    pub fn is_shielded(&self, sea: f32) -> bool {
+        match self.kind {
+            BossKind::WreckWarden | BossKind::IslandLord => false,
+            BossKind::CoralGolem => sea > self.position.y,
+        }
+    }
 }

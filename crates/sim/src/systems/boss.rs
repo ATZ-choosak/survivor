@@ -86,23 +86,34 @@ fn chase(boss: &mut Boss, state: &mut GameState, ground: &impl Ground) -> BossSt
     if (player.y - boss.position.y).abs() <= config::MELEE_HEIGHT
         && let Some(attack) = choose_attack(boss, offset.length(), &mut state.rng)
     {
-        return telegraph(attack);
+        return telegraph(boss, attack);
     }
     let around = surroundings(state, ground);
-    let speed = boss.kind.spec().speed;
+    let rage = if boss.is_raging() {
+        config::LORD_RAGE_SPEED
+    } else {
+        1.0
+    };
+    let speed = boss.kind.spec().speed * rage;
     let wanted = boss.facing * speed * TICK_SECONDS;
     // Checked before moving: afterwards the boss may already have slid along it.
     let obstructed = around.obstacle(boss.position, wanted).is_some();
     if !walk(boss, player.xz(), speed, &around) && obstructed {
-        return telegraph(BossAttack::Swipe);
+        return telegraph(boss, BossAttack::Swipe);
     }
     BossState::Chase
 }
 
-fn telegraph(attack: BossAttack) -> BossState {
+fn telegraph(boss: &Boss, attack: BossAttack) -> BossState {
+    let ticks = attack.spec().telegraph_ticks;
+    let (part, whole) = config::LORD_RAGE_TELEGRAPH;
     BossState::Telegraph {
         attack,
-        ticks_left: attack.spec().telegraph_ticks,
+        ticks_left: if boss.is_raging() {
+            ticks * part / whole
+        } else {
+            ticks
+        },
     }
 }
 

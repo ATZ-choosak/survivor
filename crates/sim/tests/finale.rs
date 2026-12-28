@@ -1,0 +1,407 @@
+//! Tide, the departure, and a whole run from the first day to the escape.
+
+mod common;
+
+use common::duel;
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use sim::{config::*, save, *};
+
+struct Land<F>(F);
+
+impl<F: Fn(f32, f32) -> f32> Ground for Land<F> {
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        (self.0)(x, z)
+    }
+}
+
+const MEADOW: Land<fn(f32, f32) -> f32> = Land(|_, _| 1.0);
+const SHIP: Vec3 = Vec3::new(5.0, 1.0, 5.0);
+const IDLE: PlayerInput = PlayerInput {
+    movement: Vec2::ZERO,
+    yaw: 0.0,
+    sprint: false,
+    jump: false,
+    dodge: false,
+    attack: false,
+    interact: false,
+    command: None,
+};
+const INTERACT: PlayerInput = PlayerInput {
+    interact: true,
+    ..IDLE
+};
+
+fn new_game() -> GameState {
+    let start = Vec3::new(1.0, 1.0, 1.0);
+    GameState::new(3, start, SHIP, |_| Vec3::X * 10_000.0)
+}
+
+/// At the ship with every part but the last installed, and the last in hand.
+fn nearly_done() -> GameState {
+    let mut state = new_game();
+    state.shipyard.installed.insert(ShipPart::Rudder);
+    state.shipyard.installed.insert(ShipPart::Sail);
+    state.player.inventory.ship_parts.insert(ShipPart::Engine);
+    state
+}
+
+fn run_on(
+    state: &mut GameState,
+    input: PlayerInput,
+    ground: &impl Ground,
+    ticks: u32,
+) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        state.step(&input, ground, &mut events);
+    }
+    events
+}
+
+#[test]
+fn high_tide_drowns_only_whoever_stays_under_for_too_long() {
+    let seabed = Land(|_, _| -1.0);
+    let high = u64::from(TIDE_PERIOD_TICKS / 4);
+    let mut state = new_game();
+    state.player.position.y = -1.0;
+    state.tick = high - u64::from(BREATH_TICKS / 2);
+    run_on(&mut state, IDLE, &seabed, BREATH_TICKS - 1);
+    assert_eq!(state.player.hp, PLAYER_MAX_HP);
+    assert_eq!(state.player.breath_ticks, 1);
+    // Dodging does not help.
+    let dodge = PlayerInput {
+        dodge: true,
+        ..IDLE
+    };
+    let events = run_on(&mut state, dodge, &seabed, 2 * TICK_HZ);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(state.player.hp < PLAYER_MAX_HP - DROWNING_DAMAGE);
+
+    run_on(
+        &mut state,
+        IDLE,
+        &MEADOW,
+        BREATH_TICKS / BREATH_RECOVERY + 1,
+    );
+    // Standing on land that has risen under them.
+    assert_eq!(state.player.breath_ticks, BREATH_TICKS);
+
+    let mut low = new_game();
+    low.player.position.y = -1.0;
+    low.tick = 3 * high - u64::from(BREATH_TICKS);
+    assert!(run_on(&mut low, IDLE, &seabed, 2 * BREATH_TICKS).is_empty());
+}
+
+#[test]
+fn the_last_part_starts_the_countdown_and_the_ship_is_what_they_come_for() {
+    let mut state = nearly_done();
+    let events = run_on(&mut state, INTERACT, &MEADOW, 1);
+    assert_eq!(
+        events,
+        [
+            GameEvent::ShipPartInstalled(ShipPart::Engine),
+            GameEvent::DepartureStarted
+        ]
+    );
+    // Far from the ship, the player is left alone.
+    state.player.position = Vec3::X * 300.0;
+    let mut kinds = Vec::new();
+    for _ in 0..60 * TICK_HZ {
+        run_on(&mut state, IDLE, &MEADOW, 1);
+        for enemy in &state.enemies {
+            if !kinds.contains(&enemy.kind) {
+                kinds.push(enemy.kind);
+            }
+            assert_ne!(enemy.target, EnemyTarget::Building(EntityId(0)));
+        }
+    }
+    assert_eq!(kinds.len(), 2);
+    assert!(state.shipyard.hp < SHIP_MAX_HP);
+    assert_eq!(state.player.hp, PLAYER_MAX_HP);
+}
+
+#[test]
+fn a_wrecked_ship_ends_the_countdown_until_it_is_repaired() {
+    let mut state = nearly_done();
+    run_on(&mut state, INTERACT, &MEADOW, 1);
+    state.shipyard.hp = 1.0;
+    state.player.position = Vec3::X * 300.0;
+    let events = run_on(&mut state, IDLE, &MEADOW, 30 * TICK_HZ);
+    assert!(events.contains(&GameEvent::DepartureFailed));
+    assert_eq!(state.run, RunState::Surviving);
+    assert_eq!(state.shipyard.progress(), (3, 3));
+
+    state.enemies.clear();
+    state.player.position = SHIP;
+    let events = run_on(&mut state, INTERACT, &MEADOW, 1);
+    let poor = GameEvent::CommandRejected(Rejection::NotEnoughResources);
+    assert_eq!(events, [poor]);
+    let blows = (SHIP_MAX_HP / SHIP_REPAIR) as u32;
+    let wood = blows * SHIP_REPAIR_COST[0].1;
+    let resources = &mut state.player.inventory.resources;
+    resources.insert(ResourceKind::Wood, wood);
+    let events = run_on(&mut state, INTERACT, &MEADOW, blows);
+    assert_eq!(events, vec![GameEvent::ShipRepaired; blows as usize]);
+    let events = run_on(&mut state, INTERACT, &MEADOW, 1);
+    assert_eq!(events, [GameEvent::DepartureStarted]);
+}
+
+#[test]
+fn the_ship_leaves_on_the_exact_tick_but_waits_for_the_player() {
+    for near in [true, false] {
+        let mut state = nearly_done();
+        run_on(&mut state, INTERACT, &MEADOW, 1);
+        let distance = if near { 0.5 } else { 1.5 } * BOARDING_RANGE;
+        state.player.position = SHIP + Vec3::X * distance;
+        let step = |state: &mut GameState| {
+            state.enemies.clear();
+            run_on(state, IDLE, &MEADOW, 1)
+        };
+        // The tick that started it has already counted.
+        for _ in 0..DEPARTURE_TICKS - 2 {
+            assert!(step(&mut state).is_empty());
+        }
+        if near {
+            assert_eq!(step(&mut state), [GameEvent::Escaped]);
+            assert_eq!(state.run, RunState::Escaped);
+            continue;
+        }
+        for _ in 0..10 {
+            assert!(step(&mut state).is_empty());
+        }
+        assert_eq!(state.run, RunState::Departing { ticks_left: 0 });
+        state.player.position = SHIP;
+        assert_eq!(step(&mut state), [GameEvent::Escaped]);
+    }
+}
+
+#[test]
+fn impossible_endgames_are_rejected_on_load() {
+    type Break = fn(&mut GameState);
+    let cases: [(&str, Break); 4] = [
+        ("departure", |s| {
+            s.run = RunState::Departing {
+                ticks_left: DEPARTURE_TICKS + 1,
+            };
+        }),
+        ("ship hp", |s| s.shipyard.hp = -1.0),
+        ("ship hp", |s| s.shipyard.hp = 1e9),
+        ("breath", |s| s.player.breath_ticks = u32::MAX),
+    ];
+    for (expected, break_it) in cases {
+        let mut state = new_game();
+        break_it(&mut state);
+        match save::from_json(&save::to_json(&state).unwrap()) {
+            Err(save::SaveError::Invalid(what)) => assert_eq!(what, expected),
+            other => panic!("{expected}: {other:?}"),
+        }
+    }
+}
+
+const FOREST: Vec3 = Vec3::new(120.0, 2.0, 0.0);
+const CAVE: Vec3 = Vec3::new(0.0, 0.0, -200.0);
+const RUINS: Vec3 = Vec3::new(-120.0, 2.0, 0.0);
+
+/// Level land with a shallow basin around the cave.
+fn island(x: f32, z: f32) -> f32 {
+    let distance = Vec2::new(x - CAVE.x, z - CAVE.z).length();
+    ((distance - 15.0) / 20.0).clamp(0.0, 2.0)
+}
+
+#[test]
+fn resources_return_every_morning_on_dry_level_ground_and_never_pile_up() {
+    // Sea in the west, a cliff in the east.
+    let ground = Land(|x: f32, _z| {
+        if x < 50.0 {
+            2.0 + 0.1 * x
+        } else {
+            7.0 + 3.0 * (x - 50.0)
+        }
+    });
+    let mut state = new_game();
+    state.scatter_resources(&ground);
+    assert!(state.pickups.len() > FORAGE_COUNT / 2);
+    for day in 0..3 {
+        state.pickups.truncate(day * 20);
+        state.day_night = DayNightState {
+            day: 1,
+            phase: DayPhase::Night,
+            elapsed_ticks: NIGHT_TICKS - 1,
+        };
+        run_on(&mut state, IDLE, &ground, 1);
+        assert!((FORAGE_COUNT / 2..=FORAGE_COUNT).contains(&state.pickups.len()));
+        for pickup in &state.pickups {
+            let Vec3 { x, y, z } = pickup.position;
+            assert_eq!(y, ground.height_at(x, z));
+            assert!(y > TIDE_AMPLITUDE && x < 50.5);
+        }
+    }
+}
+
+/// Plays by the rules only: it reads the state, and acts through inputs.
+fn survivor(state: &GameState) -> PlayerInput {
+    let at = state.player.position;
+    let towards = |goal: Vec3| {
+        let offset = goal - at;
+        PlayerInput {
+            yaw: (-offset.x).atan2(-offset.z),
+            ..IDLE
+        }
+    };
+    let walk_to = |goal: Vec3| PlayerInput {
+        movement: Vec2::Y,
+        ..towards(goal)
+    };
+    let closest = |a: &&Enemy, b: &&Enemy| {
+        let distance = |enemy: &Enemy| enemy.position.distance(at);
+        distance(a).total_cmp(&distance(b))
+    };
+    // Swings as it comes into range, then steps back until the next swing.
+    let strike = |enemy: &Enemy| {
+        let distance = enemy.position.distance(at);
+        // How far it comes closer before the swing connects.
+        let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;
+        let range = ATTACK_RANGE + enemy.kind.spec().speed * lead;
+        let swinging = matches!(state.player.action, PlayerAction::Attack { .. });
+        PlayerInput {
+            attack: distance < range,
+            movement: if swinging && distance < ENEMY_REACH + 0.5 {
+                Vec2::NEG_Y
+            } else {
+                Vec2::ZERO
+            },
+            ..towards(enemy.position)
+        }
+    };
+    if let RunState::Departing { .. } = state.run {
+        // Goes after whatever is about to reach the ship, and else waits beside it.
+        let post = SHIP + Vec3::X * 4.0;
+        let intruder = (state.enemies.iter())
+            .filter(|enemy| enemy.position.distance(SHIP) < 20.0)
+            .min_by(closest);
+        return match intruder {
+            Some(enemy) if enemy.position.distance(at) < 3.0 => strike(enemy),
+            Some(enemy) => walk_to(enemy.position),
+            None if at.distance(post) > 3.0 => walk_to(post),
+            None => IDLE,
+        };
+    }
+    let nearest_enemy = (state.enemies.iter())
+        .filter(|enemy| enemy.position.distance(at) < 12.0)
+        .min_by(closest);
+    if let Some(enemy) = nearest_enemy {
+        return strike(enemy);
+    }
+    let inventory = &state.player.inventory;
+    let spear = PlayerCommand::Craft {
+        tool: ToolKind::Spear,
+        tier: ToolTier::Metal,
+    };
+    if !inventory.tools.contains_key(&ToolKind::Spear)
+        && inventory.can_afford(ToolTier::Metal.cost())
+    {
+        return PlayerInput {
+            command: Some(spear),
+            ..IDLE
+        };
+    }
+    let duelling = |boss: &&Boss| {
+        let engaged = !matches!(boss.state, BossState::Patrol { .. } | BossState::Defeated);
+        engaged && boss.position.distance(at) < BOSS_LEASH
+    };
+    let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
+    if let Some(boss) = state.bosses.iter().find(duelling) {
+        return if dry(boss) {
+            duel(state, boss.kind)
+        } else {
+            PlayerInput {
+                sprint: true,
+                ..walk_to(SHIP)
+            }
+        };
+    }
+    let is_part = |pickup: &&Pickup| matches!(pickup.loot, Loot::ShipPart(_));
+    // Enough for the spear and to repair the ship from a wreck.
+    let is_needed = |pickup: &&Pickup| match pickup.loot {
+        Loot::ShipPart(_) => true,
+        Loot::Resource { kind, .. } => {
+            let owned = inventory.resources.get(&kind).copied().unwrap_or(0);
+            match kind {
+                ResourceKind::Wood => owned < 25,
+                ResourceKind::Fiber | ResourceKind::Scrap => {
+                    owned < 12 && !inventory.tools.contains_key(&ToolKind::Spear)
+                }
+                ResourceKind::Stone => false,
+            }
+        }
+    };
+    let nearest_pickup = (state.pickups.iter()).filter(is_needed).min_by(|a, b| {
+        let key = |p: &&Pickup| (!is_part(p), p.position.distance(at));
+        let ((a_part, a_far), (b_part, b_far)) = (key(a), key(b));
+        a_part.cmp(&b_part).then(a_far.total_cmp(&b_far))
+    });
+    if let Some(pickup) = nearest_pickup {
+        return if pickup.position.distance(at) < PICKUP_RANGE - 0.5 {
+            INTERACT
+        } else {
+            walk_to(pickup.position)
+        };
+    }
+    if !inventory.ship_parts.is_empty() || state.shipyard.is_complete() {
+        return if at.distance(SHIP) < SHIP_RANGE - 1.0 {
+            INTERACT
+        } else {
+            walk_to(SHIP)
+        };
+    }
+    let clock = &state.day_night;
+    let early = clock.phase == DayPhase::Day && clock.progress() < 0.75;
+    let next = (state.bosses.iter())
+        .find(|boss| boss.state != BossState::Defeated && dry(boss))
+        .filter(|_| early && state.player.hp > 95.0);
+    next.map_or(IDLE, |boss| walk_to(boss.position))
+}
+
+#[test]
+fn a_run_can_be_played_from_the_first_day_to_the_escape() {
+    let ground = Land(island);
+    let start = Vec3::new(1.0, 1.0, 1.0);
+    let mut state = GameState::new(11, start, SHIP, |kind| match kind {
+        BossKind::WreckWarden => FOREST,
+        BossKind::CoralGolem => CAVE,
+        BossKind::IslandLord => RUINS,
+    });
+    state.scatter_resources(&ground);
+    let mut events = Vec::new();
+    let limit = 30 * (DAY_TICKS + NIGHT_TICKS);
+    let mut ticks = 0;
+    while !matches!(state.run, RunState::Escaped | RunState::Dead) && ticks < limit {
+        let input = survivor(&state);
+        state.step(&input, &ground, &mut events);
+        ticks += 1;
+        // Rarely, because a long run would spend most of its time on this.
+        if ticks % 9_973 == 0 {
+            state = save::from_json(&save::to_json(&state).unwrap()).unwrap();
+        }
+    }
+    let beaten = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::BossDefeated(_)))
+        .count();
+    assert_eq!(
+        state.run,
+        RunState::Escaped,
+        "day {}, {beaten} bosses beaten, player {:?} {}, bosses {:?}",
+        state.day_night.day,
+        state.player.position,
+        state.player.hp,
+        state.bosses
+    );
+    assert_eq!(beaten, 3);
+    assert!(at_ship(&state));
+}
+
+fn at_ship(state: &GameState) -> bool {
+    let distance = state.player.position.xz().distance(SHIP.xz());
+    distance <= BOARDING_RANGE
+}

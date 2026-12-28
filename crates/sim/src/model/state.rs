@@ -63,6 +63,8 @@ pub struct Player {
     pub grounded: bool,
     pub hp: f32,
     pub stamina: f32,
+    /// Time left under water.
+    pub breath_ticks: u32,
     pub action: PlayerAction,
     pub inventory: Inventory,
 }
@@ -109,7 +111,8 @@ pub struct PlayerInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
     Surviving,
-    /// All parts are installed: hold the ship until the timer runs out.
+    /// All parts are installed: hold the ship until the timer runs out, then be there. At 0 the
+    /// ship waits for the player.
     Departing {
         ticks_left: u32,
     },
@@ -159,6 +162,7 @@ impl GameState {
                 grounded: false,
                 hp: config::PLAYER_MAX_HP,
                 stamina: config::PLAYER_MAX_STAMINA,
+                breath_ticks: config::BREATH_TICKS,
                 action: PlayerAction::Free,
                 inventory: Inventory::default(),
             },

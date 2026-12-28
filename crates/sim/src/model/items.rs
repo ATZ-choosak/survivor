@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-use crate::config::Cost;
+use crate::config::{Cost, SHIP_MAX_HP};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ResourceKind {
@@ -87,6 +87,7 @@ impl Inventory {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Shipyard {
     pub position: Vec3,
+    pub hp: f32,
     pub installed: BTreeSet<ShipPart>,
 }
 
@@ -94,6 +95,7 @@ impl Shipyard {
     pub fn new(position: Vec3) -> Self {
         Self {
             position,
+            hp: SHIP_MAX_HP,
             installed: BTreeSet::new(),
         }
     }

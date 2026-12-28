@@ -1,9 +1,11 @@
+use super::departure;
 use crate::{
     config,
     model::{GameEvent, GameState, Loot},
 };
 
-/// Takes the nearest pickup in reach; with none in reach, installs carried parts on the ship.
+/// Takes the nearest pickup in reach; with none in reach, works on the ship: installs carried
+/// parts, then repairs it or sets off.
 pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let feet = state.player.position;
     let nearest = state
@@ -32,5 +34,6 @@ pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
             state.shipyard.installed.insert(part);
             events.push(GameEvent::ShipPartInstalled(part));
         }
+        departure::prepare(state, events);
     }
 }

@@ -33,19 +33,44 @@ pub enum Rejection {
 /// they are output only and never saved.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GameEvent {
-    Damaged { target: Target, amount: f32 },
+    Damaged {
+        target: Target,
+        amount: f32,
+    },
     LootPickedUp(Loot),
-    PhaseChanged { day: u32, phase: DayPhase },
-    WaveStarted { day: u32 },
-    ToolCrafted { tool: ToolKind, tier: ToolTier },
-    BuildingPlaced { id: EntityId, kind: BuildingKind },
-    BuildingRepaired { id: EntityId },
+    PhaseChanged {
+        day: u32,
+        phase: DayPhase,
+    },
+    WaveStarted {
+        day: u32,
+    },
+    ToolCrafted {
+        tool: ToolKind,
+        tier: ToolTier,
+    },
+    BuildingPlaced {
+        id: EntityId,
+        kind: BuildingKind,
+    },
+    BuildingRepaired {
+        id: EntityId,
+    },
     CommandRejected(Rejection),
-    EnemyDefeated { id: EntityId, kind: EnemyKind },
-    BuildingDestroyed { id: EntityId, kind: BuildingKind },
+    EnemyDefeated {
+        id: EntityId,
+        kind: EnemyKind,
+    },
+    BuildingDestroyed {
+        id: EntityId,
+        kind: BuildingKind,
+    },
     BossDefeated(BossKind),
     ShipPartInstalled(ShipPart),
+    ShipRepaired,
     DepartureStarted,
+    /// The ship was wrecked. It has to be repaired before the next attempt.
+    DepartureFailed,
     PlayerDied,
     Escaped,
 }

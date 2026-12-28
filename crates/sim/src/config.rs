@@ -82,7 +82,23 @@ const _: () = assert!(WAVE_MAX * WAVE_SPAWN_TICKS < NIGHT_TICKS);
 /// From this day on, every `BRUTE_EVERY`th enemy is a brute.
 pub const BRUTE_FIRST_DAY: u32 = 2;
 pub const BRUTE_EVERY: u32 = 4;
-/// Enemies appear between these distances from the player.
+/// Every morning, resources wash up or grow back until this many pickups lie around.
+pub const FORAGE_COUNT: usize = 60;
+/// They appear between these distances from the ship.
+pub const FORAGE_MIN_DISTANCE: f32 = 10.0;
+pub const FORAGE_MAX_DISTANCE: f32 = 160.0;
+/// What a place yields, as likely as it is listed.
+pub const FORAGE: [(ResourceKind, u32); 7] = [
+    (ResourceKind::Wood, 4),
+    (ResourceKind::Wood, 4),
+    (ResourceKind::Wood, 4),
+    (ResourceKind::Fiber, 3),
+    (ResourceKind::Fiber, 3),
+    (ResourceKind::Stone, 4),
+    (ResourceKind::Scrap, 3),
+];
+
+/// Enemies appear between these distances from the player, or from a departing ship.
 pub const SPAWN_MIN_DISTANCE: f32 = 25.0;
 pub const SPAWN_MAX_DISTANCE: f32 = 35.0;
 
@@ -96,6 +112,35 @@ pub const ENEMY_SPACING: f32 = 0.9;
 pub const BRUTE_SIGHT: f32 = 20.0;
 /// A brute that is this close to the player ignores buildings.
 pub const BRUTE_PLAYER_RANGE: f32 = 4.0;
+
+/// The mouth is this far above the feet.
+pub const MOUTH_HEIGHT: f32 = 1.6;
+/// How long the player can stay under water.
+pub const BREATH_TICKS: u32 = seconds(10);
+/// Breath comes back this many times as fast as it runs out.
+pub const BREATH_RECOVERY: u32 = 4;
+/// Dealt once per second without breath.
+pub const DROWNING_DAMAGE: f32 = 8.0;
+
+pub const SHIP_MAX_HP: f32 = 600.0;
+pub const SHIP_RADIUS: f32 = 3.0;
+/// One interaction with a damaged, complete ship costs this and restores `SHIP_REPAIR`.
+pub const SHIP_REPAIR_COST: Cost = &[(ResourceKind::Wood, 5)];
+pub const SHIP_REPAIR: f32 = 150.0;
+/// How close the player must be to leave with the ship.
+pub const BOARDING_RANGE: f32 = 12.0;
+/// Time between two attackers during the departure.
+pub const DEPARTURE_SPAWN_TICKS: u32 = seconds(6);
+/// During the departure, a crawler goes for the player instead of the ship within this range.
+pub const CRAWLER_DISTRACTION: f32 = 8.0;
+
+/// Damage factor against the coral golem while the sea covers its feet.
+pub const GOLEM_WET_FACTOR: f32 = 0.25;
+/// Below this share of its hit points the island lord rages.
+pub const LORD_RAGE_HP: f32 = 0.5;
+pub const LORD_RAGE_SPEED: f32 = 1.25;
+/// Its telegraphs shrink to 3/5.
+pub const LORD_RAGE_TELEGRAPH: (u32, u32) = (3, 5);
 
 /// Horizontal radius of a boss when something hits it, or when it runs into the player.
 pub const BOSS_RADIUS: f32 = 1.0;

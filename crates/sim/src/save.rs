@@ -8,11 +8,11 @@ use glam::Vec3;
 
 use crate::{
     config,
-    model::{Boss, BossState, GameState, PlayerAction},
+    model::{Boss, BossState, GameState, PlayerAction, RunState},
 };
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
-pub const SAVE_VERSION: u32 = 3;
+pub const SAVE_VERSION: u32 = 4;
 
 #[derive(Debug)]
 pub enum SaveError {
@@ -119,6 +119,10 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             direction,
         } => ticks_left <= config::DODGE_TICKS && direction.length() <= 1.001,
     };
+    let run_fits = match state.run {
+        RunState::Departing { ticks_left } => ticks_left <= config::DEPARTURE_TICKS,
+        RunState::Surviving | RunState::Escaped | RunState::Dead => true,
+    };
     let hp_fits = |hp: f32, max: f32| hp > 0.0 && hp <= max;
     let positions = [player.position, player.velocity, state.shipyard.position]
         .into_iter()
@@ -159,6 +163,12 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             "enemy cooldown",
         ),
         (state.bosses.iter().all(boss_fits), "boss"),
+        (run_fits, "departure"),
+        (
+            (0.0..=config::SHIP_MAX_HP).contains(&state.shipyard.hp),
+            "ship hp",
+        ),
+        (player.breath_ticks <= config::BREATH_TICKS, "breath"),
         (action_fits, "player action"),
         (positions.into_iter().all(in_world), "position"),
         ((0.0..=config::PLAYER_MAX_HP).contains(&player.hp), "hp"),

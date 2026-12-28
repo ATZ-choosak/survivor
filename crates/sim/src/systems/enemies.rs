@@ -5,7 +5,9 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use super::{Ground, combat, movement::Surroundings};
 use crate::{
     config::{self, TICK_SECONDS},
-    model::{Building, BuildingKind, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState},
+    model::{
+        Building, BuildingKind, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, RunState,
+    },
 };
 
 /// Below this share of the wanted progress, an enemy counts as stopped.
@@ -19,7 +21,8 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
             continue;
         }
         enemy.attack_cooldown_ticks = enemy.attack_cooldown_ticks.saturating_sub(1);
-        enemy.target = choose_target(&enemy, state.player.position, &state.buildings);
+        let departing = matches!(state.run, RunState::Departing { .. });
+        enemy.target = choose_target(&enemy, state.player.position, &state.buildings, departing);
 
         let (goal, in_reach) = match enemy.target {
             EnemyTarget::Player => {
@@ -38,8 +41,12 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 }
                 None => continue,
             },
-            // Nothing attacks the ship before the final departure.
-            EnemyTarget::Ship => (state.shipyard.position.xz(), false),
+            EnemyTarget::Ship => {
+                let ship = state.shipyard.position;
+                let reach = config::SHIP_RADIUS + config::ENEMY_REACH;
+                let in_reach = combat::within_melee(enemy.position, ship, reach);
+                (ship.xz(), in_reach)
+            }
         };
         if !in_reach {
             let around = Surroundings {
@@ -59,7 +66,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                     // Look again: the player may have come out in the meantime.
                     enemy.target = EnemyTarget::Player;
                 }
-                EnemyTarget::Ship => {}
+                EnemyTarget::Ship => combat::hurt_ship(&mut state.shipyard, damage, events),
             }
         }
         state.enemies[index] = enemy;
@@ -71,16 +78,33 @@ fn find(buildings: &[Building], id: crate::model::EntityId) -> Option<&Building>
 }
 
 /// Keeps to a standing building once chosen; otherwise crawlers hunt the player, and brutes
-/// prefer to smash the nearest building in sight. Nobody sees a spike trap coming.
-fn choose_target(enemy: &Enemy, player: Vec3, buildings: &[Building]) -> EnemyTarget {
+/// prefer to smash the nearest building in sight. During the departure, the ship is what they
+/// come for. Nobody sees a spike trap coming.
+fn choose_target(
+    enemy: &Enemy,
+    player: Vec3,
+    buildings: &[Building],
+    departing: bool,
+) -> EnemyTarget {
     match enemy.target {
         EnemyTarget::Building(id) if find(buildings, id).is_some_and(|b| b.hp > 0.0) => {
             return enemy.target;
         }
         EnemyTarget::Building(_) | EnemyTarget::Player | EnemyTarget::Ship => {}
     }
+    let prey = if departing {
+        EnemyTarget::Ship
+    } else {
+        EnemyTarget::Player
+    };
     match enemy.kind {
-        EnemyKind::Crawler => EnemyTarget::Player,
+        EnemyKind::Crawler => {
+            if combat::within_melee(enemy.position, player, config::CRAWLER_DISTRACTION) {
+                EnemyTarget::Player
+            } else {
+                prey
+            }
+        }
         EnemyKind::Brute => {
             if combat::within_melee(enemy.position, player, config::BRUTE_PLAYER_RANGE) {
                 return EnemyTarget::Player;
@@ -92,7 +116,7 @@ fn choose_target(enemy: &Enemy, player: Vec3, buildings: &[Building]) -> EnemyTa
                 .map(|building| (building.id, building.cell.distance(at)))
                 .filter(|&(_, distance)| distance <= config::BRUTE_SIGHT)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map_or(EnemyTarget::Player, |(id, _)| EnemyTarget::Building(id))
+                .map_or(prey, |(id, _)| EnemyTarget::Building(id))
         }
     }
 }

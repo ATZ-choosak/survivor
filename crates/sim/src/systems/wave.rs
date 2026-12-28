@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use super::{Ground, movement::slope, random};
 use crate::{
     config,
-    model::{DayPhase, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, GridCell},
+    model::{DayPhase, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, GridCell, RunState},
 };
 
 /// Places tried for each enemy.
@@ -15,6 +15,19 @@ const ATTEMPTS: u32 = 24;
 
 pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent>) {
     let day = state.day_night.day;
+    // Everything that lives on the island comes for a ship that is about to leave.
+    if let RunState::Departing { ticks_left } = state.run {
+        let elapsed = config::DEPARTURE_TICKS - ticks_left;
+        let room = state.enemies.len() < config::WAVE_MAX as usize;
+        if ticks_left > 0 && elapsed.is_multiple_of(config::DEPARTURE_SPAWN_TICKS) && room {
+            let kind = kind(
+                day.max(config::BRUTE_FIRST_DAY),
+                elapsed / config::DEPARTURE_SPAWN_TICKS,
+            );
+            spawn(state, kind, state.shipyard.position, ground);
+        }
+        return;
+    }
     let elapsed = state.day_night.elapsed_ticks;
     match state.day_night.phase {
         DayPhase::Day => {
@@ -30,13 +43,16 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         events.push(GameEvent::WaveStarted { day });
     }
     let index = elapsed / config::WAVE_SPAWN_TICKS;
-    if !elapsed.is_multiple_of(config::WAVE_SPAWN_TICKS) || index >= size(day) {
-        return;
+    if elapsed.is_multiple_of(config::WAVE_SPAWN_TICKS) && index < size(day) {
+        spawn(state, kind(day, index), state.player.position, ground);
     }
-    let Some(position) = find_place(state, ground) else {
+}
+
+/// Adds one enemy around `centre`, unless there is no room for it.
+fn spawn(state: &mut GameState, kind: EnemyKind, centre: Vec3, ground: &impl Ground) {
+    let Some(position) = find_place(state, centre.xz(), ground) else {
         return;
     };
-    let kind = kind(day, index);
     let id = state.allocate_id();
     state.enemies.push(Enemy {
         id,
@@ -64,16 +80,15 @@ fn kind(day: u32, index: u32) -> EnemyKind {
     }
 }
 
-/// A random place around the player: if possible dry and with a straight way to them, else at
+/// A random place around `centre`: if possible dry and with a straight way to it, else at
 /// least shallow enough to wade.
-fn find_place(state: &mut GameState, ground: &impl Ground) -> Option<Vec3> {
-    let player = state.player.position.xz();
+fn find_place(state: &mut GameState, centre: Vec2, ground: &impl Ground) -> Option<Vec3> {
     let mut fallback = None;
     for _ in 0..ATTEMPTS {
         let (sin, cos) = (random(&mut state.rng) * TAU).sin_cos();
         let distance = config::SPAWN_MIN_DISTANCE
             + random(&mut state.rng) * (config::SPAWN_MAX_DISTANCE - config::SPAWN_MIN_DISTANCE);
-        let at = player + Vec2::new(cos, sin) * distance;
+        let at = centre + Vec2::new(cos, sin) * distance;
         let place = Vec3::new(at.x, ground.height_at(at.x, at.y), at.y);
         let cell = GridCell::containing(at.x, at.y);
         if place.y < -config::MAX_WADE_DEPTH
@@ -83,7 +98,7 @@ fn find_place(state: &mut GameState, ground: &impl Ground) -> Option<Vec3> {
             continue;
         }
         let dry = place.y >= 0.0;
-        if dry && is_open(ground, at, player) {
+        if dry && is_open(ground, at, centre) {
             return Some(place);
         }
         if fallback.is_none_or(|other: Vec3| dry && other.y < 0.0) {
