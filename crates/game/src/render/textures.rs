@@ -29,6 +29,12 @@ pub fn skins(device: &wgpu::Device, queue: &wgpu::Queue) -> Surfaces {
     )
 }
 
+/// Pictures of leaves with their outline in alpha, in the order of tools/blender/foliage.py.
+pub fn foliage(device: &wgpu::Device, queue: &wgpu::Queue) -> Surfaces {
+    let bytes = include_bytes!("../../assets/foliage.tex");
+    load(device, queue, "leaves", bytes)
+}
+
 pub fn sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("surfaces"),
@@ -107,6 +113,7 @@ mod tests {
         let layers = |bytes| header(bytes).unwrap().0[1];
         let materials = include_bytes!("../../assets/materials.tex");
         assert_eq!(layers(materials), Texture::Rope as u32 + 1);
+        assert_eq!(layers(include_bytes!("../../assets/foliage.tex")), 7);
         let skins = layers(include_bytes!("../../assets/skins.tex"));
         assert!(Model::ALL.iter().all(|model| model.skin() < skins));
     }

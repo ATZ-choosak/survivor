@@ -127,6 +127,8 @@ survivor/
 
 - **ที่มา:** script ใน `tools/blender/` ปั้นสัตว์ บอส และมือ ใส่กระดูก ทำท่าทาง 10 แบบ และ bake ลาย ไม่มีไฟล์ที่ดาวน์โหลดมา ผลลัพธ์อยู่ใน `crates/game/assets/` (30 MB) และฝังในโปรแกรม ไฟล์ `.blend` สำหรับเปิดดูถูกเขียนที่ `target/blender/`
 - **`*.model`:** mesh ใกล้และไกล กระดูก และท่าทาง อ่านใน `figures.rs` คิดท่าบน CPU แล้วส่งเมทริกซ์ให้ `figure.wgsl`
+- **`flora.mesh` (M8):** พืช หิน และแร่ 21 แบบ แบบละ 3 ระดับรายละเอียด อ่านใน `flora.rs` ใบไม้เป็นภาพโปร่งใน `foliage.tex` (7 ภาพ render จากใบที่ปั้น) รอยฟันและการล้มคิดใน `plant_form.wgsl` ซึ่งภาพและเงาใช้ร่วมกัน เวลาและทิศที่ล้มอยู่ใน `felling.rs` เป็นภาพอย่างเดียว กติกาไม่รู้จัก
+- **เครื่องมือ (M8):** ขวาน อีเต้อ หอก ค้อน อย่างละ 3 ชั้น เป็น `*.model` ลาย 512 px รวม 4 ชิ้นต่อหนึ่งชั้นของ `skins.tex` คบไฟและหน้าไม้ยังเป็นรูปทรงประกอบใน `shapes/hands.rs`
 - **`*.tex`:** BC3 (สีและความหยาบ) กับ BC5 (normal) ต้องการ `TEXTURE_COMPRESSION_BC` ซึ่งการ์ดจอ desktop มีอยู่แล้ว อ่านใน `render/textures.rs` วัสดุทั้งหมดติดแบบ triplanar จึงไม่ต้องมี UV
 - **`ui.grey`:** ลายกระดาษ ไม้ หนัง และทองเหลืองของ HUD และเมนู ใช้ใน `ui/skin.rs`
 - **รัง:** `burrows.rs` สร้าง mesh จากผังใน `sim` ตอนโหลด `render/lairs.rs` วาดเฉพาะรังที่ผู้เล่นอยู่ แล้วไม่วาดเกาะ
@@ -136,6 +138,7 @@ survivor/
 ```powershell
 blender --background --python-exit-code 1 --python tools/blender/build.py
 blender --background --python-exit-code 1 --python tools/blender/materials.py
+blender --background --factory-startup --python-exit-code 1 --python tools/blender/flora.py
 ```
 
 ### Build profiles
@@ -157,6 +160,7 @@ blender --background --python-exit-code 1 --python tools/blender/materials.py
 | M4 | น้ำ, ท้องฟ้า, เงา, หมอก | `graphics-engineer` | เห็นแนวชายฝั่งชัด, ไม่เห็นขอบ plane น้ำ |
 | M6 | ภาพและ HUD ตามภาพตัวอย่างของผู้ใช้: รูปทรงโค้งพร้อมลายวัสดุ, พืช, มือและเครื่องมือ, เมฆ, แสงไฟมีสี, HUD กระดาษ/ทองเหลือง/ไม้ | session หลัก | ทุก `--scene` ถ่ายภาพแล้วไม่มีชิ้นส่วนผิดที่, ทุก preset อยู่ในงบ |
 | M7 | โมเดลมีกระดูกและท่าทางจาก Blender, ลายวัสดุจริง, แสงแบบ GGX, ฉากในรัง, UI ลายไม้ หนัง กระดาษ | session หลัก | test โมเดล ลาย และรังผ่าน, ดูภาพทุก `--scene` แล้ว, เทียบเวลาก่อนและหลัง |
+| M8 | พืช หิน แร่ และเครื่องมือจาก Blender, รอยฟัน ต้นไม้ล้ม เศษกระเด็น | session หลัก | test mesh และการล้มผ่าน, ดูภาพฉาก `chop` `fell` `felled` `mine` `iron-ore` `coal-ore` `forest` แล้ว, เทียบเวลาก่อนและหลัง |
 | M5 | วัดและปรับ performance | `perf-auditor` วัด, ผู้สร้างแก้ | ทุกงบในตารางผ่านบนเส้นทางกล้องที่กำหนดตายตัว |
 
 ตั้งแต่ M2 ไฟล์ใน `game` ทับกันมากจึงทำทีละงาน ส่วน S1–S4 ใน DESIGN.md อยู่ใน `sim` จึงทำขนานกับ M2 และ M4 ได้ แต่ S1 ต้องเสร็จก่อน M3

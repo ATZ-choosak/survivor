@@ -1,12 +1,12 @@
 //! Meshes made from formulas at load time: the simple shapes that blocks are drawn with, and
-//! the plants. Plain data, no GPU.
+//! a few small things on the ground. Plain data, no GPU.
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Quat, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
-/// Must match the inputs of shaders/entity.wgsl and shaders/plant.wgsl.
+/// Must match the inputs of shaders/entity.wgsl.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct Vertex {
@@ -132,32 +132,6 @@ impl Mesh {
         let [a, b, c, d] = corners.map(|at| self.vertex(at, normal, paint));
         self.triangle([a, b, c]);
         self.triangle([a, c, d]);
-    }
-
-    /// A round stem through `points` with a radius at each.
-    fn tube(&mut self, points: &[(Vec3, f32)], sides: u32, paint: impl Fn(f32) -> Paint) {
-        let mut last = Vec::new();
-        for (i, &(at, radius)) in points.iter().enumerate() {
-            let before = points[i.saturating_sub(1)].0;
-            let after = points[(i + 1).min(points.len() - 1)].0;
-            let along = (after - before).normalize_or(Vec3::Y);
-            let across = along.any_orthonormal_vector();
-            let other = along.cross(across);
-            let paint = paint(i as f32 / (points.len() - 1) as f32);
-            let ring: Vec<u32> = (0..sides)
-                .map(|side| {
-                    let (sin, cos) = (side as f32 / sides as f32 * TAU).sin_cos();
-                    let out = across * cos + other * sin;
-                    self.vertex(at + out * radius, out, paint)
-                })
-                .collect();
-            for side in 0..last.len() {
-                let next = (side + 1) % last.len();
-                self.triangle([last[side], last[next], ring[next]]);
-                self.triangle([last[side], ring[next], ring[side]]);
-            }
-            last = ring;
-        }
     }
 }
 
@@ -358,147 +332,18 @@ fn hull(mesh: &mut Mesh, patches: bool) {
     }
 }
 
-/// Everything that grows, and the rocks. Each has a mesh per level of detail.
+/// Small things on the ground that are not worth a model of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Plant {
-    Palm,
-    LeaningPalm,
-    Tree,
-    TallTree,
-    Boulder,
-    Stump,
-    Grass,
-    Fern,
-    BroadLeaf,
-    Bush,
+pub enum Small {
     Creeper,
     Pebbles,
 }
 
-/// Near, middle and far.
-pub const DETAILS: usize = 3;
-
-impl Plant {
-    pub const ALL: [Self; 12] = [
-        Self::Palm,
-        Self::LeaningPalm,
-        Self::Tree,
-        Self::TallTree,
-        Self::Boulder,
-        Self::Stump,
-        Self::Grass,
-        Self::Fern,
-        Self::BroadLeaf,
-        Self::Bush,
-        Self::Creeper,
-        Self::Pebbles,
-    ];
-
-    /// `detail` is 0 for the finest mesh.
+impl Small {
+    /// `detail` is 0 for the finest mesh and 2 for the simplest.
     pub fn mesh(self, detail: usize) -> Mesh {
         let mut mesh = Mesh::default();
         match self {
-            Self::Palm => palm(&mut mesh, detail, 7.2, 0.9, 1),
-            Self::LeaningPalm => palm(&mut mesh, detail, 6.2, 2.8, 2),
-            Self::Tree => tree(&mut mesh, detail, 4.6, 2.5, 3),
-            Self::TallTree => tree(&mut mesh, detail, 7.0, 2.9, 4),
-            Self::Boulder => {
-                let grey = Vec3::new(0.27, 0.25, 0.22);
-                let splits = [3, 2, 1][detail];
-                for (at, size, turn) in [
-                    (Vec3::new(0.0, 0.35, 0.0), Vec3::new(1.0, 0.95, 0.85), 0.0),
-                    (Vec3::new(0.75, 0.10, 0.35), Vec3::new(0.5, 0.45, 0.55), 1.9),
-                ] {
-                    let turn = Quat::from_rotation_y(turn);
-                    sphere(splits, &mut |corners| {
-                        let place = corners.map(|way| at + turn * (way * boulder(way) * size));
-                        let normal = (place[1] - place[0]).cross(place[2] - place[0]);
-                        let out = turn * corners.iter().sum::<Vec3>();
-                        let normal = if normal.dot(out) < 0.0 {
-                            -normal
-                        } else {
-                            normal
-                        };
-                        let low = (place[0].y * 0.7).clamp(-0.3, 0.3);
-                        let paint = Paint::new(grey * (0.95 + low));
-                        let corners = place.map(|p| mesh.vertex(p, normal, paint));
-                        mesh.triangle(corners);
-                    });
-                }
-            }
-            Self::Stump => {
-                let bark = Paint::new(Vec3::new(0.12, 0.075, 0.04));
-                let ring = [(-0.2, 0.36), (0.0, 0.30), (0.42, 0.24)];
-                let ring = ring.map(|(y, r)| (Vec3::Y * y, r));
-                mesh.tube(&ring, 9, |_| bark);
-                let wood = Paint::new(Vec3::new(0.50, 0.33, 0.17));
-                let top = |i: u32| {
-                    let (sin, cos) = (i as f32 / 9.0 * TAU).sin_cos();
-                    Vec3::new(cos * 0.24, 0.42, sin * 0.24)
-                };
-                for i in 0..9 {
-                    let corners = [Vec3::Y * 0.43, top(i), top(i + 1)];
-                    let corners = corners.map(|p| mesh.vertex(p, Vec3::Y, wood));
-                    mesh.triangle(corners);
-                }
-            }
-            Self::Grass => {
-                for i in 0..[16, 9, 5][detail] {
-                    let turn = chance(21, i) * TAU;
-                    let way = Vec3::new(turn.cos(), 0.0, turn.sin());
-                    let base = way * (0.05 + 0.30 * chance(22, i));
-                    let height = 0.28 + 0.42 * chance(23, i);
-                    let tint = 0.75 + 0.5 * chance(24, i);
-                    let color = Vec3::new(0.135, 0.25, 0.045) * tint;
-                    let bend = way * height * (0.25 + 0.4 * chance(25, i));
-                    let wide = 0.016 + 0.05 * detail as f32 * 0.4;
-                    blade(&mut mesh, base, base + Vec3::Y * height + bend, wide, color);
-                }
-            }
-            Self::Fern => {
-                for i in 0..[9, 6, 4][detail] {
-                    let turn = i as f32 * 2.4;
-                    let rise = 0.75 + 0.5 * chance(31, i);
-                    let color = Vec3::new(0.06, 0.20, 0.035) * (0.8 + 0.5 * chance(32, i));
-                    let pairs = [11, 6, 3][detail];
-                    let length = 0.95 + 0.35 * chance(33, i);
-                    frond(
-                        &mut mesh,
-                        Vec3::Y * 0.05,
-                        turn,
-                        rise,
-                        length,
-                        0.24,
-                        pairs,
-                        color,
-                    );
-                }
-            }
-            Self::BroadLeaf => {
-                for i in 0..[9, 7, 4][detail] {
-                    let turn = i as f32 * 2.4;
-                    let up = 0.5 + 0.6 * chance(41, i);
-                    let length = 0.7 + 0.5 * chance(42, i);
-                    let color = Vec3::new(0.05, 0.21, 0.05) * (0.7 + 0.7 * chance(43, i));
-                    broad_leaf(&mut mesh, Vec3::Y * 0.1, turn, up, length, color);
-                }
-            }
-            Self::Bush => {
-                let color = Vec3::new(0.055, 0.17, 0.035);
-                for i in 0..3 {
-                    let turn = i as f32 * 2.1;
-                    let at = Vec3::new(turn.cos() * 0.4, 0.45 + 0.15 * i as f32, turn.sin() * 0.4);
-                    crown(
-                        &mut mesh,
-                        detail,
-                        at,
-                        0.62,
-                        [70, 28, 0][detail],
-                        50 + i,
-                        color,
-                    );
-                }
-            }
             Self::Creeper => {
                 for i in 0..[14, 8, 5][detail] {
                     let turn = chance(61, i) * TAU;
@@ -532,99 +377,6 @@ impl Plant {
     }
 }
 
-/// One blade of grass that ends in a point.
-fn blade(mesh: &mut Mesh, from: Vec3, to: Vec3, half_width: f32, color: Vec3) {
-    let along = to - from;
-    let across = along.cross(Vec3::Y).normalize_or(Vec3::X) * half_width;
-    let middle = from + along * 0.55 + Vec3::Y * along.length() * 0.10;
-    let paint = |shade: f32, sway: f32| Paint {
-        color: color * shade,
-        sway,
-        leaf: 0.6,
-    };
-    // Lit like the ground it grows on, which hides that it is only a few triangles.
-    let normal = Vec3::Y + across * 4.0;
-    let low = paint(0.45, 0.0);
-    let half = paint(0.9, 0.03);
-    let a = mesh.vertex(from - across, normal, low);
-    let b = mesh.vertex(from + across, normal, low);
-    let c = mesh.vertex(middle + across * 0.8, normal, half);
-    let d = mesh.vertex(middle - across * 0.8, normal, half);
-    let tip = mesh.vertex(to, normal, paint(1.3, 0.08));
-    mesh.triangle([a, b, c]);
-    mesh.triangle([a, c, d]);
-    mesh.triangle([d, c, tip]);
-}
-
-/// A leaf with a stem in the middle and a row of leaflets on either side.
-#[expect(clippy::too_many_arguments, reason = "they only describe one leaf")]
-fn frond(
-    mesh: &mut Mesh,
-    from: Vec3,
-    turn: f32,
-    rise: f32,
-    length: f32,
-    width: f32,
-    pairs: u32,
-    color: Vec3,
-) {
-    let out = Vec3::new(turn.cos(), 0.0, turn.sin());
-    let side = Vec3::new(-turn.sin(), 0.0, turn.cos());
-    // Goes up first and then hangs down under its own weight.
-    let point = |t: f32| {
-        let fall = t * t * (0.55 + rise * 0.75);
-        from + (out * (t - 0.12 * t * t) + Vec3::Y * (rise * t - fall)) * length
-    };
-    let paint = |t: f32, shade: f32| Paint {
-        color: color * shade * (0.7 + 0.5 * t),
-        sway: 0.10 * t * t * length,
-        leaf: 0.8,
-    };
-    let stem = Vec3::new(1.5, 1.05, 0.9);
-    let steps = (pairs / 2).max(3);
-    let thick = 0.012 * length;
-    for i in 0..steps {
-        let (a, b) = (i as f32 / steps as f32, (i + 1) as f32 / steps as f32);
-        let (from, to) = (point(a), point(b));
-        let wide = |t: f32| side * (thick * (1.15 - t));
-        let mut low = paint(a, 1.0);
-        low.color *= stem;
-        let mut high = paint(b, 1.0);
-        high.color *= stem;
-        let corners = [
-            mesh.vertex(from - wide(a), Vec3::Y, low),
-            mesh.vertex(from + wide(a), Vec3::Y, low),
-            mesh.vertex(to + wide(b), Vec3::Y, high),
-            mesh.vertex(to - wide(b), Vec3::Y, high),
-        ];
-        mesh.triangle([corners[0], corners[1], corners[2]]);
-        mesh.triangle([corners[0], corners[2], corners[3]]);
-    }
-    for i in 0..pairs {
-        let t = 0.14 + 0.86 * (i as f32 + 0.5) / pairs as f32;
-        let along = (point((t + 0.05).min(1.0)) - point(t - 0.05)).normalize();
-        let up = side.cross(along).normalize();
-        let up = if up.y < 0.0 { -up } else { up };
-        // Longest a third of the way out.
-        let reach = width * length * (PI * (0.12 + 0.86 * t)).sin().powf(0.6);
-        // They touch when there are many, and close the gaps when there are few.
-        let half = 0.62 * length * 0.86 / pairs as f32;
-        for way in [-1.0, 1.0] {
-            let root = point(t);
-            let droop = 0.45 + 0.25 * chance(pairs, i);
-            let tip = root + (side * way * 0.9 + along * 0.55 - up * droop) * reach;
-            let shade = 0.85 + 0.35 * chance(pairs + 7, i * 2 + u32::from(way > 0.0));
-            let normal = up + side * way * 0.35;
-            let corners = [
-                mesh.vertex(root - along * half, normal, paint(t, shade * 0.8)),
-                mesh.vertex(root + along * half, normal, paint(t, shade * 0.8)),
-                mesh.vertex(tip, normal - Vec3::Y * 0.3, paint(t, shade * 1.15)),
-            ];
-            mesh.triangle(corners);
-        }
-    }
-}
-
 fn broad_leaf(mesh: &mut Mesh, from: Vec3, turn: f32, up: f32, length: f32, color: Vec3) {
     let out = Vec3::new(turn.cos(), 0.0, turn.sin());
     let side = Vec3::new(-turn.sin(), 0.0, turn.cos());
@@ -653,176 +405,6 @@ fn broad_leaf(mesh: &mut Mesh, from: Vec3, turn: f32, up: f32, length: f32, colo
             }
         }
         last = Some(row);
-    }
-}
-
-fn palm(mesh: &mut Mesh, detail: usize, height: f32, lean: f32, seed: u32) {
-    let trunk = |t: f32| {
-        Vec3::new(
-            lean * t * t,
-            height * t - 0.4 * (1.0 - t),
-            0.25 * (t * 3.0).sin(),
-        )
-    };
-    let sides = [9, 6, 3][detail];
-    let rings = [26, 8, 2][detail];
-    let points: Vec<_> = (0..=rings)
-        .map(|i| {
-            let t = i as f32 / rings as f32;
-            // Every old leaf has left a ring.
-            let bump = if detail == 0 && i % 2 == 0 { 1.12 } else { 1.0 };
-            let foot = 0.10 * (1.0 - t).powi(8);
-            (trunk(t), (0.17 - 0.06 * t + foot) * bump)
-        })
-        .collect();
-    mesh.tube(&points, sides, |t| {
-        let ring = if ((t * rings as f32) as u32).is_multiple_of(2) {
-            1.0
-        } else {
-            0.78
-        };
-        Paint {
-            color: Vec3::new(0.27, 0.205, 0.14) * ring,
-            sway: 0.12 * t * t,
-            leaf: 0.0,
-        }
-    });
-    let top = trunk(1.0);
-    let fronds = [17, 13, 8][detail];
-    let first = mesh.vertices.len();
-    for i in 0..fronds {
-        let turn = i as f32 * 2.399 + chance(seed, i) * 0.3;
-        // The young ones stand up, the old ones hang down.
-        let age = i as f32 / fronds as f32;
-        let rise = 1.25 - 1.55 * age;
-        let green = Vec3::new(0.075, 0.20, 0.035).lerp(Vec3::new(0.21, 0.22, 0.06), age * age);
-        let length = 2.7 + 0.6 * chance(seed + 9, i);
-        let pairs = [20, 9, 3][detail];
-        frond(mesh, top, turn, rise, length, 0.27, pairs, green);
-    }
-    for vertex in &mut mesh.vertices[first..] {
-        vertex.sway += 0.12;
-    }
-    if detail == 0 {
-        for i in 0..5 {
-            let turn = i as f32 * TAU / 5.0;
-            let at = top + Vec3::new(turn.cos() * 0.2, -0.22, turn.sin() * 0.2);
-            let paint = Paint {
-                sway: 0.12,
-                ..Paint::new(Vec3::new(0.16, 0.12, 0.04))
-            };
-            sphere(1, &mut |corners| {
-                let corners = corners.map(|way| mesh.vertex(at + way * 0.13, way, paint));
-                mesh.triangle(corners);
-            });
-        }
-    }
-}
-
-fn tree(mesh: &mut Mesh, detail: usize, height: f32, spread: f32, seed: u32) {
-    let bark = |t: f32| Paint {
-        color: Vec3::new(0.105, 0.075, 0.05) * (0.8 + 0.4 * t),
-        sway: 0.03 * t,
-        leaf: 0.0,
-    };
-    let sides = [9, 6, 3][detail];
-    let foot = Vec3::Y * -0.4;
-    let knee = Vec3::new(0.18, height * 0.45, 0.10);
-    let head = Vec3::new(-0.05, height, 0.0);
-    let stem = [
-        (foot, 0.60),
-        (Vec3::new(0.03, 0.35, 0.0), 0.36),
-        (knee, 0.27),
-        (head, 0.15),
-    ];
-    mesh.tube(&stem, sides, bark);
-    let blobs = [8, 6, 3][detail];
-    for i in 0..blobs {
-        let turn = i as f32 * 2.4;
-        let out = spread
-            * if i == 0 {
-                0.0
-            } else {
-                0.62 + 0.25 * chance(seed, i)
-            };
-        let up =
-            height + spread * (0.45 - 0.55 * chance(seed + 3, i)) + if i == 0 { 0.7 } else { 0.0 };
-        let at = Vec3::new(turn.cos() * out, up, turn.sin() * out);
-        if detail < 2 && i > 0 {
-            let start = knee.lerp(head, 0.3 + 0.6 * chance(seed + 5, i));
-            mesh.tube(
-                &[
-                    (start, 0.12),
-                    (start.lerp(at, 0.55) - Vec3::Y * 0.2, 0.08),
-                    (at, 0.03),
-                ],
-                5,
-                bark,
-            );
-        }
-        let size =
-            spread * (0.50 + 0.16 * chance(seed + 7, i)) * if detail == 2 { 1.35 } else { 1.0 };
-        let tint = 0.75 + 0.55 * chance(seed + 11, i);
-        let color = Vec3::new(0.05, 0.155, 0.03) * tint;
-        let leaves = [150, 42, 0][detail];
-        crown(mesh, detail, at, size, leaves, seed * 31 + i, color);
-    }
-}
-
-/// A round mass of leaves: a dark core with leaves standing out of it.
-fn crown(mesh: &mut Mesh, detail: usize, at: Vec3, size: f32, leaves: u32, seed: u32, color: Vec3) {
-    let flat = Vec3::new(1.0, 0.72, 1.0);
-    let splits = if detail == 0 { 2 } else { 1 };
-    let core = if leaves == 0 { 1.0 } else { 0.80 };
-    let paint = |way: Vec3, shade: f32, sway: f32| Paint {
-        // Little light gets in from below.
-        color: color * shade * (0.62 + 0.55 * way.y),
-        sway,
-        leaf: 0.55,
-    };
-    sphere(splits, &mut |corners| {
-        let corners = corners.map(|way| {
-            let bumps = 1.0 + 0.16 * (way.x * 5.0 + seed as f32).sin() * (way.z * 6.0).cos();
-            let place = at + way * flat * size * core * bumps;
-            mesh.vertex(place, way, paint(way, 0.75, 0.06))
-        });
-        mesh.triangle(corners);
-    });
-    for i in 0..leaves {
-        // Evenly over the whole sphere.
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / leaves as f32;
-        let turn = i as f32 * 2.399 + seed as f32;
-        let ring = (1.0 - y * y).sqrt();
-        let way = Vec3::new(ring * turn.cos(), y, ring * turn.sin());
-        let wild = |k: u32| chance(seed + k, i) - 0.5;
-        let along = (way * 0.6 + Vec3::new(wild(1), wild(2) - 0.25, wild(3)) * 1.9).normalize();
-        let across = along.cross(way + Vec3::splat(0.01)).normalize_or(Vec3::X);
-        let length =
-            size * (0.24 + 0.16 * chance(seed + 4, i)) * if detail == 1 { 1.7 } else { 1.0 };
-        let root = at + way * flat * size * (0.74 + 0.22 * chance(seed + 5, i));
-        let shade = 0.8 + 0.9 * chance(seed + 6, i);
-        let half = across * length * 0.30;
-        let normal = way + across * 0.2;
-        let corners = [
-            mesh.vertex(root, normal, paint(way, shade * 0.8, 0.07)),
-            mesh.vertex(
-                root + along * length * 0.45 + half,
-                normal,
-                paint(way, shade, 0.09),
-            ),
-            mesh.vertex(
-                root + along * length,
-                normal,
-                paint(way, shade * 1.15, 0.11),
-            ),
-            mesh.vertex(
-                root + along * length * 0.45 - half,
-                normal,
-                paint(way, shade, 0.09),
-            ),
-        ];
-        mesh.triangle([corners[0], corners[1], corners[2]]);
-        mesh.triangle([corners[0], corners[2], corners[3]]);
     }
 }
 
@@ -871,18 +453,6 @@ mod tests {
                 .map(|v| v.position.abs().max_element())
                 .fold(0.0, f32::max);
             assert!((0.85..=1.1).contains(&largest), "{shape:?}: {largest}");
-        }
-    }
-
-    #[test]
-    fn plants_get_cheaper_with_distance() {
-        for plant in Plant::ALL {
-            let count = |detail| plant.mesh(detail).indices.len() / 3;
-            for detail in 0..DETAILS {
-                check(&format!("{plant:?} {detail}"), &plant.mesh(detail), 4000);
-            }
-            assert!(count(1) <= count(0) && count(2) <= count(1), "{plant:?}");
-            assert!(count(2) <= 260, "{plant:?}: {}", count(2));
         }
     }
 

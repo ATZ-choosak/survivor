@@ -89,6 +89,8 @@ pub enum ShipUpgrade {
 pub enum Recipe {
     Tool(ToolKind, ToolTier),
     Material(ResourceKind),
+    /// Iron from what was dug out of the mountain.
+    Smelt,
     Supply(SupplyKind),
     Gear(Gear),
     Upgrade(ShipUpgrade),
@@ -96,7 +98,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 36] = {
+    pub const ALL: [Self; 37] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -123,6 +125,7 @@ impl Recipe {
             Gear(super::Gear::WaterBag),
             Gear(super::Gear::WarmCoat),
             Material(ResourceKind::Iron),
+            Smelt,
             Material(ResourceKind::Nails),
             Tool(ToolKind::Spear, ToolTier::Metal),
             Tool(ToolKind::Axe, ToolTier::Metal),

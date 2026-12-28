@@ -25,7 +25,8 @@ files:
   --quality NAME        auto, low, medium, high (default) or ultra
   --scene NAME          set up a situation: beach, workshop, enemies, build, build-blocked, pickups, swipe,
                           charge, slam, stagger, departure, drowning, wreck, dials, cave, temple,
-                          collapse, wreck-door, cave-door, temple-door or dread
+                          collapse, wreck-door, cave-door, temple-door, dread, chop, fell, felled, mine, iron-ore,
+                          coal-ore or forest
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,

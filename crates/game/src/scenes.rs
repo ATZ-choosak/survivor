@@ -5,8 +5,8 @@ use std::f32::consts::FRAC_PI_8;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
     BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy, EnemyKind,
-    EnemyTarget, Flare, GameState, Gear, GridCell, Loot, Phantom, Puzzle, ResourceKind, Rockfall,
-    RunState, ShipPart, SupplyKind, ToolKind, ToolTier, Zone, config,
+    EnemyTarget, Flare, GameState, Gear, GridCell, Loot, NodeKind, Phantom, Puzzle, ResourceKind,
+    Rockfall, RunState, ShipPart, SupplyKind, ToolKind, ToolTier, Zone, config,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
@@ -51,10 +51,23 @@ pub enum Scene {
     TempleDoor,
     /// Hungry, cold, wounded and out of one's mind.
     Dread,
+    /// A notch in a trunk, and chips.
+    Chop,
+    /// A palm on its way down.
+    Fell,
+    /// A stump with its trunk on the ground.
+    Felled,
+    /// Rock that is about to break.
+    Mine,
+    /// Iron and coal in the hills.
+    IronOre,
+    CoalOre,
+    /// The middle of the forest.
+    Forest,
 }
 
 impl Scene {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 28] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -76,6 +89,13 @@ impl Scene {
         Self::CaveDoor,
         Self::TempleDoor,
         Self::Dread,
+        Self::Chop,
+        Self::Fell,
+        Self::Felled,
+        Self::Mine,
+        Self::IronOre,
+        Self::CoalOre,
+        Self::Forest,
     ];
 
     pub fn name(self) -> &'static str {
@@ -101,6 +121,13 @@ impl Scene {
             Self::CaveDoor => "cave-door",
             Self::TempleDoor => "temple-door",
             Self::Dread => "dread",
+            Self::Chop => "chop",
+            Self::Fell => "fell",
+            Self::Felled => "felled",
+            Self::Mine => "mine",
+            Self::IronOre => "iron-ore",
+            Self::CoalOre => "coal-ore",
+            Self::Forest => "forest",
         }
     }
 }
@@ -213,6 +240,29 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             Scene::Stagger => boss(state, look, map, BossKind::IslandLord, 6.0, |b| {
                 *b = BossState::Stagger { ticks_left: 40 }
             }),
+            Scene::Chop => work(state, look, map, NodeKind::Tree, 0.72, 2.0),
+            Scene::Fell | Scene::Felled => work(state, look, map, NodeKind::Palm, 0.2, 2.1),
+            Scene::Mine => work(state, look, map, NodeKind::Rock, 1.0, 2.1),
+            Scene::IronOre => work(state, look, map, NodeKind::IronVein, 1.0, 2.4),
+            Scene::CoalOre => work(state, look, map, NodeKind::CoalSeam, 0.85, 2.4),
+            Scene::Forest => {
+                let spots = (state.nodes.iter()).filter(|n| n.kind == NodeKind::Tree);
+                let crowd = |at: Vec3| {
+                    let near = state
+                        .nodes
+                        .iter()
+                        .filter(|n| n.position.distance(at) < 14.0);
+                    near.count()
+                };
+                let Some(at) = spots.map(|n| n.position).max_by_key(|at| crowd(*at)) else {
+                    return;
+                };
+                let from = at.xz() + Vec2::new(1.8, 1.2);
+                state.player.position = ground(map, from);
+                state.player.grounded = true;
+                *look = Camera::facing(state.player.position, ground(map, from + Vec2::X * 9.0));
+                look.pitch = 0.02;
+            }
             Scene::Departure => {
                 state.shipyard.installed.extend(ShipPart::ALL);
                 state.shipyard.hp = config::SHIP_MAX_HP * 0.7;
@@ -237,6 +287,27 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             }
         }
     });
+    // Strikes for real, and stops at the moment worth seeing.
+    let ticks = match scene {
+        Scene::Chop | Scene::Mine | Scene::CoalOre => 2 * config::ATTACK_TICKS - 14,
+        Scene::Fell => config::ATTACK_TICKS + 76,
+        Scene::Felled => config::ATTACK_TICKS + 200,
+        _ => 0,
+    };
+    if ticks > 0 {
+        let yaw = -session.view(map).yaw;
+        for tick in 0..ticks {
+            let input = sim::PlayerInput {
+                yaw,
+                attack: tick < 2 * config::ATTACK_TICKS
+                    && scene != Scene::Fell
+                    && scene != Scene::Felled
+                    || tick < config::ATTACK_TICKS,
+                ..Default::default()
+            };
+            session.rehearse(&input, 1, map);
+        }
+    }
     if matches!(scene, Scene::Build | Scene::BuildBlocked) {
         session.key(KeyCode::KeyB, true, true);
     }
@@ -283,6 +354,51 @@ fn door(state: &mut GameState, look: &mut Camera, map: &Heightmap, index: usize)
     look.pitch += 0.12;
 }
 
+/// Puts the player in front of the nearest tree or rock of a kind, with the right tool. `left` is
+/// its health as a share.
+fn work(
+    state: &mut GameState,
+    look: &mut Camera,
+    map: &Heightmap,
+    kind: NodeKind,
+    left: f32,
+    distance: f32,
+) {
+    let ship = state.shipyard.position;
+    let nodes = state.nodes.iter().filter(|n| n.kind == kind);
+    let Some(at) =
+        (nodes.map(|n| n.position)).min_by(|a, b| a.distance(ship).total_cmp(&b.distance(ship)))
+    else {
+        return;
+    };
+    // From above, with the light, wherever nothing stands in the way.
+    let from = (0..16)
+        .map(|i| at.xz() + Vec2::from_angle(i as f32 * FRAC_PI_8) * distance)
+        .min_by_key(|from| {
+            let crowd = state
+                .nodes
+                .iter()
+                .filter(|n| n.position.xz().distance(*from) < 4.0);
+            crowd.count() * 100 + ((map.height_at(from.x, from.y) - at.y).abs() * 20.0) as usize
+        })
+        .unwrap_or(at.xz());
+    state.player.position = ground(map, from);
+    state.player.grounded = true;
+    *look = Camera::facing(state.player.position, at);
+    look.pitch = -0.32;
+    (state.nodes).retain(|n| n.position == at || n.position.xz().distance(from) > 1.8);
+    for node in &mut state.nodes {
+        if node.position == at {
+            node.hp = left * kind.max_hp();
+        }
+    }
+    state.player.held = Some(match kind {
+        NodeKind::Palm | NodeKind::Tree | NodeKind::Wreck => ToolKind::Axe,
+        NodeKind::Rock | NodeKind::IronVein | NodeKind::CoalSeam => ToolKind::Pickaxe,
+    });
+    state.player.light = None;
+}
+
 fn telegraph(attack: BossAttack, ticks_left: u32) -> BossState {
     BossState::Telegraph { attack, ticks_left }
 }
@@ -307,6 +423,7 @@ fn supplies(state: &mut GameState) {
     }
     for (tool, tier) in [
         (ToolKind::Axe, ToolTier::Stone),
+        (ToolKind::Pickaxe, ToolTier::Metal),
         (ToolKind::Spear, ToolTier::Metal),
         (ToolKind::Hammer, ToolTier::Metal),
         (ToolKind::Torch, ToolTier::Wood),

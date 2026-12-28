@@ -3,23 +3,34 @@
 use std::mem::offset_of;
 
 use glam::{Vec3, Vec3Swizzles};
-use sim::{Building, GridCell, Node, NodeKind};
+use sim::{Building, GridCell, Node};
 use wgpu::util::DeviceExt;
 
-use super::{DEPTH_FORMAT, Layer, PipelineBuilder};
+use super::{DEPTH_FORMAT, Layer, PipelineBuilder, textures, with_common};
 use crate::{
     camera::Frustum,
+    felling::Felling,
+    flora::{self, DETAILS, Plant},
     meadow::{CELL, KINDS, Meadow, Sprout},
-    models::{self, DETAILS, Mesh, Plant, Vertex},
+    models,
     settings::PlantQuality,
 };
 
-pub const SHADER: &str = include_str!("shaders/plant.wgsl");
-pub const SHADOW_SHADER: &str = include_str!("shaders/plant_shadow.wgsl");
+pub const SHADER: &str = concat!(
+    include_str!("shaders/plant_form.wgsl"),
+    include_str!("shaders/plant.wgsl")
+);
+pub const SHADOW_SHADER: &str = concat!(
+    include_str!("shaders/plant_form.wgsl"),
+    include_str!("shaders/plant_shadow.wgsl")
+);
 
 pub const VERTEX: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x3];
-const SPROUT: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4];
+const PLANT: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x4, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Float32x3];
+const SPROUT: [wgpu::VertexAttribute; 3] =
+    wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Unorm16x4];
 
 /// Room for the trees and rocks of an island, once for the view and once for the shadows.
 const MOST_NODES: usize = 6144;
@@ -54,17 +65,21 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn new(device: &wgpu::Device, label: &str, meshes: impl Iterator<Item = Mesh>) -> Self {
-        let mut all = Mesh::default();
+    pub fn new<V: bytemuck::Pod>(
+        device: &wgpu::Device,
+        label: &str,
+        meshes: impl Iterator<Item = (Vec<V>, Vec<u32>)>,
+    ) -> Self {
+        let (mut all_vertices, mut all_indices) = (Vec::new(), Vec::new());
         let mut parts = Vec::new();
-        for mesh in meshes {
-            let first = all.indices.len() as u32;
-            let base = all.vertices.len() as i32;
-            all.vertices.extend(mesh.vertices);
-            all.indices.extend(mesh.indices);
+        for (vertices, indices) in meshes {
+            let first = all_indices.len() as u32;
+            let base = all_vertices.len() as i32;
+            all_vertices.extend(vertices);
+            all_indices.extend(indices);
             parts.push(Part {
                 first,
-                end: all.indices.len() as u32,
+                end: all_indices.len() as u32,
                 base,
             });
         }
@@ -77,11 +92,11 @@ impl Library {
         };
         Self {
             vertices: buffer(
-                bytemuck::cast_slice(&all.vertices),
+                bytemuck::cast_slice(&all_vertices),
                 wgpu::BufferUsages::VERTEX,
             ),
             indices: buffer(
-                bytemuck::cast_slice(&all.indices),
+                bytemuck::cast_slice(&all_indices),
                 wgpu::BufferUsages::INDEX,
             ),
             parts,
@@ -96,7 +111,7 @@ impl Library {
 
 pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
-        array_stride: size_of::<Vertex>() as u64,
+        array_stride: size_of::<models::Vertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &VERTEX,
     }
@@ -138,12 +153,14 @@ pub const fn plan(quality: PlantQuality) -> PlantPlan {
     }
 }
 
-/// Meshes that nodes are drawn with. [`Plant::ALL`] starts with them.
-const NODE_PLANTS: usize = 6;
+/// Meshes that nodes are drawn with.
+const NODE_PLANTS: usize = Plant::OF_NODES;
 
 pub struct Plants {
     view: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    /// Pictures of leaves.
+    leaves: wgpu::BindGroup,
     /// One part per plant and level of detail.
     library: Library,
     nodes: wgpu::Buffer,
@@ -222,11 +239,53 @@ impl MeadowBuffer {
 impl Plants {
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         pipelines: &PipelineBuilder,
-        shadow_layout: &wgpu::PipelineLayout,
+        globals: &wgpu::BindGroupLayout,
+        caster: &wgpu::BindGroupLayout,
     ) -> Self {
+        let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("leaves"),
+            entries: &[
+                textures::entry(0),
+                textures::entry(1),
+                super::fragment_entry(2, sampler),
+            ],
+        });
+        let foliage = textures::foliage(device, queue);
+        let view = wgpu::BindingResource::TextureView;
+        let leaves = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("leaves"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: view(&foliage.colors),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: view(&foliage.normals),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&textures::sampler(device)),
+                },
+            ],
+        });
+        let pipeline_layout = |first| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("plants"),
+                bind_group_layouts: &[Some(first), Some(&layout)],
+                immediate_size: 0,
+            })
+        };
         let buffers = [
-            Some(vertex_layout()),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<flora::Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &PLANT,
+            }),
             Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<Sprout>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -240,10 +299,19 @@ impl Plants {
         // Leaves have two sides, so nothing is culled.
         let primitive = wgpu::PrimitiveState::default();
         Self {
-            view: pipelines.build(device, "plants", SHADER, &buffers, primitive, Layer::Solid),
+            view: pipelines.build_with(
+                device,
+                "plants",
+                &pipeline_layout(globals),
+                &with_common(SHADER),
+                &buffers,
+                primitive,
+                Layer::Solid,
+            ),
+            leaves,
             shadow: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("plant shadow"),
-                layout: Some(shadow_layout),
+                layout: Some(&pipeline_layout(caster)),
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some("vs_main"),
@@ -264,20 +332,23 @@ impl Plants {
                     },
                 }),
                 multisample: Default::default(),
-                fragment: None,
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
                 multiview_mask: None,
                 cache: None,
             }),
             library: Library::new(
                 device,
                 "plants",
-                Plant::ALL
-                    .into_iter()
-                    .flat_map(|plant| (0..DETAILS).map(move |detail| plant.mesh(detail))),
+                flora::meshes().map(|mesh| (mesh.vertices, mesh.indices)),
             ),
             nodes: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trees"),
-                size: (3 * MOST_NODES * size_of::<Sprout>()) as u64,
+                size: (3 * (MOST_NODES + 16) * size_of::<Sprout>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -286,12 +357,13 @@ impl Plants {
         }
     }
 
-    /// Sorts out which trees and rocks this frame needs. `struck` shakes one of them.
+    /// Sorts out which trees and rocks this frame needs. `felling` shows what is
+    /// being done to them.
     pub fn upload(
         &mut self,
         queue: &wgpu::Queue,
         nodes: &[Node],
-        struck: Option<(usize, f32)>,
+        felling: &Felling,
         camera: Vec3,
         view: &Frustum,
         plan: &PlantPlan,
@@ -300,15 +372,16 @@ impl Plants {
         self.casting.iter_mut().flatten().for_each(Vec::clear);
         for (index, node) in nodes.iter().take(MOST_NODES).enumerate() {
             let distance = node.position.distance(camera);
-            let Some((plant, mut sprout)) = sprout(node) else {
+            let Some((mut plant, mut sprout)) = flora::standing(node) else {
                 continue;
             };
-            if let Some((shaken, age)) = struck
-                && shaken == index
-            {
-                sprout.lean = 0.035 * (age * 38.0).sin() * (1.0 - age / 0.5).max(0.0);
+            if node.stands() {
+                let damage = 1.0 - node.hp / node.kind.max_hp();
+                felling.mark(index, damage, &mut sprout);
+            } else {
+                plant = flora::remains(plant);
             }
-            let slot = Plant::ALL.iter().position(|p| *p == plant).unwrap_or(0);
+            let slot = plant as usize;
             let wide = Vec3::new(7.0, 1.0, 7.0);
             let top = Vec3::new(7.0, 15.0, 7.0);
             if view.intersects(node.position - wide, node.position + top) {
@@ -318,6 +391,12 @@ impl Plants {
             if distance < FAR_SHADOWS {
                 self.casting[slot][usize::from(distance > NEAR_SHADOWS)].push(sprout);
             }
+        }
+        for (plant, sprout) in felling.falling() {
+            let distance = sprout.place.distance(camera);
+            let detail = plan.trees.iter().filter(|limit| distance > **limit).count();
+            self.seen[plant as usize][detail].push(sprout);
+            self.casting[plant as usize][usize::from(distance > NEAR_SHADOWS)].push(sprout);
         }
         let mut at = 0;
         let mut write = |sprouts: &Vec<Sprout>| {
@@ -339,6 +418,7 @@ impl Plants {
         plan: &PlantPlan,
     ) -> u32 {
         pass.set_pipeline(&self.view);
+        pass.set_bind_group(1, &self.leaves, &[]);
         self.library.bind(pass);
         pass.set_vertex_buffer(1, self.nodes.slice(..));
         let mut triangles = 0;
@@ -377,6 +457,7 @@ impl Plants {
     /// near trees in detail.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, first_cascade: bool) -> u32 {
         pass.set_pipeline(&self.shadow);
+        pass.set_bind_group(1, &self.leaves, &[]);
         self.library.bind(pass);
         pass.set_vertex_buffer(1, self.nodes.slice(..));
         let mut at: u32 = self.seen.iter().flatten().map(|s| s.len() as u32).sum();
@@ -395,38 +476,13 @@ impl Plants {
     }
 }
 
-/// How a node is drawn, unless [`crate::shapes`] does that.
-fn sprout(node: &Node) -> Option<(Plant, Sprout)> {
-    let turn = models::turn_at(node.position.xz());
-    let wild = turn / std::f32::consts::TAU;
-    let stands = node.stands();
-    let (plant, scale) = match node.kind {
-        NodeKind::Palm | NodeKind::Tree if !stands => (Plant::Stump, 1.0),
-        NodeKind::Palm if wild < 0.45 => (Plant::LeaningPalm, 0.9 + 0.5 * wild),
-        NodeKind::Palm => (Plant::Palm, 0.65 + 0.55 * wild),
-        NodeKind::Tree if wild < 0.6 => (Plant::Tree, 0.85 + 0.6 * wild),
-        NodeKind::Tree => (Plant::TallTree, 0.5 + 0.6 * wild),
-        NodeKind::Rock if stands => (Plant::Boulder, 0.75 + 0.55 * wild),
-        NodeKind::Rock | NodeKind::Wreck => return None,
-    };
-    Some((
-        plant,
-        Sprout {
-            place: node.position,
-            scale,
-            turn: [turn.cos(), turn.sin()],
-            tint: 0.8 + 0.4 * (wild * 7.0).fract(),
-            lean: 0.0,
-        },
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn buffers_match_the_attributes() {
+        use crate::models::Vertex;
         let offsets = VERTEX.map(|attribute| attribute.offset as usize);
         let fields = [
             offset_of!(Vertex, position),
@@ -437,17 +493,34 @@ mod tests {
         assert_eq!(offset_of!(Vertex, sway), 12);
         assert_eq!(offset_of!(Vertex, leaf), 28);
         assert_eq!(size_of::<Vertex>(), 44);
-        assert_eq!(size_of::<Sprout>(), 32);
-        assert_eq!(offset_of!(Sprout, turn), 16);
+
+        let offsets = PLANT.map(|attribute| attribute.offset as usize);
+        let fields = [
+            offset_of!(flora::Vertex, position),
+            offset_of!(flora::Vertex, normal),
+            offset_of!(flora::Vertex, color),
+            offset_of!(flora::Vertex, look),
+        ];
+        assert_eq!(offsets, fields);
+        assert_eq!(offset_of!(flora::Vertex, sway), 12);
+        assert_eq!(size_of::<flora::Vertex>(), 36);
+
+        let offsets = SPROUT.map(|attribute| attribute.offset as usize);
+        let fields = [
+            offset_of!(Sprout, place),
+            offset_of!(Sprout, turn),
+            offset_of!(Sprout, state),
+        ];
+        assert_eq!(offsets, fields);
+        assert_eq!(offset_of!(Sprout, scale), 12);
+        assert_eq!(size_of::<Sprout>(), 40);
+        // Every mesh of a tree may end up in the buffer: once seen, once casting.
+        const { assert!(MOST_NODES >= 6000) }
     }
 
     #[test]
-    fn plants_are_found_by_their_number() {
-        for (i, plant) in Plant::ALL.into_iter().enumerate() {
-            assert_eq!(plant as usize, i);
-        }
-        assert_eq!(Plant::ALL[NODE_PLANTS - 1], Plant::Stump);
-        // Every mesh of a tree may end up in the buffer: once seen, once casting.
-        const { assert!(MOST_NODES >= 6000) }
+    fn trees_are_cut_at_the_same_height_everywhere() {
+        let shader = include_str!("shaders/plant_form.wgsl");
+        assert!(shader.contains(&format!("const CUT = {};", flora::CUT)));
     }
 }

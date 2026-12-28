@@ -319,7 +319,7 @@ fn capture(
         state: session.state(),
         seconds,
         shapes: &shapes,
-        struck: None,
+        felling: session.felling(),
     };
     let loading = matches!(screen, Some(Screen::Loading(_)));
     let stats = renderer.capture((!loading).then_some(scene), &overlay, path)?;
@@ -766,7 +766,7 @@ impl Running {
                 state,
                 seconds,
                 shapes: &self.shapes,
-                struck: session.struck(),
+                felling: session.felling(),
             });
             view = Some(GameView {
                 session,

@@ -14,15 +14,75 @@ const ATTEMPTS: u32 = 6000;
 /// Half the side of the square that they are spread over.
 const REACH: f32 = 500.0;
 const SPACING: f32 = 2.6;
+const ORE_ATTEMPTS: u32 = 1200;
+const ORE_NODES: u32 = 130;
 /// Kept free around the ship, the start and the home of every boss.
 const CLEARING: f32 = 10.0;
 
 impl GameState {
     /// Grows the forest of a game that has none yet. It depends on the seed of the world alone.
     pub fn grow_nodes(&mut self, ground: &impl Ground) {
-        if !self.nodes.is_empty() {
-            return;
+        if self.nodes.is_empty() {
+            self.grow_forest(ground);
         }
+        // Games from before there was ore get it now. New ones come last, because the index of a
+        // node never changes.
+        if !(self.nodes.iter()).any(|node| node.kind == NodeKind::IronVein) {
+            self.grow_ore(ground);
+        }
+    }
+
+    /// Iron and coal come to light where the ground rises, some of it not far from the ship.
+    fn grow_ore(&mut self, ground: &impl Ground) {
+        let mut rng = ChaCha8Rng::seed_from_u64(u64::from(self.world_seed) ^ 0x0052_4F43);
+        let ship = self.shipyard.position.xz();
+        let mut free = vec![ship, self.player.position.xz()];
+        free.extend(self.bosses.iter().map(|boss| boss.home.xz()));
+        // Once the lairs are open, bosses live in them and no longer at the entrance.
+        free.extend(self.lairs.iter().map(|lair| lair.entrance.xz()));
+        let mut found = 0;
+        for attempt in 0..ORE_ATTEMPTS {
+            let close = attempt < ORE_ATTEMPTS / 4;
+            let (middle, spread) = if close {
+                (ship, 170.0)
+            } else {
+                (Vec2::ZERO, REACH * 0.8)
+            };
+            let offset = Vec2::new(random(&mut rng), random(&mut rng)) * 2.0 - 1.0;
+            let at = middle + offset * spread;
+            let place = Vec3::new(at.x, ground.height_at(at.x, at.y), at.y);
+            let steep = slope(ground, place).length();
+            if place.y < 4.5 || !(0.12..0.75).contains(&steep) || found >= ORE_NODES {
+                continue;
+            }
+            let crowded = (self.nodes.iter()).any(|node| {
+                let room = match node.kind {
+                    NodeKind::IronVein | NodeKind::CoalSeam => 9.0,
+                    NodeKind::Palm | NodeKind::Tree | NodeKind::Rock | NodeKind::Wreck => SPACING,
+                };
+                node.position.xz().distance(at) < room
+            });
+            let built = (self.buildings.iter()).any(|b| b.cell.distance(at) < 1.5);
+            if crowded || built || free.iter().any(|middle| middle.distance(at) < CLEARING) {
+                continue;
+            }
+            // One coal goes with two of iron ore.
+            let kind = if found % 5 < 3 {
+                NodeKind::IronVein
+            } else {
+                NodeKind::CoalSeam
+            };
+            found += 1;
+            self.nodes.push(Node {
+                kind,
+                position: place,
+                hp: kind.max_hp(),
+                back_on_day: 0,
+            });
+        }
+    }
+
+    fn grow_forest(&mut self, ground: &impl Ground) {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(self.world_seed) ^ 0x6E6F_6465);
         let ship = self.shipyard.position.xz();
         let mut free = vec![ship, self.player.position.xz()];

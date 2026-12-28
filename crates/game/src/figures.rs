@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec2, Vec3};
-use sim::EntityId;
+use sim::{EntityId, ToolKind, ToolTier};
 
 /// Most figures in one frame, and most bones. The buffers on the GPU have room for exactly these.
 pub const CAPACITY: usize = 72;
@@ -25,10 +25,22 @@ pub enum Model {
     Lord,
     RightHand,
     LeftHand,
+    WoodenAxe,
+    StoneAxe,
+    IronAxe,
+    WoodenPickaxe,
+    StonePickaxe,
+    IronPickaxe,
+    WoodenSpear,
+    StoneSpear,
+    IronSpear,
+    WoodenHammer,
+    StoneHammer,
+    IronHammer,
 }
 
 impl Model {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 19] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -36,7 +48,21 @@ impl Model {
         Self::Lord,
         Self::RightHand,
         Self::LeftHand,
+        Self::WoodenAxe,
+        Self::StoneAxe,
+        Self::IronAxe,
+        Self::WoodenPickaxe,
+        Self::StonePickaxe,
+        Self::IronPickaxe,
+        Self::WoodenSpear,
+        Self::StoneSpear,
+        Self::IronSpear,
+        Self::WoodenHammer,
+        Self::StoneHammer,
+        Self::IronHammer,
     ];
+    /// The first of the tools, which are ordered by kind and then by tier.
+    const TOOLS: usize = Self::WoodenAxe as usize;
 
     /// Layer of the texture. The order of `ORDER` in tools/blender/build.py.
     pub fn skin(self) -> u32 {
@@ -47,6 +73,9 @@ impl Model {
             Self::Golem => 3,
             Self::Lord => 4,
             Self::RightHand | Self::LeftHand => 5,
+            Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::WoodenPickaxe => 6,
+            Self::StonePickaxe | Self::IronPickaxe | Self::WoodenSpear | Self::StoneSpear => 7,
+            Self::IronSpear | Self::WoodenHammer | Self::StoneHammer | Self::IronHammer => 8,
         }
     }
 
@@ -58,7 +87,36 @@ impl Model {
             Self::Golem => include_bytes!("../assets/golem.model"),
             Self::Lord => include_bytes!("../assets/lord.model"),
             Self::RightHand | Self::LeftHand => include_bytes!("../assets/hand.model"),
+            Self::WoodenAxe => include_bytes!("../assets/wooden_axe.model"),
+            Self::StoneAxe => include_bytes!("../assets/stone_axe.model"),
+            Self::IronAxe => include_bytes!("../assets/iron_axe.model"),
+            Self::WoodenPickaxe => include_bytes!("../assets/wooden_pickaxe.model"),
+            Self::StonePickaxe => include_bytes!("../assets/stone_pickaxe.model"),
+            Self::IronPickaxe => include_bytes!("../assets/iron_pickaxe.model"),
+            Self::WoodenSpear => include_bytes!("../assets/wooden_spear.model"),
+            Self::StoneSpear => include_bytes!("../assets/stone_spear.model"),
+            Self::IronSpear => include_bytes!("../assets/iron_spear.model"),
+            Self::WoodenHammer => include_bytes!("../assets/wooden_hammer.model"),
+            Self::StoneHammer => include_bytes!("../assets/stone_hammer.model"),
+            Self::IronHammer => include_bytes!("../assets/iron_hammer.model"),
         }
+    }
+
+    /// What this tool looks like, unless it is made of blocks.
+    pub fn of_tool(tool: ToolKind, tier: ToolTier) -> Option<Self> {
+        let kind = match tool {
+            ToolKind::Axe => 0,
+            ToolKind::Pickaxe => 1,
+            ToolKind::Spear => 2,
+            ToolKind::Hammer => 3,
+            ToolKind::Crossbow | ToolKind::Torch | ToolKind::PhosphorTorch => return None,
+        };
+        let tier = match tier {
+            ToolTier::Wood => 0,
+            ToolTier::Stone => 1,
+            ToolTier::Metal => 2,
+        };
+        Some(Self::ALL[Self::TOOLS + kind * 3 + tier])
     }
 
     /// Faster than this it runs, in metres per second.
@@ -67,7 +125,20 @@ impl Model {
             Self::Crawler => 2.2,
             Self::Brute => 1.9,
             Self::Warden | Self::Golem | Self::Lord => 3.0,
-            Self::RightHand | Self::LeftHand => f32::INFINITY,
+            Self::RightHand
+            | Self::LeftHand
+            | Self::WoodenAxe
+            | Self::StoneAxe
+            | Self::IronAxe
+            | Self::WoodenPickaxe
+            | Self::StonePickaxe
+            | Self::IronPickaxe
+            | Self::WoodenSpear
+            | Self::StoneSpear
+            | Self::IronSpear
+            | Self::WoodenHammer
+            | Self::StoneHammer
+            | Self::IronHammer => f32::INFINITY,
         }
     }
 
@@ -79,7 +150,20 @@ impl Model {
             Self::Warden => Vec3::new(0.0, 2.75, -0.55),
             Self::Golem => Vec3::new(0.0, 2.70, -0.58),
             Self::Lord => Vec3::new(0.0, 2.757, -0.57),
-            Self::RightHand | Self::LeftHand => Vec3::ZERO,
+            Self::RightHand
+            | Self::LeftHand
+            | Self::WoodenAxe
+            | Self::StoneAxe
+            | Self::IronAxe
+            | Self::WoodenPickaxe
+            | Self::StonePickaxe
+            | Self::IronPickaxe
+            | Self::WoodenSpear
+            | Self::StoneSpear
+            | Self::IronSpear
+            | Self::WoodenHammer
+            | Self::StoneHammer
+            | Self::IronHammer => Vec3::ZERO,
         }
     }
 }
@@ -318,10 +402,12 @@ pub struct Instance {
     skin: u32,
     /// Share of the pixels that is left out.
     pub fade: f32,
-    _unused: f32,
+    /// How worn it is, from 0 to 1.
+    wear: f32,
     /// Light that it gives off all over, as a factor on its own color.
     pub glow: Vec3,
-    _unused2: f32,
+    /// 1 where the smooth parts of the texture are bare metal.
+    metal: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -362,6 +448,7 @@ pub struct Look {
     pub scale: f32,
     pub glow: Vec3,
     pub fade: f32,
+    pub wear: f32,
 }
 
 impl Default for Look {
@@ -370,6 +457,7 @@ impl Default for Look {
             scale: 1.0,
             glow: Vec3::ZERO,
             fade: 0.0,
+            wear: 0.0,
         }
     }
 }
@@ -503,7 +591,7 @@ impl Figures {
     }
 
     /// Something stiff, like a hand.
-    pub fn rigid(&mut self, model: Model, at: Vec3, turn: Quat) {
+    pub fn rigid(&mut self, model: Model, at: Vec3, turn: Quat, wear: f32) {
         if self.list.len() >= CAPACITY || self.bones.len() >= BONES {
             return;
         }
@@ -512,7 +600,11 @@ impl Figures {
             shift: at,
             scale: 1.0,
         };
-        self.add(model, at, 0.7, false, Look::default());
+        let look = Look {
+            wear,
+            ..Look::default()
+        };
+        self.add(model, at, 1.1, false, look);
         self.bones.push(bone);
     }
 
@@ -557,9 +649,9 @@ impl Figures {
                 first_bone: self.bones.len() as u32,
                 skin: model.skin(),
                 fade: look.fade,
-                _unused: 0.0,
+                wear: look.wear,
                 glow: look.glow,
-                _unused2: 0.0,
+                metal: f32::from(model as usize >= Model::TOOLS),
             },
             at,
             reach,
@@ -744,7 +836,7 @@ mod tests {
             let who = Who::Enemy(EntityId(i));
             figures.show(who, Model::Brute, Vec3::ZERO, Vec2::X, act, Look::default());
         }
-        figures.rigid(Model::LeftHand, Vec3::ZERO, Quat::IDENTITY);
+        figures.rigid(Model::LeftHand, Vec3::ZERO, Quat::IDENTITY, 0.0);
         assert_eq!(figures.list.len(), CAPACITY);
         assert!(figures.bones.len() <= BONES);
     }

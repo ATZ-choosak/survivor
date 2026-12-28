@@ -2,3 +2,4 @@
 *.model binary
 *.tex binary
 *.grey binary
+*.mesh binary

@@ -83,8 +83,9 @@ impl Recipe {
                 Iron => at(Forge, 1, &[(Scrap, 3), (Wood, 1)]),
                 Nails => at(Forge, 8, &[(Iron, 1)]),
                 Wood | Stone | Fiber | Scrap | Canvas | Resin | Coconut | Herb | Bone
-                | VenomGland | PhosphorGland => None,
+                | VenomGland | PhosphorGland | IronOre | Coal => None,
             },
+            Self::Smelt => at(Forge, 2, &[(IronOre, 2), (Coal, 1)]),
             Self::Supply(kind) => match kind {
                 SupplyKind::Meal => at(Campfire, 1, &[(Coconut, 1)]),
                 SupplyKind::Bandage => at(Campfire, 1, &[(Fiber, 4)]),
@@ -157,7 +158,7 @@ impl GameState {
             }
             Recipe::Gear(gear) => inventory.gear.contains(&gear),
             Recipe::Upgrade(upgrade) => self.shipyard.upgrades.contains(&upgrade),
-            Recipe::Material(_) | Recipe::Supply(_) => false,
+            Recipe::Material(_) | Recipe::Smelt | Recipe::Supply(_) => false,
         };
         if needless {
             return Err(Rejection::NotAnUpgrade);
@@ -226,6 +227,7 @@ pub fn craft(
             return Ok(());
         }
         Recipe::Material(kind) => inventory.add(kind, spec.amount),
+        Recipe::Smelt => inventory.add(ResourceKind::Iron, spec.amount),
         Recipe::Supply(kind) => {
             let owned = inventory.supplies.entry(kind).or_default();
             *owned = owned.saturating_add(spec.amount);

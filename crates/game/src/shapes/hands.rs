@@ -20,9 +20,16 @@ impl Shapes {
                 let left = ticks_left as f32 / config::ATTACK_TICKS as f32;
                 let hit = config::ATTACK_HIT_TICKS_LEFT as f32 / config::ATTACK_TICKS as f32;
                 if left > hit {
-                    (1.0 - left) / (1.0 - hit)
+                    let t = (1.0 - left) / (1.0 - hit);
+                    // Reaches back before it comes down with all its weight.
+                    if t < 0.45 {
+                        -0.42 * (t / 0.45 * FRAC_PI_2).sin()
+                    } else {
+                        -0.42 + 1.42 * ((t - 0.45) / 0.55).powi(2)
+                    }
                 } else {
-                    left / hit
+                    // Sticks for a moment where it hit.
+                    ((left / hit) * 1.25).min(1.0).powf(1.5)
                 }
             }
         };
@@ -86,9 +93,13 @@ impl Shapes {
         let right = view.joint(grip + sway, lean);
         self.hand(&right, Model::RightHand);
         if let Some(tool) = held {
-            tool_blocks(tool, tier, wear, &right, &mut |block| {
-                self.marks.push(block)
-            });
+            match Model::of_tool(tool, tier) {
+                Some(model) => {
+                    let Pose { origin, turn } = right;
+                    self.figures.rigid(model, origin, turn, wear);
+                }
+                None => tool_blocks(tool, wear, &right, &mut |block| self.marks.push(block)),
+            }
         }
 
         if let Some(light) = player.light {
@@ -96,7 +107,7 @@ impl Shapes {
             let place = v(-0.36, -0.30, -0.70) + sway * v(-1.0, 1.0, 1.0);
             let left = view.joint(place, turn);
             self.hand(&left, Model::LeftHand);
-            tool_blocks(light, ToolTier::Wood, 0.0, &left, &mut |block| {
+            tool_blocks(light, 0.0, &left, &mut |block| {
                 self.marks.push(block);
             });
             let color = match light {
@@ -116,36 +127,17 @@ impl Shapes {
 
     /// A hand around a handle that runs along +Y through the origin of the pose.
     fn hand(&mut self, pose: &Pose, model: Model) {
-        self.figures.rigid(model, pose.origin, pose.turn);
+        self.figures.rigid(model, pose.origin, pose.turn, 0.0);
     }
 }
 
-/// A tool whose handle runs along +Y, gripped at the origin. It looks along -Z.
-pub(super) fn tool_blocks(
-    tool: ToolKind,
-    tier: ToolTier,
-    wear: f32,
-    pose: &Pose,
-    add: &mut dyn FnMut(Block),
-) {
+/// A tool without a model of its own. Its handle runs along +Y, gripped at the origin, and it
+/// looks along -Z.
+pub(super) fn tool_blocks(tool: ToolKind, wear: f32, pose: &Pose, add: &mut dyn FnMut(Block)) {
     let handle = |from: f32, to: f32, thick: f32| {
         pose.bar(Vec3::Y * from, Vec3::Y * to, thick, WOOD * 1.1)
             .wood()
             .worn(wear * 0.4)
-    };
-    let head = |block: Block| match tier {
-        ToolTier::Wood => Block {
-            color: PALE_WOOD * 0.8,
-            ..block.wood().worn(wear * 0.6)
-        },
-        ToolTier::Stone => Block {
-            color: STONE * 1.25,
-            ..block.stone().worn(wear)
-        },
-        ToolTier::Metal => Block {
-            color: METAL * 1.3,
-            ..block.metal().worn(wear)
-        },
     };
     let wrap = |y: f32, wide: f32| {
         pose.block(Vec3::Y * y, v(wide, 0.016, wide), ROPE)
@@ -153,80 +145,8 @@ pub(super) fn tool_blocks(
             .rope()
     };
     match tool {
-        ToolKind::Axe => {
-            // A stone or blade split into the handle and lashed on crosswise.
-            add(handle(-0.20, 0.30, 0.044));
-            let y = 0.235;
-            // The butt of the head, then the blade, which gets wide and thin.
-            let butt = pose.block(v(0.022, y, 0.0), v(0.085, 0.075, 0.062), STONE);
-            add(head(butt.shaped(Shape::Rock)));
-            let blade = pose.joint(v(-0.058, y, 0.0), Quat::from_rotation_z(-FRAC_PI_2));
-            let (shape, edge) = match tier {
-                ToolTier::Metal => (Shape::Taper, 0.150),
-                ToolTier::Wood | ToolTier::Stone => (Shape::Rock, 0.175),
-            };
-            let size = v(edge, 0.150, 0.046);
-            add(head(blade.block(Vec3::ZERO, size, STONE).shaped(shape)));
-            let rim = pose.block(v(-0.118, y, 0.0), v(0.052, edge * 1.08, 0.020), STONE);
-            add(head(rim.shaped(Shape::Ball)));
-            for i in 0..4 {
-                add(wrap(0.140 + 0.013 * i as f32, 0.052));
-            }
-            for side in [-1.0, 1.0] {
-                for z in [-0.036, 0.036] {
-                    let (from, to) = (v(-0.030 * side, 0.185, z), v(0.030 * side, 0.288, z));
-                    add(pose.bar(from, to, 0.013, ROPE).rope());
-                }
-            }
-        }
-        ToolKind::Pickaxe => {
-            add(handle(-0.20, 0.30, 0.042));
-            for side in [-1.0, 1.0] {
-                let (from, to) = (v(0.0, 0.25, 0.0), v(side * 0.21, 0.19, 0.0));
-                let spike = pose.bar(from, to, 0.055, STONE);
-                add(head(spike.shaped(Shape::Cone)));
-            }
-            add(head(pose.block(
-                v(0.0, 0.25, 0.0),
-                v(0.08, 0.06, 0.06),
-                STONE,
-            )));
-            for i in 0..4 {
-                add(wrap(0.195 + 0.014 * i as f32, 0.050));
-            }
-        }
-        ToolKind::Hammer => {
-            add(handle(-0.18, 0.24, 0.038));
-            let (from, to) = (v(-0.085, 0.235, 0.0), v(0.045, 0.235, 0.0));
-            add(head(pose.bar(from, to, 0.062, METAL)));
-            let (from, to) = (v(0.045, 0.235, 0.0), v(0.125, 0.225, 0.0));
-            add(head(pose.bar(from, to, 0.046, METAL).shaped(Shape::Cone)));
-            add(head(pose.bar(
-                v(-0.10, 0.235, 0.0),
-                v(-0.085, 0.235, 0.0),
-                0.075,
-                METAL,
-            )));
-        }
-        ToolKind::Spear => {
-            add(handle(-0.75, 0.72, 0.034));
-            let blade = |y: f32, tall: f32, wide: f32, flat: f32| {
-                pose.block(Vec3::Y * y, v(wide, tall, flat), STONE)
-                    .shaped(Shape::Cone)
-            };
-            add(head(blade(0.86, 0.26, 0.085, 0.026)));
-            let low = pose.joint(Vec3::Y * 0.70, Quat::from_rotation_x(std::f32::consts::PI));
-            add(head(
-                low.block(Vec3::ZERO, v(0.085, 0.06, 0.026), STONE)
-                    .shaped(Shape::Cone),
-            ));
-            for i in 0..7 {
-                add(wrap(0.58 + 0.015 * i as f32, 0.043));
-            }
-            add(pose
-                .bar(v(0.018, 0.585, 0.0), v(0.045, 0.49, 0.03), 0.009, ROPE)
-                .rope());
-        }
+        // Made in Blender; see [`Shapes::tool`].
+        ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer | ToolKind::Spear => {}
         ToolKind::Crossbow => {
             let stock = |y: f32, z: f32, size: Vec3| pose.block(v(0.0, y, z), size, WOOD).wood();
             add(stock(0.055, -0.14, v(0.045, 0.045, 0.62)));

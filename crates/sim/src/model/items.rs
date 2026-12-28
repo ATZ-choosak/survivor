@@ -27,10 +27,13 @@ pub enum ResourceKind {
     Iron,
     Nails,
     Pulley,
+    /// Dug out of the mountain, and smelted with coal.
+    IronOre,
+    Coal,
 }
 
 impl ResourceKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Wood,
         Self::Stone,
         Self::Fiber,
@@ -47,6 +50,8 @@ impl ResourceKind {
         Self::Iron,
         Self::Nails,
         Self::Pulley,
+        Self::IronOre,
+        Self::Coal,
     ];
 }
 

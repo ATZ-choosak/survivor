@@ -73,6 +73,8 @@ impl Lang {
             ResourceKind::Iron => self.pick("เหล็กแท่ง", "Iron"),
             ResourceKind::Nails => self.pick("ตะปู", "Nails"),
             ResourceKind::Pulley => self.pick("รอก", "Pulley"),
+            ResourceKind::IronOre => self.pick("แร่เหล็ก", "Iron ore"),
+            ResourceKind::Coal => self.pick("ถ่านหิน", "Coal"),
             ResourceKind::Herb => self.pick("สมุนไพร", "Herb"),
         }
     }
@@ -205,6 +207,9 @@ impl Lang {
         match recipe {
             Recipe::Tool(tool, tier) => self.tiered(tool, tier),
             Recipe::Material(kind) => self.resource(kind).to_string(),
+            Recipe::Smelt => self
+                .pick("เหล็กแท่ง (ถลุงแร่)", "Iron (smelted ore)")
+                .to_string(),
             Recipe::Supply(kind) => self.supply(kind).to_string(),
             Recipe::Gear(gear) => self.gear(gear).to_string(),
             Recipe::Upgrade(upgrade) => match upgrade {
@@ -242,6 +247,10 @@ impl Lang {
                     "Its cold light slows creatures down",
                 ),
             },
+            Recipe::Smelt => self.pick(
+                "ถลุงแร่เหล็กด้วยถ่านหิน ขุดได้ตามเนินเขาด้วยอีเต้อ",
+                "Smelts ore with coal. Both are dug from the hills with a pickaxe",
+            ),
             Recipe::Material(_) => self.pick("วัสดุสำหรับทำของชิ้นอื่น", "Used to make other things"),
             Recipe::Supply(kind) => match kind {
                 SupplyKind::Meal => self.pick(
@@ -370,6 +379,8 @@ impl Lang {
             NodeKind::Palm => self.pick("ต้นมะพร้าว", "Palm"),
             NodeKind::Tree => self.pick("ต้นไม้", "Tree"),
             NodeKind::Rock => self.pick("ก้อนหิน", "Rock"),
+            NodeKind::IronVein => self.pick("สายแร่เหล็ก", "Iron vein"),
+            NodeKind::CoalSeam => self.pick("สายถ่านหิน", "Coal seam"),
             NodeKind::Wreck => self.pick("ซากเรือ", "Wreck"),
         }
     }

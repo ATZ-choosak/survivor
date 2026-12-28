@@ -439,6 +439,7 @@ impl NodeKind {
         match self {
             Self::Palm | Self::Wreck => 40.0,
             Self::Tree | Self::Rock => 60.0,
+            Self::IronVein | Self::CoalSeam => 80.0,
         }
     }
 
@@ -449,6 +450,8 @@ impl NodeKind {
             Self::Tree => &[(Wood, 6), (Resin, 2)],
             Self::Rock => &[(Stone, 6)],
             Self::Wreck => &[(Scrap, 4), (Rope, 1), (Canvas, 1)],
+            Self::IronVein => &[(IronOre, 4), (Stone, 2)],
+            Self::CoalSeam => &[(Coal, 4), (Stone, 2)],
         }
     }
 
@@ -457,7 +460,7 @@ impl NodeKind {
         match self {
             Self::Palm => 0.22,
             Self::Tree => 0.45,
-            Self::Rock => 0.85,
+            Self::Rock | Self::IronVein | Self::CoalSeam => 0.85,
             Self::Wreck => 1.0,
         }
     }
@@ -498,6 +501,11 @@ impl ToolKind {
         match (self, node) {
             (Self::Axe, NodeKind::Palm | NodeKind::Tree | NodeKind::Wreck)
             | (Self::Pickaxe, NodeKind::Rock | NodeKind::Wreck) => power,
+            // Wood hardly scratches ore.
+            (Self::Pickaxe, NodeKind::IronVein | NodeKind::CoalSeam) => match tier {
+                ToolTier::Wood => 3.0,
+                ToolTier::Stone | ToolTier::Metal => power,
+            },
             (Self::Crossbow, _) => 0.0,
             (
                 Self::Axe
@@ -506,7 +514,12 @@ impl ToolKind {
                 | Self::Hammer
                 | Self::Torch
                 | Self::PhosphorTorch,
-                NodeKind::Palm | NodeKind::Tree | NodeKind::Rock | NodeKind::Wreck,
+                NodeKind::Palm
+                | NodeKind::Tree
+                | NodeKind::Rock
+                | NodeKind::Wreck
+                | NodeKind::IronVein
+                | NodeKind::CoalSeam,
             ) => BLUNT_HARVEST,
         }
     }

@@ -1260,7 +1260,9 @@ fn prompt(pen: &Pen, game: &GameView) {
             let name = lang.node(node.kind);
             let tool = match node.kind {
                 NodeKind::Palm | NodeKind::Tree => lang.pick("ขวาน", "axe"),
-                NodeKind::Rock => lang.pick("อีเต้อ", "pickaxe"),
+                NodeKind::Rock | NodeKind::IronVein | NodeKind::CoalSeam => {
+                    lang.pick("อีเต้อ", "pickaxe")
+                }
                 NodeKind::Wreck => lang.pick("ขวานหรืออีเต้อ", "axe or pickaxe"),
             };
             let left = node.hp / node.kind.max_hp() * 100.0;

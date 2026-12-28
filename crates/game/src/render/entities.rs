@@ -101,7 +101,14 @@ impl Entities {
                 multiview_mask: None,
                 cache: None,
             }),
-            library: Library::new(device, "shapes", Shape::ALL.into_iter().map(Shape::mesh)),
+            library: Library::new(
+                device,
+                "shapes",
+                Shape::ALL.into_iter().map(|shape| {
+                    let mesh = shape.mesh();
+                    (mesh.vertices, mesh.indices)
+                }),
+            ),
             instances: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("entities"),
                 size: (CAPACITY * size_of::<Block>()) as u64,

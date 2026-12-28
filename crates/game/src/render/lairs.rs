@@ -23,9 +23,10 @@ impl Lairs {
             ..Default::default()
         };
         let buffers = [Some(vertex_layout())];
-        let meshes = (Zone::LAIRS.into_iter())
-            .filter_map(sim::plan)
-            .map(burrows::mesh);
+        let meshes = (Zone::LAIRS.into_iter()).filter_map(sim::plan).map(|plan| {
+            let mesh = burrows::mesh(plan);
+            (mesh.vertices, mesh.indices)
+        });
         Self {
             pipeline: pipelines.build(device, "lairs", SHADER, &buffers, primitive, Layer::Solid),
             library: Library::new(device, "lairs", meshes),

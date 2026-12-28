@@ -139,12 +139,7 @@ fn every_recipe_needs_its_station_and_part_and_makes_something() {
 fn the_whole_tree_grows_from_loot_without_a_dead_end() {
     use std::collections::BTreeSet;
     let mut found: BTreeSet<ResourceKind> = FORAGE.iter().map(|f| f.0).collect();
-    for node in [
-        NodeKind::Palm,
-        NodeKind::Tree,
-        NodeKind::Rock,
-        NodeKind::Wreck,
-    ] {
+    for node in NodeKind::ALL {
         found.extend(node.yields().iter().map(|y| y.0));
     }
     found.extend((0..3).map(|id| EnemyKind::Crawler.remains(id).0));
@@ -311,6 +306,47 @@ fn trees_fall_to_the_axe_give_wood_and_grow_back() {
         wait(&mut state, 1);
         assert_eq!(state.nodes[0].stands(), back, "day {day}");
     }
+}
+
+#[test]
+fn ore_takes_a_stone_pickaxe_and_becomes_iron() {
+    let mut state = rich_game();
+    let vein = |kind: NodeKind| Node {
+        kind,
+        position: START + Vec3::NEG_Z * 2.0,
+        hp: kind.max_hp(),
+        back_on_day: 0,
+    };
+    state.player.inventory.resources.clear();
+    let dig = PlayerInput {
+        attack: true,
+        ..Default::default()
+    };
+    let mut blows = Vec::new();
+    for tier in [ToolTier::Wood, ToolTier::Stone] {
+        state.nodes = vec![vein(NodeKind::IronVein)];
+        (state.player.inventory.tools).insert(ToolKind::Pickaxe, tier);
+        order(&mut state, PlayerCommand::Hold(ToolKind::Pickaxe));
+        let events = run(&mut state, dig, 4 * ATTACK_TICKS);
+        let struck = events
+            .iter()
+            .any(|e| matches!(e, GameEvent::NodeStruck { .. }));
+        assert!(struck);
+        blows.push(NodeKind::IronVein.max_hp() - state.nodes[0].hp);
+    }
+    assert!(blows[1] > 3.0 * blows[0], "{blows:?}");
+    for kind in [NodeKind::IronVein, NodeKind::CoalSeam] {
+        state.nodes = vec![vein(kind)];
+        let events = run(&mut state, dig, 14 * ATTACK_TICKS);
+        assert!(events.contains(&GameEvent::Harvested(kind)));
+    }
+    let count = |state: &GameState, kind| state.player.inventory.count(kind);
+    assert_eq!(count(&state, ResourceKind::IronOre), 4);
+    assert_eq!(count(&state, ResourceKind::Coal), 4);
+    put_station(&mut state, Station::Forge, AHEAD);
+    order(&mut state, PlayerCommand::Craft(Recipe::Smelt));
+    assert_eq!(count(&state, ResourceKind::Iron), 2);
+    assert_eq!(count(&state, ResourceKind::IronOre), 2);
 }
 
 #[test]
@@ -674,6 +710,66 @@ fn the_forest_is_the_same_for_a_seed_and_leaves_room() {
     for kind in [NodeKind::Palm, NodeKind::Rock, NodeKind::Wreck] {
         assert!(state.nodes.iter().any(|n| n.kind == kind), "{kind:?}");
     }
+}
+
+/// Hills with gentle slopes.
+struct Hills;
+
+impl Ground for Hills {
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        14.0 + 6.0 * (x * 0.05).sin() * (z * 0.05).cos()
+    }
+}
+
+#[test]
+fn ore_added_to_an_old_game_keeps_the_entrances_free() {
+    // Where ore would grow if nothing were in its way.
+    let mut state = rich_game();
+    state.grow_nodes(&Hills);
+    let ore: Vec<Vec3> = (state.nodes.iter())
+        .filter(|n| n.kind == NodeKind::IronVein)
+        .map(|n| n.position)
+        .collect();
+    let homes = std::cell::RefCell::new(ore.iter().copied());
+    let ship = state.shipyard.position;
+    let mut old = GameState::new(7, START, ship, |_| homes.borrow_mut().next().unwrap());
+    old.open_lairs();
+    assert_eq!(old.lairs.len(), 3);
+    old.grow_nodes(&Hills);
+    assert!(old.nodes.iter().any(|n| n.kind == NodeKind::IronVein));
+    for lair in &old.lairs {
+        for node in &old.nodes {
+            let ore = matches!(node.kind, NodeKind::IronVein | NodeKind::CoalSeam);
+            let away = node.position.xz().distance(lair.entrance.xz());
+            assert!(!ore || away >= 10.0, "{away}");
+        }
+    }
+}
+
+#[test]
+fn hills_have_ore_and_old_games_get_it_too() {
+    let grown = || {
+        let mut state = rich_game();
+        state.grow_nodes(&Hills);
+        state
+    };
+    let state = grown();
+    for kind in [NodeKind::IronVein, NodeKind::CoalSeam] {
+        let count = state.nodes.iter().filter(|n| n.kind == kind).count();
+        assert!(count > 20, "{kind:?}: {count}");
+    }
+    // Ore comes last, and a game from before there was any gets the same.
+    let mut old = grown();
+    let forest = (old.nodes.iter()).take_while(|n| n.kind != NodeKind::IronVein);
+    let forest = forest.count();
+    assert!(
+        old.nodes.len() - forest > 20,
+        "{}",
+        old.nodes.len() - forest
+    );
+    old.nodes.truncate(forest);
+    old.grow_nodes(&Hills);
+    assert_eq!(old.nodes, state.nodes);
     for node in &state.nodes {
         let at = node.position.xz();
         assert!(at.distance(state.shipyard.position.xz()) >= 10.0);

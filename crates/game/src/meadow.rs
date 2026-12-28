@@ -4,9 +4,10 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use worldgen::Heightmap;
 
-use crate::models::{Plant, chance};
+use crate::{flora::Plant, models::chance};
 
-/// One plant; also the instance format, which must match shaders/plant.wgsl.
+/// One plant; also the instance format, which must match shaders/plant.wgsl and
+/// shaders/plant_shadow.wgsl.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct Sprout {
@@ -18,7 +19,14 @@ pub struct Sprout {
     pub tint: f32,
     /// How far it leans over, as a slope. Something that shakes swings back and forth.
     pub lean: f32,
+    /// How deep it is cut, from which side as a share of a full turn, how far it has fallen as a
+    /// share of half a turn, and the share of its pixels that is left out. The last one is full
+    /// for the small plants, which shrink with their distance instead.
+    pub state: [u16; 4],
 }
+
+/// See [`Sprout::state`].
+pub const SMALL: [u16; 4] = [0, 0, 0, u16::MAX];
 
 /// The kinds that are spread, in the order they are stored in.
 pub const KINDS: [Plant; 6] = [
@@ -98,6 +106,7 @@ impl Meadow {
                     turn: [cos, sin],
                     tint: 0.75 + 0.5 * random(6),
                     lean: 0.0,
+                    state: SMALL,
                 });
             }
             let first = meadow.sprouts.len() as u32;

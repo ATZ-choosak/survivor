@@ -106,6 +106,9 @@ pub enum NodeKind {
     Rock,
     /// Part of a stranded ship.
     Wreck,
+    /// Rock with iron in it.
+    IronVein,
+    CoalSeam,
 }
 
 /// A tree, rock or wreck. Its index in the state never changes.
@@ -117,6 +120,17 @@ pub struct Node {
     pub hp: f32,
     /// The day on which a felled one is back.
     pub back_on_day: u32,
+}
+
+impl NodeKind {
+    pub const ALL: [Self; 6] = [
+        Self::Palm,
+        Self::Tree,
+        Self::Rock,
+        Self::Wreck,
+        Self::IronVein,
+        Self::CoalSeam,
+    ];
 }
 
 impl Node {

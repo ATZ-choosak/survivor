@@ -170,6 +170,36 @@ class Box(Shape):
         return outside + np.minimum(q.max(-1), 0) - self.round
 
 
+def unit(v):
+    v = np.asarray(v, F)
+    return v / max(float(np.linalg.norm(v)), 1e-9)
+
+
+def sphere_way(i, n, turn):
+    z = 1 - 2 * (i + 0.5) / n
+    a, r = i * 2.39996 + turn, math.sqrt(1 - z * z)
+    return np.array([r * math.cos(a), r * math.sin(a), z], F)
+
+
+class Stone(Shape):
+    """Broken along flat faces, whose edges have worn off a little."""
+
+    def __init__(self, at, radii, seed, faces=15, sharp=0.022, k=0.02, cut=False, part="rock"):
+        rng = np.random.default_rng(seed)
+        self.at, self.radii = np.asarray(at, F), np.broadcast_to(np.asarray(radii, F), 3)
+        ways = np.stack([unit(sphere_way(i, faces, seed) + rng.uniform(-0.38, 0.38, 3)) for i in range(faces)])
+        self.ways, self.far, self.sharp = ways, rng.uniform(0.70, 0.98, faces).astype(F), sharp
+        super().__init__("", part, k, cut, self.at - self.radii * 1.3, self.at + self.radii * 1.3)
+
+    def distance(self, p):
+        q = (p - self.at) / self.radii
+        d = q @ self.ways.T - self.far
+        top = d.max(-1, keepdims=True)
+        smooth = top[:, 0] + self.sharp * np.log(np.exp((d - top) / self.sharp).sum(-1))
+        ball = np.linalg.norm(q, axis=-1) - 1.08
+        return np.maximum(smooth, ball) * float(self.radii.min())
+
+
 def mirrored(shape):
     """The same on the left. Bones and parts of the right end in `.R`."""
     import copy
@@ -526,19 +556,28 @@ def half_size(image):
     return image.reshape(h // 2, 2, w // 2, 2, c).mean((1, 3))
 
 
-def write_textures(path, layers, srgb=True):
+def cover(alpha, share):
+    """Alpha for a smaller picture, so that as much as before is above one half."""
+    limit = np.quantile(alpha, 1 - share) if 0 < share < 1 else 0.5
+    return np.clip(alpha * 0.5 / max(float(limit), 0.02), 0, 1)
+
+
+def write_textures(path, layers, srgb=True, cutout=False):
     """Texture arrays with all mips: BC3 with color and roughness, then BC5 with normals.
 
     Each layer has linear `color`, `rough` and `normal`, the last from 0 to 1.
+    With `cutout`, `rough` is an outline instead, and far leaves do not thin out.
     """
     size = layers[0]["color"].shape[0]
     mips = int(math.log2(size)) - 1
     first, second = [], []
     for layer in layers:
         color, rough, normal = layer["color"], layer["rough"][..., :1], layer["normal"] * 2 - 1
+        share = float((rough > 0.5).mean())
         for _ in range(mips):
             stored = to_srgb(color) if srgb else color
-            pair = np.stack([bc4(_blocks(rough)), bc1(_blocks(stored))], -1)
+            shown = cover(rough, share) if cutout else rough
+            pair = np.stack([bc4(_blocks(shown)), bc1(_blocks(stored))], -1)
             first.append(pair.tobytes())
             unit = normal / np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-6)
             xy = _blocks(unit[..., :2] * 0.5 + 0.5)

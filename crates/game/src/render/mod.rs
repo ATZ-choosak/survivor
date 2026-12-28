@@ -31,6 +31,7 @@ use worldgen::Heightmap;
 
 use crate::{
     camera::{Camera, Frustum},
+    felling::Felling,
     lighting::Lighting,
     meadow::Meadow,
     settings::{Quality, SurfaceQuality, WaterQuality},
@@ -130,8 +131,8 @@ pub struct Scene<'a> {
     /// Drives the animation of the water.
     pub seconds: f64,
     pub shapes: &'a Shapes,
-    /// The tree or rock that was struck last, and how many seconds ago.
-    pub struck: Option<(usize, f32)>,
+    /// What is being done to the trees and rocks.
+    pub felling: &'a Felling,
 }
 
 /// A frame that was shown.
@@ -359,7 +360,13 @@ impl Renderer {
                 &shadows.layout,
             ),
             lairs: Lairs::new(device, &pipelines),
-            plants: Plants::new(device, &pipelines, &shadows.pipeline_layout),
+            plants: Plants::new(
+                device,
+                &gpu.queue,
+                &pipelines,
+                &globals_layout,
+                &shadows.layout,
+            ),
             materials: textures::materials(device, &gpu.queue),
             surface_sampler: textures::sampler(device),
             overlay: Overlay::new(device, gpu.color_format()),
@@ -559,7 +566,7 @@ impl Renderer {
             state,
             seconds,
             shapes,
-            struck: _,
+            felling: _,
         } = *scene;
         let color = |c: Vec3| c.extend(1.0).to_array();
         let [width, height] = self.targets.size.map(|side| side as f32);
@@ -736,7 +743,7 @@ impl Renderer {
         self.plants.upload(
             queue,
             &scene.state.nodes,
-            scene.struck,
+            scene.felling,
             camera.position,
             &view,
             &plants,

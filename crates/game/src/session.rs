@@ -15,6 +15,7 @@ use crate::{
     camera::Camera,
     clock::{MAX_FRAME, TickClock},
     collision::{self, Terrain},
+    felling::Felling,
     hotbar::Slot,
     input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
@@ -40,8 +41,7 @@ pub struct Session {
     seconds: f64,
     /// What happened in the last [`Session::advance`]; reused between frames.
     events: Vec<GameEvent>,
-    /// The tree or rock that was struck last, and when.
-    struck: Option<(usize, f64)>,
+    felling: Felling,
     build: Option<BuildMode>,
     /// The station whose recipes the open crafting panel shows.
     crafting: Option<Station>,
@@ -139,7 +139,7 @@ impl Session {
             controls: Controls::default(),
             fly: None,
             events: Vec::new(),
-            struck: None,
+            felling: Felling::default(),
             build: None,
             crafting: None,
             chosen: None,
@@ -164,11 +164,23 @@ impl Session {
         self.previous.update(&self.state);
     }
 
-    /// The tree or rock that still shakes from a blow, and the seconds since then.
-    pub fn struck(&self) -> Option<(usize, f32)> {
-        let (index, at) = self.struck?;
-        let age = (self.seconds - at) as f32;
-        (age < 0.5).then_some((index, age))
+    /// Lets the player do the same thing for some ticks, for a capture.
+    pub fn rehearse(&mut self, input: &PlayerInput, ticks: u32, map: &Heightmap) {
+        for _ in 0..ticks {
+            self.events.clear();
+            self.state.step(input, &Terrain(map), &mut self.events);
+            self.seconds += f64::from(TICK_SECONDS);
+            self.felling.advance(self.seconds, map);
+            for event in &self.events {
+                self.felling.notice(event, &self.state, map);
+            }
+        }
+        self.previous.update(&self.state);
+    }
+
+    /// Notches, falling trees and chips.
+    pub fn felling(&self) -> &Felling {
+        &self.felling
     }
 
     /// What happened in the last [`Self::advance`].
@@ -371,10 +383,9 @@ impl Session {
             self.look.yaw += turn.sin().atan2(turn.cos()) * share;
             self.look.pitch += (goal.pitch - self.look.pitch) * share;
         }
+        self.felling.advance(self.seconds, map);
         for event in &self.events {
-            if let GameEvent::NodeStruck { index } = event {
-                self.struck = Some((*index, self.seconds));
-            }
+            self.felling.notice(event, &self.state, map);
             if let GameEvent::NoteFound(note) = event
                 && self.pilot.is_none()
             {

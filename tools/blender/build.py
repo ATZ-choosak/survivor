@@ -19,6 +19,7 @@ import creatures
 import hand
 import kit
 import motion
+import tools
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 OUT = os.path.join(ROOT, "crates", "game", "assets")
@@ -26,7 +27,7 @@ WORK = os.path.join(ROOT, "target", "blender")
 SIZE = 1024
 # Triangles of the mesh for far away, compared with the other one.
 FAR_SHARE = 0.2
-PARTS = ["skin", "bone", "claw", "eye", "mouth", "socket", "wood", "plank", "rope", "rock", "coral", "flesh", "gold", "cloth", "nail", "sleeve"]
+PARTS = ["skin", "bone", "claw", "eye", "mouth", "socket", "wood", "plank", "rope", "rock", "coral", "flesh", "gold", "cloth", "nail", "sleeve", "metal"]
 
 
 def sculpt(c):
@@ -310,12 +311,33 @@ def make_hand():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "hand.blend"), compress=True)
 
 
+def make_tool(c, cell):
+    kit.reset()
+    high = sculpt(c)
+    low = kit.lighter(high, c["triangles"])
+    baked = kit.bake(high, low, SIZE // 2, c["reach"])
+    mesh = kit.triangles(low)
+    # Four of them share a layer.
+    mesh["uv"] = (np.clip(mesh["uv"], 0, 1) + [cell % 2, cell // 2]) / 2
+    write_model(os.path.join(OUT, c["name"] + ".model"), [(mesh, None)])
+    save(c["name"], baked)
+    long = c["name"].endswith("spear")
+    picture(low, baked, os.path.join(WORK, c["name"]), None, [(None, 0, a) for a in (0, 60, 180)], 2.4 if long else 0.85, 0.1)
+    bpy.data.objects.remove(high)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, c["name"] + ".blend"), compress=True)
+
+
 ORDER = ["crawler", "brute", "warden", "golem", "lord", "hand"]
 
 
 def pack():
     layers = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in ORDER]
     layers = [{k: v.astype(np.float32) for k, v in layer.items()} for layer in layers]
+    names = [f"{tools.TIERS[tier]}_{kind.__name__}" for kind, tier in tools.ALL]
+    cells = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in names]
+    for i in range(0, len(cells), 4):
+        join = lambda k: np.concatenate([np.concatenate([c[k] for c in cells[j : j + 2]], 1) for j in (i, i + 2)], 0)
+        layers.append({k: join(k).astype(np.float32) for k in ("color", "rough", "normal")})
     path = os.path.join(OUT, "skins.tex")
     kit.write_textures(path, layers)
     print(f"  skins.tex: {os.path.getsize(path) / 1e6:.1f} MB")
@@ -330,5 +352,8 @@ if __name__ == "__main__":
             make_creature(make)
     if "hand" in wanted:
         make_hand()
+    for i, (kind, tier) in enumerate(tools.ALL):
+        if kind.__name__ in wanted or wanted[0] == ORDER[0]:
+            make_tool(tools.tool(kind, tier), i % 4)
     if "pack" in wanted:
         pack()

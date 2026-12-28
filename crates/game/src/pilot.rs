@@ -128,6 +128,8 @@ impl Pilot {
         }
         let node = (state.nodes.iter())
             .filter(|node| node.stands() && reachable(node.position))
+            // It holds an axe, which hardly scratches ore.
+            .filter(|node| !matches!(node.kind, NodeKind::IronVein | NodeKind::CoalSeam))
             .filter(|node| {
                 let useful = |c: &(ResourceKind, u32)| shortage.contains_key(&c.0);
                 node.kind.yields().iter().any(useful)

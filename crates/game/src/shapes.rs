@@ -15,6 +15,7 @@ use worldgen::Heightmap;
 use crate::{
     camera::Camera,
     collision,
+    felling::{Chip, Flying},
     figures::Figures,
     models::Shape,
     session::{Ghost, Session},
@@ -253,6 +254,62 @@ const FIRE_LIGHT: Vec3 = v(1.0, 0.50, 0.19);
 const COLD_LIGHT: Vec3 = v(0.20, 1.0, 0.70);
 
 impl Shapes {
+    /// Something that an axe or a pickaxe has knocked off.
+    fn chip(&mut self, flying: &Flying) {
+        let Flying {
+            at,
+            chip,
+            size,
+            turn,
+            seed,
+            age,
+        } = *flying;
+        let axis = v(seed, 0.6, (seed * 9.0).sin()).normalize_or(Vec3::Y);
+        let pose = Pose {
+            origin: at,
+            turn: Quat::from_axis_angle(axis, turn),
+        };
+        let shade = 0.8 + 0.4 * seed.abs();
+        // Everything shrinks away at the end.
+        let size = size * ((1.0 - age) * 4.0).min(1.0);
+        let stone = |color: Vec3| {
+            let size = v(0.060, 0.042, 0.050) * size * (0.6 + 0.8 * seed.abs());
+            pose.block(Vec3::ZERO, size, color * shade)
+                .shaped(Shape::Rock)
+                .stone()
+        };
+        let block = match chip {
+            Chip::Wood => pose
+                .block(
+                    Vec3::ZERO,
+                    v(0.075, 0.012, 0.030) * size,
+                    PALE_WOOD * shade * 1.15,
+                )
+                .wood(),
+            Chip::Leaf => pose
+                .block(
+                    Vec3::ZERO,
+                    v(0.13, 0.004, 0.055) * size,
+                    v(0.070, 0.165, 0.028) * shade,
+                )
+                .shaped(Shape::Ball),
+            Chip::Stone => stone(STONE * 1.15),
+            Chip::Rust => stone(RUST * 1.1),
+            Chip::Coal => stone(v(0.03, 0.03, 0.034)),
+            Chip::Dust => {
+                let wide = (0.25 + 0.9 * age) * (0.8 + 0.4 * seed.abs());
+                let mut puff = pose
+                    .block(Vec3::ZERO, Vec3::splat(wide), v(0.40, 0.35, 0.27))
+                    .shaped(Shape::Card)
+                    .of(Material::Halo);
+                puff.alpha = 0.16 * (1.0 - age).powi(2);
+                self.clear.push(puff);
+                return;
+            }
+        };
+        self.marks.push(block);
+    }
+
     pub fn clear(&mut self) {
         self.casters.clear();
         self.marks.clear();
@@ -327,6 +384,11 @@ impl Shapes {
         for pickup in &state.pickups {
             if near(pickup.position) {
                 self.pickup(pickup, time);
+            }
+        }
+        for flying in session.felling().chips(map) {
+            if near(flying.at) {
+                self.chip(&flying);
             }
         }
         if let Some(ghost) = ghost {
@@ -555,6 +617,27 @@ fn resource_blocks(kind: ResourceKind, pose: &Pose, add: &mut dyn FnMut(Block)) 
                 add(pose.bar(out * 0.02, tip, 0.014, FIBER * 0.6));
                 let leaf = pose.block(tip, v(0.11, 0.03, 0.11), v(0.16, 0.34, 0.16));
                 add(leaf.shaped(Shape::Ball));
+            }
+        }
+        ResourceKind::IronOre | ResourceKind::Coal => {
+            let (color, lumps) = match kind {
+                ResourceKind::Coal => (v(0.022, 0.022, 0.026), v(0.10, 0.10, 0.11)),
+                _ => (STONE * 0.8, RUST * 1.4),
+            };
+            for (at, size) in [
+                (v(0.0, 0.10, 0.0), 0.30),
+                (v(0.20, 0.07, 0.10), 0.20),
+                (v(-0.14, 0.06, 0.15), 0.17),
+            ] {
+                let turn = Quat::from_rotation_y(size * 40.0);
+                let part = pose.joint(at, turn);
+                let block = part.block(Vec3::ZERO, v(size, size * 0.75, size * 0.85), color);
+                add(block.shaped(Shape::Rock).stone());
+                for side in [-1.0, 1.0] {
+                    let spot = v(side * size * 0.28, size * 0.22, side * size * 0.16);
+                    let block = part.block(spot, Vec3::splat(size * 0.42), lumps);
+                    add(block.shaped(Shape::Rock).metal().worn(0.4));
+                }
             }
         }
         ResourceKind::Coconut => {

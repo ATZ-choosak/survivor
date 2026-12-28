@@ -48,6 +48,7 @@ impl Icon {
         match recipe {
             Recipe::Tool(tool, _) => Self::Tool(tool),
             Recipe::Material(kind) => Self::Resource(kind),
+            Recipe::Smelt => Self::Resource(ResourceKind::Iron),
             Recipe::Supply(kind) => Self::Supply(kind),
             Recipe::Gear(gear) => Self::Gear(gear),
             Recipe::Upgrade(upgrade) => Self::Upgrade(upgrade),
@@ -343,6 +344,43 @@ fn resource(brush: &Brush, kind: ResourceKind) {
             brush.dot((0.5, 0.52), 0.36, Color32::from_rgb(112, 74, 44));
             for (x, y) in [(0.42, 0.40), (0.58, 0.40), (0.50, 0.54)] {
                 brush.dot((x, y), 0.035, Color32::from_rgb(40, 24, 14));
+            }
+        }
+        ResourceKind::IronOre | ResourceKind::Coal => {
+            let (stone, light, spots) = match kind {
+                ResourceKind::Coal => (
+                    Color32::from_rgb(38, 38, 44),
+                    Color32::from_rgb(66, 66, 76),
+                    Color32::from_rgb(150, 152, 168),
+                ),
+                _ => (
+                    Color32::from_rgb(104, 98, 90),
+                    Color32::from_rgb(140, 132, 120),
+                    Color32::from_rgb(206, 104, 48),
+                ),
+            };
+            let body = [
+                (0.10, 0.62),
+                (0.24, 0.28),
+                (0.56, 0.14),
+                (0.86, 0.38),
+                (0.90, 0.68),
+                (0.62, 0.88),
+                (0.26, 0.84),
+            ];
+            brush.fill(&body, stone);
+            brush.fill(
+                &[(0.24, 0.28), (0.56, 0.14), (0.62, 0.44), (0.34, 0.52)],
+                light,
+            );
+            for (x, y, size) in [(0.36, 0.40, 0.09), (0.66, 0.60, 0.11), (0.38, 0.70, 0.08)] {
+                let gem = [
+                    (x - size, y),
+                    (x, y - size),
+                    (x + size, y),
+                    (x, y + size * 0.8),
+                ];
+                brush.fill(&gem, spots);
             }
         }
         ResourceKind::Bone => {
