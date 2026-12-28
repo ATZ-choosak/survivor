@@ -3,9 +3,8 @@
 use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
-use super::{Ground, movement::slope};
+use super::{Ground, movement::slope, random};
 use crate::{
     config,
     model::{DayPhase, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, GridCell},
@@ -106,9 +105,4 @@ fn is_open(ground: &impl Ground, from: Vec2, to: Vec2) -> bool {
         let here = height(i);
         here - height(i - 1) <= config::MAX_SLOPE * stride && here > -config::MAX_WADE_DEPTH
     })
-}
-
-/// Uniform from 0 to 1.
-fn random(rng: &mut ChaCha8Rng) -> f32 {
-    rng.next_u32() as f32 / u32::MAX as f32
 }

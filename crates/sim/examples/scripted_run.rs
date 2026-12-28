@@ -104,7 +104,7 @@ fn main() {
     let ship = Vec3::new(10.0, 1.0, 0.0);
     let wood = Vec3::new(-20.0, 1.0, -30.0);
     let part = Vec3::new(-60.0, 1.0, -80.0);
-    let mut state = GameState::new(1, Vec3::ZERO, ship, |_| part);
+    let mut state = GameState::new(1, Vec3::ZERO, ship, |_| Vec3::Z * 10_000.0);
     state.spawn_pickup(
         Loot::Resource {
             kind: ResourceKind::Wood,

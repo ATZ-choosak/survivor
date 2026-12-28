@@ -1,7 +1,7 @@
 //! Balance values. Specs use exhaustive `match`, so a new variant does not
 //! compile until it has been balanced here.
 
-use crate::model::{BossKind, BuildingKind, EnemyKind, Loot, ResourceKind, ToolTier};
+use crate::model::{BossAttack, BossKind, BuildingKind, EnemyKind, Loot, ResourceKind, ToolTier};
 
 pub const TICK_HZ: u32 = 64;
 pub const TICK_SECONDS: f32 = 1.0 / TICK_HZ as f32;
@@ -20,6 +20,9 @@ pub const TIDE_AMPLITUDE: f32 = 1.5;
 
 pub const PLAYER_MAX_HP: f32 = 100.0;
 pub const PLAYER_MAX_STAMINA: f32 = 100.0;
+
+/// Wounds heal slowly by daylight.
+pub const HEAL_PER_SECOND: f32 = 0.5;
 
 pub const WALK_SPEED: f32 = 5.0;
 pub const SPRINT_SPEED: f32 = 8.0;
@@ -93,6 +96,21 @@ pub const ENEMY_SPACING: f32 = 0.9;
 pub const BRUTE_SIGHT: f32 = 20.0;
 /// A brute that is this close to the player ignores buildings.
 pub const BRUTE_PLAYER_RANGE: f32 = 4.0;
+
+/// Horizontal radius of a boss when something hits it, or when it runs into the player.
+pub const BOSS_RADIUS: f32 = 1.0;
+pub const BOSS_PATROL_RADIUS: f32 = 8.0;
+/// A boss notices the player from this far.
+pub const BOSS_SIGHT: f32 = 14.0;
+/// A boss gives up when the player is this far from its home.
+pub const BOSS_LEASH: f32 = 40.0;
+/// Share of its full hit points that a patrolling boss regains per second.
+pub const BOSS_HEAL_PER_SECOND: f32 = 0.05;
+pub const BOSS_CHARGE_SPEED: f32 = 14.0;
+/// How long a boss is stunned after charging into something solid.
+pub const BOSS_CRASH_TICKS: u32 = seconds(3);
+/// Damage factor against a staggered boss.
+pub const STAGGER_BONUS: f32 = 1.5;
 
 pub type Cost = &'static [(ResourceKind, u32)];
 
@@ -173,7 +191,63 @@ impl EnemyKind {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct AttackSpec {
+    pub telegraph_ticks: u32,
+    pub attack_ticks: u32,
+    pub recovery_ticks: u32,
+    /// Distances to the player from which the attack is started.
+    pub from: f32,
+    pub to: f32,
+    /// How far a swipe or slam reaches.
+    pub reach: f32,
+    /// Multiplies the damage of the boss.
+    pub damage_factor: f32,
+}
+
+impl BossAttack {
+    pub const fn spec(self) -> AttackSpec {
+        match self {
+            Self::Swipe => AttackSpec {
+                telegraph_ticks: 32,
+                attack_ticks: 16,
+                recovery_ticks: 48,
+                from: 0.0,
+                to: 2.8,
+                reach: 3.5,
+                damage_factor: 1.0,
+            },
+            Self::Charge => AttackSpec {
+                telegraph_ticks: 48,
+                attack_ticks: 64,
+                recovery_ticks: 48,
+                from: 5.0,
+                to: 12.0,
+                reach: 0.0,
+                damage_factor: 1.5,
+            },
+            Self::Slam => AttackSpec {
+                telegraph_ticks: 56,
+                attack_ticks: 24,
+                recovery_ticks: 64,
+                from: 0.0,
+                to: 4.0,
+                reach: 5.0,
+                damage_factor: 1.25,
+            },
+        }
+    }
+}
+
 impl BossKind {
+    pub const fn attacks(self) -> &'static [BossAttack] {
+        match self {
+            Self::WreckWarden => &[BossAttack::Swipe, BossAttack::Charge],
+            Self::CoralGolem => &[BossAttack::Swipe, BossAttack::Slam],
+            Self::IslandLord => &[BossAttack::Swipe, BossAttack::Charge, BossAttack::Slam],
+        }
+    }
+
     pub const fn spec(self) -> CreatureSpec {
         match self {
             Self::WreckWarden => CreatureSpec {

@@ -8,7 +8,9 @@ use sim::{
 };
 
 fn new_game() -> GameState {
-    GameState::new(7, Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, |_| Vec3::ZERO)
+    GameState::new(7, Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, |_| {
+        Vec3::Z * 10_000.0
+    })
 }
 
 #[test]

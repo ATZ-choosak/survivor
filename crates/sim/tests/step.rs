@@ -47,7 +47,7 @@ const EAST: PlayerInput = PlayerInput {
 };
 
 fn new_game() -> GameState {
-    GameState::new(7, Vec3::ZERO, SHIP, |_| Vec3::ZERO)
+    GameState::new(7, Vec3::ZERO, SHIP, |_| Vec3::Z * 10_000.0)
 }
 
 fn run(

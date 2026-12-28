@@ -44,7 +44,7 @@ const START: Vec3 = Vec3::new(1.0, 1.0, 1.0);
 const AHEAD: GridCell = GridCell { x: 0, z: -2 };
 
 fn new_game() -> GameState {
-    let mut state = GameState::new(7, START, Vec3::new(0.0, 1.0, 100.0), |_| Vec3::ZERO);
+    let mut state = GameState::new(7, START, Vec3::new(0.0, 1.0, 100.0), |_| Vec3::Z * 10_000.0);
     run(&mut state, IDLE, 1);
     state
 }
@@ -549,7 +549,7 @@ fn enemies_never_appear_in_deep_water_or_on_cliffs() {
     });
     for seed in 0..20 {
         let start = Vec3::new(6.0, 0.6, 0.0);
-        let mut state = GameState::new(seed, start, Vec3::Z * 100.0, |_| Vec3::ZERO);
+        let mut state = GameState::new(seed, start, Vec3::Z * 100.0, |_| Vec3::Z * 10_000.0);
         state.day_night.elapsed_ticks = DAY_TICKS - 1;
         let mut events = Vec::new();
         let mut count = 0;
@@ -964,4 +964,17 @@ fn the_first_night_is_survived_by_fighting_and_lost_by_standing_still() {
     idler.day_night.elapsed_ticks = DAY_TICKS - 1;
     let events = run(&mut idler, IDLE, NIGHT_TICKS);
     assert_eq!(events.last(), Some(&GameEvent::PlayerDied));
+}
+
+#[test]
+fn wounds_heal_by_day_but_not_at_night() {
+    let mut state = new_game();
+    state.player.hp = 50.0;
+    run(&mut state, IDLE, 10 * TICK_HZ);
+    assert!((state.player.hp - 50.0 - 10.0 * HEAL_PER_SECOND).abs() < 0.01);
+    start_night(&mut state, 1);
+    run(&mut state, IDLE, 1);
+    let hp = state.player.hp;
+    run(&mut state, IDLE, TICK_HZ);
+    assert_eq!(state.player.hp, hp);
 }

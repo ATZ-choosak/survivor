@@ -5,12 +5,12 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use crate::{
     config,
     model::{
-        Building, BuildingKind, Enemy, GameEvent, GameState, GridCell, Player, PlayerAction,
-        RunState, Target, ToolKind,
+        Boss, BossState, Building, BuildingKind, Enemy, GameEvent, GameState, GridCell, Loot,
+        Player, PlayerAction, RunState, Target, ToolKind,
     },
 };
 
-/// Lands the player's swing on every enemy in front, on the one tick when it connects.
+/// Lands the player's swing on every enemy and boss in front, on the one tick when it connects.
 pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let player = &state.player;
     let connects = PlayerAction::Attack {
@@ -24,15 +24,31 @@ pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let (sin, cos) = player.yaw.sin_cos();
     let facing = Vec2::new(-sin, -cos);
     for enemy in &mut state.enemies {
-        let offset = (enemy.position - player.position).xz();
-        let distance = offset.length();
-        // Somebody standing in the player has no direction, and is always hit.
-        let in_front = distance < config::BODY_RADIUS
-            || offset.dot(facing) >= config::ATTACK_ARC_COS * distance;
-        if in_front && within_melee(player.position, enemy.position, config::ATTACK_RANGE) {
+        if in_arc(
+            player.position,
+            facing,
+            enemy.position,
+            config::ATTACK_RANGE,
+        ) {
             hurt_enemy(enemy, damage, events);
         }
     }
+    for boss in &mut state.bosses {
+        let reach = config::ATTACK_RANGE + config::BOSS_RADIUS;
+        if in_arc(player.position, facing, boss.position, reach) {
+            hurt_boss(boss, damage, events);
+        }
+    }
+}
+
+/// Whether a melee attack from `at` towards `facing` connects with somebody at `other`.
+pub fn in_arc(at: Vec3, facing: Vec2, other: Vec3, reach: f32) -> bool {
+    let offset = (other - at).xz();
+    let distance = offset.length();
+    // Somebody standing in the attacker has no direction, and is always hit.
+    let in_front =
+        distance < config::BODY_RADIUS || offset.dot(facing) >= config::ATTACK_ARC_COS * distance;
+    in_front && within_melee(at, other, reach)
 }
 
 pub fn within_melee(a: Vec3, b: Vec3, reach: f32) -> bool {
@@ -90,6 +106,23 @@ fn hurt_enemy(enemy: &mut Enemy, amount: f32, events: &mut Vec<GameEvent>) {
     });
 }
 
+fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) {
+    let amount = match boss.state {
+        BossState::Defeated => return,
+        BossState::Stagger { .. } => amount * config::STAGGER_BONUS,
+        BossState::Patrol { .. } => {
+            boss.state = BossState::Chase;
+            amount
+        }
+        BossState::Chase | BossState::Telegraph { .. } | BossState::Attack { .. } => amount,
+    };
+    boss.hp -= amount;
+    events.push(GameEvent::Damaged {
+        target: Target::Boss(boss.kind),
+        amount,
+    });
+}
+
 /// Takes the dead and the destroyed out of the world. Runs last, so everything in a saved state
 /// has hit points left.
 pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
@@ -99,6 +132,17 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         } = state.enemies.remove(index);
         events.push(GameEvent::EnemyDefeated { id, kind });
         state.spawn_pickup(kind.drops(), position);
+    }
+    for index in 0..state.bosses.len() {
+        let boss = &mut state.bosses[index];
+        if boss.hp > 0.0 || boss.state == BossState::Defeated {
+            continue;
+        }
+        boss.hp = 0.0;
+        boss.state = BossState::Defeated;
+        let (kind, position) = (boss.kind, boss.position);
+        events.push(GameEvent::BossDefeated(kind));
+        state.spawn_pickup(Loot::ShipPart(kind.drops()), position);
     }
     state.buildings.retain(|building| {
         let stands = building.hp > 0.0;

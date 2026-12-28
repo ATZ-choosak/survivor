@@ -1,5 +1,6 @@
 //! The rules, run in a fixed order once per tick by [`GameState::step`].
 
+mod boss;
 mod building;
 mod combat;
 mod crafting;
@@ -10,6 +11,8 @@ mod movement;
 mod player;
 mod wave;
 
+use rand_chacha::{ChaCha8Rng, rand_core::Rng};
+
 use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
 use movement::Surroundings;
 
@@ -17,6 +20,11 @@ use movement::Surroundings;
 pub trait Ground {
     /// Ground height at world `x`, `z`. Must be finite and continuous.
     fn height_at(&self, x: f32, z: f32) -> f32;
+}
+
+/// Uniform from 0 to 1.
+fn random(rng: &mut ChaCha8Rng) -> f32 {
+    rng.next_u32() as f32 / u32::MAX as f32
 }
 
 impl GameState {
@@ -36,6 +44,7 @@ impl GameState {
             buildings: &self.buildings,
         };
         player::step(&mut self.player, input, &around);
+        self.player.heal(self.day_night.phase);
         combat::swing(self, events);
         if input.interact {
             loot::interact(self, events);
@@ -46,6 +55,7 @@ impl GameState {
             events.push(GameEvent::CommandRejected(reason));
         }
         enemies::step(self, ground, events);
+        boss::step(self, ground, events);
         combat::spring_traps(self, events);
         combat::remove_destroyed(self, events);
     }

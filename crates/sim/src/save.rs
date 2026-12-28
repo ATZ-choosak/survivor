@@ -8,11 +8,11 @@ use glam::Vec3;
 
 use crate::{
     config,
-    model::{GameState, PlayerAction},
+    model::{Boss, BossState, GameState, PlayerAction},
 };
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
-pub const SAVE_VERSION: u32 = 2;
+pub const SAVE_VERSION: u32 = 3;
 
 #[derive(Debug)]
 pub enum SaveError {
@@ -76,6 +76,26 @@ pub fn from_json(json: &str) -> Result<GameState, SaveError> {
     Ok(state)
 }
 
+fn boss_fits(boss: &Boss) -> bool {
+    let state_fits = match boss.state {
+        BossState::Patrol { waypoint } => waypoint.distance(boss.home) <= 1_000.0 && boss.hp > 0.0,
+        BossState::Chase => boss.hp > 0.0,
+        BossState::Telegraph { attack, ticks_left } => {
+            ticks_left <= attack.spec().telegraph_ticks && boss.hp > 0.0
+        }
+        BossState::Attack { attack, ticks_left } => {
+            ticks_left <= attack.spec().attack_ticks && boss.hp > 0.0
+        }
+        BossState::Stagger { ticks_left } => {
+            ticks_left <= config::BOSS_CRASH_TICKS && boss.hp > 0.0
+        }
+        BossState::Defeated => boss.hp == 0.0,
+    };
+    state_fits
+        && (0.0..=boss.kind.spec().max_hp).contains(&boss.hp)
+        && (boss.facing.length() - 1.0).abs() < 1e-3
+}
+
 /// Rejects corrupt values that would later overflow a counter or escape the world.
 fn validate(state: &GameState) -> Result<(), SaveError> {
     const MAX_COUNT: u32 = u32::MAX / 2;
@@ -104,7 +124,7 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         .into_iter()
         .chain(state.pickups.iter().map(|p| p.position))
         .chain(state.enemies.iter().map(|e| e.position))
-        .chain(state.bosses.iter().map(|b| b.position));
+        .chain(state.bosses.iter().flat_map(|b| [b.position, b.home]));
 
     let checks = [
         (state.tick <= u64::MAX / 2, "tick"),
@@ -138,6 +158,7 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             (state.enemies.iter()).all(|e| e.attack_cooldown_ticks <= e.kind.attack_ticks()),
             "enemy cooldown",
         ),
+        (state.bosses.iter().all(boss_fits), "boss"),
         (action_fits, "player action"),
         (positions.into_iter().all(in_world), "position"),
         ((0.0..=config::PLAYER_MAX_HP).contains(&player.hp), "hp"),

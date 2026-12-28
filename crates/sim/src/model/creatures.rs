@@ -1,4 +1,4 @@
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{EntityId, ShipPart};
@@ -50,8 +50,11 @@ impl BossKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BossAttack {
+    /// Hits everything in front.
     Swipe,
+    /// A straight run that ends in a long stagger when something solid stops it.
     Charge,
+    /// Shakes the ground all around. Misses whoever is in the air.
     Slam,
 }
 
@@ -71,6 +74,7 @@ pub enum BossState {
         attack: BossAttack,
         ticks_left: u32,
     },
+    /// Open to counterattacks, which hurt more.
     Stagger {
         ticks_left: u32,
     },
@@ -81,6 +85,11 @@ pub enum BossState {
 pub struct Boss {
     pub kind: BossKind,
     pub position: Vec3,
+    /// Middle of its territory.
+    pub home: Vec3,
+    /// Unit `(x, z)` direction of its attacks. Fixed from the start of a telegraph, so that
+    /// stepping aside works.
+    pub facing: Vec2,
     pub hp: f32,
     pub state: BossState,
 }

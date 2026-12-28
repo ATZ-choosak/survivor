@@ -67,6 +67,12 @@ pub struct Player {
     pub inventory: Inventory,
 }
 
+impl Player {
+    pub fn is_dodging(&self) -> bool {
+        matches!(self.action, PlayerAction::Dodge { .. })
+    }
+}
+
 /// A deliberate use of resources, chosen from a menu or a build preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerCommand {
@@ -166,6 +172,8 @@ impl GameState {
                     Boss {
                         kind,
                         position,
+                        home: position,
+                        facing: Vec2::NEG_Y,
                         hp: kind.spec().max_hp,
                         state: BossState::Patrol { waypoint: position },
                     }

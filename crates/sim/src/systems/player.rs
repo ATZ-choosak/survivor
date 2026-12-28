@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     config::{self, TICK_SECONDS},
-    model::{Player, PlayerAction, PlayerInput},
+    model::{DayPhase, Player, PlayerAction, PlayerInput},
 };
 
 pub fn step(player: &mut Player, input: &PlayerInput, around: &Surroundings<impl Ground>) {
@@ -89,6 +89,18 @@ fn advance_action(player: &mut Player, input: &PlayerInput, direction: Vec2) {
             }
         }
     };
+}
+
+impl Player {
+    pub(super) fn heal(&mut self, phase: DayPhase) {
+        match phase {
+            DayPhase::Day => {
+                let healed = self.hp + config::HEAL_PER_SECOND * TICK_SECONDS;
+                self.hp = healed.min(config::PLAYER_MAX_HP);
+            }
+            DayPhase::Night => {}
+        }
+    }
 }
 
 /// Turns local input into a world `(x, z)` direction no longer than 1.
