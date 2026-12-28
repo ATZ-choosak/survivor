@@ -24,6 +24,9 @@ impl GameState {
     ) -> Result<(), Rejection> {
         let player = self.player.position.xz();
         let spec = kind.spec();
+        if self.below().is_some() {
+            return Err(Rejection::BadGround);
+        }
         self.has_part(spec.part)?;
         if let Some(station) = spec.station
             && !self.has_station(station, config::BUILD_STATION_RANGE)

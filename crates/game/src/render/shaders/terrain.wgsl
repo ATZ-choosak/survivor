@@ -52,6 +52,34 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let thicket = sin(at.x * 0.023 + 1.3) * cos(at.y * 0.019 - 0.7) + 0.5 * sin(at.x * 0.05 + at.y * 0.04);
     grass = mix(grass, SOIL + GRASS * 0.25, 0.65 * smoothstep(0.1, 0.9, thicket + rough * 0.6));
     var rock = ROCK;
+    let textured = globals.lamps_used.w * (1.0 - smoothstep(60.0, 110.0, distance));
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
+    let flat_normal = normal;
+    if textured > 0.0 {
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        var bend = vec3<f32>(0.0);
+        // Two sizes at once hide that the pattern repeats.
+        if green < 1.0 {
+            let small = detail(SAND_LAYER, in.world / 1.7, up, dx / 1.7, dy / 1.7, 0.8);
+            let large = detail(SAND_LAYER, in.world.zyx / 6.3, up, dx.zyx / 6.3, dy.zyx / 6.3, 0.5);
+            sand *= mix(vec3<f32>(1.0), small.tint * mix(vec3<f32>(1.0), large.tint, 0.6), textured);
+            bend += (small.normal + large.normal - 2.0 * up) * (1.0 - green);
+        }
+        if green > 0.0 {
+            let small = detail(GRASS_LAYER, in.world / 1.1, up, dx / 1.1, dy / 1.1, 0.8);
+            let earth = detail(SOIL_LAYER, in.world / 2.3, up, dx / 2.3, dy / 2.3, 0.9);
+            let bare = smoothstep(0.35, 0.95, thicket * 0.7 + rough * 0.8);
+            grass = mix(grass * mix(vec3<f32>(1.0), small.tint, textured), (SOIL + GRASS * 0.12) * mix(vec3<f32>(1.0), earth.tint, textured), bare * 0.8);
+            bend += mix(small.normal - up, earth.normal - up, bare * 0.8) * green;
+        }
+        normal = normalize(normal + bend * textured * (1.0 - steep));
+        if steep > 0.0 {
+            let cliff = detail(ROCK_LAYER, in.world / 3.4, flat_normal, dx / 3.4, dy / 3.4, 1.1);
+            rock *= mix(vec3<f32>(1.0), cliff.tint, textured);
+            normal = normalize(normal + (cliff.normal - flat_normal) * steep * textured);
+        }
+    }
     if near > 0.0 {
         // Low dunes, small ripples and footprints of the wind.
         let bend = value_noise(at * 0.8) * 5.0;
@@ -62,12 +90,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let slope = vec2<f32>(value_noise((at + vec2<f32>(e, 0.0)) * 3.3) - bumps, value_noise((at + vec2<f32>(0.0, e)) * 3.3) - bumps) / e * 0.10;
         let sandy = (1.0 - green) * (1.0 - steep);
         normal = normalize(normal - vec3<f32>(ripple.x + slope.x, 0.0, ripple.y + slope.y) * near * mix(0.6, 1.0, sandy));
-        let grain = value_noise(at * 55.0);
         let shells = smoothstep(0.965, 0.985, hash(floor(at * 14.0)).x) * smoothstep(0.35, 0.1, length(fract(at * 14.0) - 0.5));
-        sand *= mix(1.0, 0.86 + 0.24 * grain + 0.10 * bumps, near);
+        sand *= mix(1.0, 0.94 + 0.12 * bumps, near);
         sand = mix(sand, vec3<f32>(0.70, 0.62, 0.52), shells * near * 0.7);
         let tufts = value_noise(at * 9.0) * 0.6 + value_noise(at * 27.0) * 0.4;
-        grass *= mix(1.0, 0.55 + 0.9 * tufts, near);
+        grass *= mix(1.0, 0.80 + 0.4 * tufts, near);
     }
     if steep > 0.0 && globals.lamps_used.w > 0.0 {
         // Layers and cracks.

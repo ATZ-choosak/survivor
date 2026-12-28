@@ -11,7 +11,7 @@ use super::departure;
 use crate::{
     config::{self, Cost},
     model::{
-        Condition, GameEvent, GameState, Gear, PlayerAction, Recipe, RecipeSpec, Rejection,
+        Condition, GameEvent, GameState, Gear, NoteId, PlayerAction, Recipe, RecipeSpec, Rejection,
         ResourceKind, RunState, ShipPart, ShipUpgrade, Station, SupplyKind, ToolKind, ToolTier,
     },
 };
@@ -25,6 +25,16 @@ impl Recipe {
             Some(RecipeSpec {
                 station,
                 part: None,
+                note: None,
+                cost,
+                amount,
+            })
+        }
+        const fn secret(note: NoteId, amount: u32, cost: Cost) -> Option<RecipeSpec> {
+            Some(RecipeSpec {
+                station: Campfire,
+                part: None,
+                note: Some(note),
                 cost,
                 amount,
             })
@@ -33,6 +43,7 @@ impl Recipe {
             Some(RecipeSpec {
                 station,
                 part: Some(part),
+                note: None,
                 cost,
                 amount: 1,
             })
@@ -71,16 +82,22 @@ impl Recipe {
                 Pulley => at(Bench, 1, &[(Plank, 1), (Rope, 1), (Scrap, 1)]),
                 Iron => at(Forge, 1, &[(Scrap, 3), (Wood, 1)]),
                 Nails => at(Forge, 8, &[(Iron, 1)]),
-                Wood | Stone | Fiber | Scrap | Canvas | Resin | Coconut | Bone | VenomGland
-                | PhosphorGland => None,
+                Wood | Stone | Fiber | Scrap | Canvas | Resin | Coconut | Herb | Bone
+                | VenomGland | PhosphorGland => None,
             },
             Self::Supply(kind) => match kind {
                 SupplyKind::Meal => at(Campfire, 1, &[(Coconut, 1)]),
                 SupplyKind::Bandage => at(Campfire, 1, &[(Fiber, 4)]),
+                SupplyKind::Water => at(Campfire, 2, &[(Coconut, 1)]),
+                SupplyKind::Antidote => at(Campfire, 1, &[(Herb, 2)]),
+                SupplyKind::Flare => secret(NoteId::LastWatch, 2, &[(Wood, 1), (Resin, 2)]),
+                SupplyKind::Tonic => secret(NoteId::Surgeon, 1, &[(Herb, 1), (Coconut, 1)]),
                 SupplyKind::Bolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1)]),
                 SupplyKind::VenomBolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1), (VenomGland, 1)]),
             },
             Self::Gear(gear) => match gear {
+                Gear::Crowbar => at(Bench, 1, &[(Scrap, 5), (Wood, 1)]),
+                Gear::ClimbingRope => at(Bench, 1, &[(Rope, 3), (Scrap, 2)]),
                 Gear::Compass => with(
                     ShipPart::Rudder,
                     CartographyTable,
@@ -144,6 +161,11 @@ impl GameState {
         };
         if needless {
             return Err(Rejection::NotAnUpgrade);
+        }
+        if let Some(note) = spec.note
+            && !self.notes.contains(&note)
+        {
+            return Err(Rejection::NeedsNote(note));
         }
         self.has_part(spec.part)?;
         if !self.has_station(spec.station, config::STATION_RANGE) {
@@ -273,24 +295,5 @@ pub fn burn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         player.inventory.wear.remove(&tool);
         player.light = None;
         events.push(GameEvent::ToolBroke(tool));
-    }
-}
-
-pub fn use_supply(
-    state: &mut GameState,
-    kind: SupplyKind,
-    events: &mut Vec<GameEvent>,
-) -> Result<(), Rejection> {
-    let player = &mut state.player;
-    let healed = kind.heals().ok_or(Rejection::NotUsable)?;
-    let owned = player.inventory.supplies.get_mut(&kind);
-    match owned {
-        Some(left) if *left > 0 && player.hp < config::PLAYER_MAX_HP => {
-            *left -= 1;
-            player.hp = (player.hp + healed).min(config::PLAYER_MAX_HP);
-            events.push(GameEvent::SupplyUsed(kind));
-            Ok(())
-        }
-        Some(_) | None => Err(Rejection::NotUsable),
     }
 }

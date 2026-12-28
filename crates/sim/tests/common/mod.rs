@@ -41,7 +41,11 @@ pub fn duel(state: &GameState, kind: BossKind) -> PlayerInput {
             attack: close && state.player.stamina > DODGE_STAMINA + ATTACK_STAMINA,
             ..approach
         },
-        BossState::Patrol { .. } | BossState::Chase => approach,
+        BossState::Patrol { .. }
+        | BossState::Chase
+        | BossState::Stalk { .. }
+        | BossState::Search { .. }
+        | BossState::Flee { .. } => approach,
         BossState::Defeated => PlayerInput::default(),
     }
 }

@@ -48,7 +48,10 @@ fn vs_main(in: Vertex) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let normal = normalize(in.normal);
+    let flat_normal = normalize(in.normal);
+    var normal = flat_normal;
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
     let to_light = globals.to_light.xyz;
     let angle = dot(normal, to_light);
     // Leaves are lit all around, and shine when the sun is behind them.
@@ -61,8 +64,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let through = in.leaf * pow(max(dot(view, to_light), 0.0), 4.0) * 1.3;
     var color = in.color;
     if in.leaf == 0.0 && globals.lamps_used.w > 0.0 {
-        let grain = noise3(in.world * vec3<f32>(5.0, 2.5, 5.0)) * 0.7 + noise3(in.world * 17.0) * 0.3;
-        color *= 0.55 + 0.9 * grain;
+        // Trunks are brown and rocks grey. Bark runs upwards, which is along x in its texture.
+        let brown = in.color.r > in.color.b * 1.6;
+        let size = select(2.6, 1.0, brown);
+        let turn = f32(brown);
+        let p = mix(in.world, in.world.yxz, turn) / size;
+        let n = mix(flat_normal, flat_normal.yxz, turn);
+        let px = mix(dx, dx.yxz, turn) / size;
+        let py = mix(dy, dy.yxz, turn) / size;
+        let look = detail(select(ROCK_LAYER, BARK_LAYER, brown), p, n, px, py, 1.1);
+        let grain = noise3(in.world * vec3<f32>(5.0, 2.5, 5.0));
+        color *= look.tint * (0.75 + 0.5 * grain);
+        normal = mix(look.normal, look.normal.yxz, turn);
         // Moss where it stays damp.
         color = mix(color, vec3<f32>(0.07, 0.12, 0.03), 0.55 * smoothstep(0.45, 0.8, normal.y) * smoothstep(0.45, 0.7, noise3(in.world * 1.7)));
     }

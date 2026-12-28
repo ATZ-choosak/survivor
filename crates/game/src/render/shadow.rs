@@ -229,7 +229,9 @@ pub struct ShadowMaps {
     /// All maps, for sampling.
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
-    /// Layout for pipelines that draw casters.
+    /// Layout of the uniforms of a pass.
+    pub layout: wgpu::BindGroupLayout,
+    /// Layout for pipelines that draw casters with nothing else.
     pub pipeline_layout: wgpu::PipelineLayout,
 }
 
@@ -276,6 +278,7 @@ impl ShadowMaps {
                 bind_group_layouts: &[Some(&layout)],
                 immediate_size: 0,
             }),
+            layout,
         };
         this.split(&texture, plan);
         this

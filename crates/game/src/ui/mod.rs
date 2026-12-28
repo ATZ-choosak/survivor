@@ -5,6 +5,8 @@ mod hud;
 mod icons;
 mod menus;
 mod options;
+mod skin;
+mod story;
 mod text;
 
 use egui::{Color32, FontFamily, FontId, RichText, TextStyle};
@@ -32,7 +34,8 @@ const GOOD: Color32 = Color32::from_rgb(110, 200, 110);
 const BAD: Color32 = Color32::from_rgb(235, 90, 70);
 const TEXT: Color32 = Color32::from_rgb(232, 230, 222);
 const FAINT: Color32 = Color32::from_rgb(190, 194, 196);
-const PANEL: Color32 = Color32::from_rgba_premultiplied(9, 15, 20, 238);
+const PANEL: Color32 = Color32::from_rgb(44, 38, 33);
+const BRASS: Color32 = Color32::from_rgb(176, 128, 70);
 
 /// What the player asked for in a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +53,9 @@ pub enum Command {
     ShowStation(sim::Station),
     /// Shows the details of this recipe.
     Choose(sim::Recipe),
-    CloseCrafting,
+    ClosePanels,
+    /// Opens a page of the journal.
+    Read(sim::NoteId),
 }
 
 /// Something that the player should know about the files.
@@ -113,6 +118,7 @@ impl Ui {
         let context = egui::Context::default();
         let lang = text::install_fonts(&context);
         style(&context);
+        skin::install(&context);
         let input = window.map(|window| {
             egui_winit::State::new(
                 context.clone(),
@@ -209,7 +215,9 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
                             problem_list(ui, lang, model.problems);
                         });
                 }
-                if let Some(station) = game.session.crafting() {
+                if let Some(note) = game.session.reading() {
+                    story::page(ui, lang, game.session.state(), note, model.commands);
+                } else if let Some(station) = game.session.crafting() {
                     let chosen = game.session.chosen();
                     let state = game.session.state();
                     crafting::show(ui, lang, state, station, chosen, model.commands);
@@ -221,6 +229,7 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
             | Screen::NewGame
             | Screen::Settings(Origin::MainMenu)
             | Screen::Loading(_)
+            | Screen::Intro
             | Screen::Dead
             | Screen::Escaped => {}
         }
@@ -230,6 +239,7 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         Screen::NewGame => menus::new_game(ui, lang, model),
         Screen::Settings(_) => options::show(ui, lang, model),
         Screen::Loading(_) => menus::loading(ui, lang),
+        Screen::Intro => menus::intro(ui, lang, model),
         Screen::Playing => {}
         Screen::Paused => menus::paused(ui, lang, model),
         Screen::Dead => menus::dead(ui, lang, model),
@@ -280,18 +290,26 @@ fn centered(ui: &mut egui::Ui, name: &str, width: f32, contents: impl FnOnce(&mu
     egui::Area::new(egui::Id::unique(name))
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ui.ctx(), |ui| {
-            panel().show(ui, |ui| {
+            panel(ui, 28.0, |ui| {
                 ui.set_width(width);
                 contents(ui);
             });
         });
 }
 
-fn panel() -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL)
-        .corner_radius(10.0)
-        .inner_margin(28.0)
+/// A leather board as large as its contents.
+fn panel(ui: &mut egui::Ui, margin: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    // Its size is known only afterwards, but it belongs behind them.
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let frame = egui::Frame::new().inner_margin(margin).show(ui, contents);
+    let rect = frame.response.rect;
+    let painter = ui.painter();
+    let board = [
+        egui::Shape::rect_filled(rect.expand(6.0), 12.0, Color32::from_black_alpha(90)),
+        skin::shape(ui.ctx(), rect, 8.0, skin::Skin::Brass, BRASS),
+        skin::shape(ui.ctx(), rect.shrink(3.0), 6.0, skin::Skin::Leather, PANEL),
+    ];
+    painter.set(behind, egui::Shape::Vec(board.into()));
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
@@ -301,8 +319,7 @@ fn title(ui: &mut egui::Ui, text: &str) {
 
 /// A button as wide as its column. Returns whether it was clicked.
 fn wide_button(ui: &mut egui::Ui, text: &str) -> bool {
-    let size = egui::vec2(ui.available_width(), 46.0);
-    ui.add(egui::Button::new(text).min_size(size)).clicked()
+    skin::button(ui, text, egui::vec2(ui.available_width(), 48.0))
 }
 
 /// Tells about problems, readable in front of anything.

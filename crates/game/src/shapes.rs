@@ -4,6 +4,7 @@
 mod buildings;
 mod creatures;
 mod hands;
+mod lairs;
 mod ship;
 
 use bytemuck::{Pod, Zeroable};
@@ -13,6 +14,8 @@ use worldgen::Heightmap;
 
 use crate::{
     camera::Camera,
+    collision,
+    figures::Figures,
     models::Shape,
     session::{Ghost, Session},
 };
@@ -27,6 +30,25 @@ pub const LAMPS: usize = 8;
 /// Most creatures that throw a shadow in the light of a lamp. Must match common.wgsl too.
 pub const SHADES: usize = 12;
 
+/// Layers of the texture with the surfaces of everything but the creatures, in the order of
+/// tools/blender/materials.py. Must match shaders/common.wgsl.
+#[expect(dead_code, reason = "most are only chosen in the shaders")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Texture {
+    Sand,
+    Grass,
+    Soil,
+    Rock,
+    Plank,
+    Bark,
+    Metal,
+    Cloth,
+    Masonry,
+    Hide,
+    Chipped,
+    Rope,
+}
+
 /// How a surface looks. Must match `surface` in shaders/entity.wgsl.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Material {
@@ -36,11 +58,11 @@ pub enum Material {
     Metal,
     Cloth,
     Rope,
-    Skin,
     Hide,
     /// The next two are light rather than surface. They belong on a [`Shape::Card`].
     Flame,
     Halo,
+    Water,
 }
 
 /// Numbers per shape in [`Block::kind`]. Must match shaders/entity.wgsl.
@@ -86,6 +108,8 @@ pub struct Shapes {
     pub lamps: Vec<Lamp>,
     /// Creatures near the camera as balls, for shadows in lamp light: middle and radius.
     pub shades: Vec<Vec4>,
+    /// Everything that bends. Remembers how it moved.
+    pub figures: Figures,
     /// Whether a frame had more than [`CAPACITY`], so that it is reported once.
     overflowed: bool,
 }
@@ -252,18 +276,36 @@ impl Shapes {
         show_hands: bool,
     ) {
         self.clear();
+        self.figures.begin(seconds);
         let state = session.state();
         // Precise enough for animation, and periods of whole seconds never jump.
         let time = (seconds % 3600.0) as f32;
         let near = |at: Vec3| at.distance_squared(camera.position) < SIGHT * SIGHT;
 
         // Marks lie on the ground or on the sea, whichever is higher.
-        let sea = state.tide_level();
-        let surface = |x: f32, z: f32| map.height_at(x, z).max(sea);
+        let sea = state.sea_at(camera.position);
+        let surface = |x: f32, z: f32| collision::height(map, state, x, z).max(sea);
 
-        self.ship(state, map, time);
+        if show_hands && !session.is_flying() {
+            self.hands(camera, session, time);
+        }
+        match sim::lair_at(camera.position) {
+            Some(zone) => self.lair(zone, state, time),
+            None => {
+                self.ship(state, map, time);
+                self.entrances(state, map, time);
+            }
+        }
+        self.pages(state, map, camera.position, time);
+        self.flares(state, time);
         for (index, boss) in state.bosses.iter().enumerate() {
-            self.boss(boss, session.boss_position(index), &surface, time);
+            let at = session.boss_position(index);
+            if near(at) {
+                self.boss(index, boss, at, &surface, time);
+            }
+        }
+        if let Some(phantom) = &state.phantom {
+            self.phantom(phantom, state, time);
         }
         for enemy in &state.enemies {
             let at = session.enemy_position(enemy);
@@ -290,9 +332,7 @@ impl Shapes {
         if let Some(ghost) = ghost {
             self.ghost(ghost, map);
         }
-        if show_hands && !session.is_flying() {
-            self.hands(camera, session, time);
-        }
+        self.figures.end(camera.position);
 
         let distance = |lamp: &Lamp| lamp.at.distance_squared(camera.position);
         self.lamps
@@ -337,7 +377,7 @@ impl Shapes {
             color,
         );
         self.clear
-            .push(halo.shaped(Shape::Card).of(Material::Halo).glowing(0.22));
+            .push(halo.shaped(Shape::Card).of(Material::Halo).glowing(0.12));
         for i in 0..6 {
             let phase = i as f32 * 0.618 + at.x;
             let age = (time * 0.55 + phase).fract();
@@ -506,6 +546,16 @@ fn resource_blocks(kind: ResourceKind, pose: &Pose, add: &mut dyn FnMut(Block)) 
             add(lump(v(0.0, 0.12, 0.0), 0.30));
             add(lump(v(0.18, 0.07, 0.08), 0.18));
             add(lump(v(-0.13, 0.06, 0.13), 0.15));
+        }
+        ResourceKind::Herb => {
+            for i in 0..9 {
+                let turn = i as f32 * 2.4;
+                let out = v(turn.cos(), 0.0, turn.sin());
+                let tip = out * (0.10 + 0.02 * i as f32) + Vec3::Y * (0.18 + 0.03 * i as f32);
+                add(pose.bar(out * 0.02, tip, 0.014, FIBER * 0.6));
+                let leaf = pose.block(tip, v(0.11, 0.03, 0.11), v(0.16, 0.34, 0.16));
+                add(leaf.shaped(Shape::Ball));
+            }
         }
         ResourceKind::Coconut => {
             let husk = v(0.16, 0.095, 0.045);

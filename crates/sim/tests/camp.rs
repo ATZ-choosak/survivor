@@ -103,6 +103,11 @@ fn every_recipe_needs_its_station_and_part_and_makes_something() {
         let spec = recipe.spec().expect("a listed recipe can be made");
         let mut state = rich_game();
         let make = PlayerCommand::Craft(recipe);
+        if let Some(note) = spec.note {
+            let reason = Rejection::NeedsNote(note);
+            assert_eq!(order(&mut state, make), rejected(reason), "{recipe:?}");
+            state.notes.insert(note);
+        }
         if let Some(part) = spec.part {
             let reason = Rejection::NeedsPart(part);
             assert_eq!(order(&mut state, make), rejected(reason), "{recipe:?}");

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Loot, NodeKind, Recipe, ShipPart,
-    Station, SupplyKind, ToolKind, ToolTier,
+    Ailment, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, Loot, NodeKind, NoteId,
+    Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind, ToolTier, Zone,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,11 @@ pub enum Rejection {
     NothingToDo,
     /// It would have no effect, or there is none left.
     NotUsable,
+    /// This page has to be found first.
+    NeedsNote(NoteId),
+    NeedsGear(Gear),
+    /// The way in is under water.
+    TideTooHigh,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -109,5 +114,28 @@ pub enum GameEvent {
     /// The ship was wrecked. It has to be repaired before the next attempt.
     DepartureFailed,
     PlayerDied,
+    Ailing(Ailment),
+    Cured(Ailment),
+    NoteFound(NoteId),
+    FlareThrown,
+    LairOpened(Zone),
+    LairEntered(Zone),
+    LairLeft(Zone),
+    WallBroken(Zone),
+    /// Somebody turned a dial, a valve or a switch of this lair.
+    DeviceUsed(Zone),
+    /// A valve in the wrong order: all of them spring back.
+    PuzzleFailed(Zone),
+    /// The mechanism has come one step further.
+    PuzzleAdvanced(Zone, Puzzle),
+    RocksFell,
+    /// The temple is gone.
+    TempleFell,
+    /// The boss has noticed the player and follows.
+    BossStalks(BossKind),
+    BossHunts(BossKind),
+    BossFlees(BossKind),
+    /// The mind plays tricks.
+    Whisper,
     Escaped,
 }

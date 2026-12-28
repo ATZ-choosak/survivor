@@ -1,1 +1,4 @@
 * text=auto eol=lf
+*.model binary
+*.tex binary
+*.grey binary

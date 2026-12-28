@@ -5,7 +5,7 @@ use std::{error::Error, sync::Arc, thread, time::Duration};
 use wgpu::CurrentSurfaceTexture;
 use winit::{dpi::PhysicalSize, event_loop::OwnedDisplayHandle, window::Window};
 
-use super::timer;
+use super::{textures, timer};
 
 pub struct Gpu {
     pub device: wgpu::Device,
@@ -45,9 +45,12 @@ impl Gpu {
             info.backend
         );
 
+        if !adapter.features().contains(textures::FEATURE) {
+            return Err("this graphics card cannot read compressed textures (BC)".into());
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                required_features: adapter.features() & timer::FEATURES,
+                required_features: (adapter.features() & timer::FEATURES) | textures::FEATURE,
                 ..Default::default()
             })
             .await?;

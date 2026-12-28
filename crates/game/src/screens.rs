@@ -9,6 +9,8 @@ pub enum Screen {
     Settings(Origin),
     /// The island is being made; what follows depends on why.
     Loading(Purpose),
+    /// The story before a new game.
+    Intro,
     Playing,
     Paused,
     Dead,
@@ -27,6 +29,8 @@ pub enum Purpose {
     /// The view behind the main menu.
     Backdrop,
     Play,
+    /// Like `Play`, with the story first.
+    Story,
 }
 
 /// Something that may change the screen.
@@ -38,6 +42,8 @@ pub enum Action {
     Back,
     /// A new or saved game was picked, and its island has to be made.
     StartGame,
+    /// The same for a new game, which begins with its story.
+    StartStory,
     WorldReady,
     WorldFailed,
     LostFocus,
@@ -61,9 +67,14 @@ impl Screen {
             (Self::MainMenu | Self::NewGame | Self::Dead, A::StartGame) => {
                 Self::Loading(Purpose::Play)
             }
+            (Self::MainMenu | Self::NewGame | Self::Dead, A::StartStory) => {
+                Self::Loading(Purpose::Story)
+            }
+            (Self::Loading(Purpose::Story), A::WorldReady) => Self::Intro,
+            (Self::Intro, A::Back) => Self::Playing,
             (Self::Loading(Purpose::Backdrop), A::WorldReady | A::WorldFailed) => Self::MainMenu,
             (Self::Loading(Purpose::Play), A::WorldReady) => Self::Playing,
-            (Self::Loading(Purpose::Play), A::WorldFailed) => Self::MainMenu,
+            (Self::Loading(Purpose::Play | Purpose::Story), A::WorldFailed) => Self::MainMenu,
             (Self::Playing, A::Back | A::LostFocus) => Self::Paused,
             (Self::Paused, A::Back) => Self::Playing,
             (Self::Playing, A::Died) => Self::Dead,
@@ -80,7 +91,7 @@ impl Screen {
     /// Whether a game is in progress that leaving would interrupt.
     pub fn has_unfinished_game(self) -> bool {
         match self {
-            Self::Playing | Self::Paused | Self::Settings(Origin::Paused) => true,
+            Self::Intro | Self::Playing | Self::Paused | Self::Settings(Origin::Paused) => true,
             Self::MainMenu
             | Self::NewGame
             | Self::Settings(Origin::MainMenu)
@@ -95,13 +106,15 @@ impl Screen {
 mod tests {
     use super::*;
 
-    const SCREENS: [Screen; 10] = [
+    const SCREENS: [Screen; 12] = [
         Screen::MainMenu,
         Screen::NewGame,
         Screen::Settings(Origin::MainMenu),
         Screen::Settings(Origin::Paused),
         Screen::Loading(Purpose::Backdrop),
         Screen::Loading(Purpose::Play),
+        Screen::Loading(Purpose::Story),
+        Screen::Intro,
         Screen::Playing,
         Screen::Paused,
         Screen::Dead,
@@ -117,7 +130,13 @@ mod tests {
         use Action as A;
         let playing = run(
             Screen::Loading(Purpose::Backdrop),
-            &[A::WorldReady, A::ChooseNewGame, A::StartGame, A::WorldReady],
+            &[
+                A::WorldReady,
+                A::ChooseNewGame,
+                A::StartStory,
+                A::WorldReady,
+                A::Back,
+            ],
         );
         assert_eq!(playing, Screen::Playing);
         assert_eq!(run(playing, &[A::Back, A::Back]), Screen::Playing);
@@ -166,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_failed_island_leads_to_the_menu() {
-        for purpose in [Purpose::Backdrop, Purpose::Play] {
+        for purpose in [Purpose::Backdrop, Purpose::Play, Purpose::Story] {
             let failed = Screen::Loading(purpose).after(Action::WorldFailed);
             assert_eq!(failed, Screen::MainMenu);
         }

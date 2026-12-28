@@ -14,6 +14,8 @@ use crate::{
 const STUCK_PROGRESS: f32 = 0.2;
 
 pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent>) {
+    // Who is below the island cannot be found from above.
+    let vanished = state.below().is_some();
     for index in 0..state.enemies.len() {
         let mut enemy = state.enemies[index].clone();
         // Killed earlier in this tick.
@@ -25,6 +27,10 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         enemy.target = choose_target(&enemy, state.player.position, &state.buildings, departing);
 
         let (goal, in_reach) = match enemy.target {
+            EnemyTarget::Player if vanished => {
+                state.enemies[index] = enemy;
+                continue;
+            }
             EnemyTarget::Player => {
                 let player = state.player.position;
                 let in_reach = combat::within_melee(enemy.position, player, config::ENEMY_REACH);

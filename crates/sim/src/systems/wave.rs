@@ -39,6 +39,10 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         }
         DayPhase::Night => {}
     }
+    // Nothing on the surface smells who is below.
+    if state.below().is_some() {
+        return;
+    }
     if elapsed == 0 {
         events.push(GameEvent::WaveStarted { day });
     }

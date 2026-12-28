@@ -9,4 +9,7 @@ pub mod save;
 pub mod systems;
 
 pub use model::*;
-pub use systems::{Goal, Ground, Operation, ShipWork, keel, mend_cost};
+pub use systems::{
+    Depths, Doors, Goal, Ground, Handle, Mark, Operation, Plan, ShipWork, TILE, TILES, Tile, keel,
+    lair_at, mend_cost, plan,
+};

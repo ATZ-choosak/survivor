@@ -46,6 +46,8 @@ pub enum Hotkey {
     Step(i32),
     Rotate,
     Crafting,
+    Journal,
+    Flare,
 }
 
 impl Hotkey {
@@ -58,9 +60,13 @@ impl Hotkey {
             KeyCode::Digit4 => Some(Self::Number(3)),
             KeyCode::Digit5 => Some(Self::Number(4)),
             KeyCode::Digit6 => Some(Self::Number(5)),
+            KeyCode::Digit7 => Some(Self::Number(6)),
+            KeyCode::Digit8 => Some(Self::Number(7)),
             KeyCode::KeyQ => Some(Self::Step(-1)),
             KeyCode::KeyF => Some(Self::Step(1)),
             KeyCode::KeyR => Some(Self::Rotate),
+            KeyCode::KeyJ => Some(Self::Journal),
+            KeyCode::KeyG => Some(Self::Flare),
             KeyCode::Tab | KeyCode::KeyI => Some(Self::Crafting),
             _ => None,
         }
@@ -132,6 +138,7 @@ impl Controls {
             dodge: self.presses.dodge,
             attack: self.presses.attack,
             interact: self.presses.interact,
+            hold_breath: self.down,
             command: None,
         };
         self.clear_presses();

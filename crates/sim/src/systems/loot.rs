@@ -1,10 +1,10 @@
-use super::departure;
+use super::{departure, puzzles};
 use crate::{
     config,
     model::{GameEvent, GameState, Loot},
 };
 
-/// Takes the nearest pickup in reach; with none in reach, works on the ship. See
+/// Takes the nearest pickup in reach; else uses what is there, or works on the ship. See
 /// [`departure::work_on_ship`].
 pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let feet = state.player.position;
@@ -25,9 +25,14 @@ pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
             }
             Loot::ShipPart(part) => {
                 inventory.ship_parts.insert(part);
+                puzzles::taken(state, part, events);
             }
         }
         events.push(GameEvent::LootPickedUp(loot));
+    } else if let Some(handle) = state.handle() {
+        if let Err(reason) = puzzles::work(state, handle, events) {
+            events.push(GameEvent::CommandRejected(reason));
+        }
     } else if state.shipyard.position.distance(feet) <= config::SHIP_RANGE {
         departure::work_on_ship(state, events);
     }

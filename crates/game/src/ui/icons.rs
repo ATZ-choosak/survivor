@@ -10,6 +10,7 @@ const METAL: Color32 = Color32::from_rgb(176, 186, 196);
 const RUST: Color32 = Color32::from_rgb(168, 84, 44);
 const CLOTH: Color32 = Color32::from_rgb(226, 212, 176);
 const ROPE: Color32 = Color32::from_rgb(200, 164, 100);
+const SEA: Color32 = Color32::from_rgb(86, 164, 214);
 const LEAF: Color32 = Color32::from_rgb(110, 160, 60);
 const FIRE: Color32 = Color32::from_rgb(250, 140, 40);
 const SPARK: Color32 = Color32::from_rgb(255, 220, 110);
@@ -34,6 +35,12 @@ pub enum Icon {
     Cold,
     Warning,
     Ship,
+    Hunger,
+    Thirst,
+    Mind,
+    Bleeding,
+    Poison,
+    Note,
 }
 
 impl Icon {
@@ -205,6 +212,51 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, fade: f32) {
                 brush.dot(at, r, Color32::from_rgb(120, 200, 240));
             }
         }
+        Icon::Hunger => {
+            brush.dot((0.36, 0.40), 0.26, RUST);
+            brush.dot((0.46, 0.48), 0.24, RUST);
+            brush.line(&[(0.56, 0.58), (0.80, 0.82)], 0.12, BONE);
+            brush.dot((0.86, 0.80), 0.07, BONE);
+            brush.dot((0.78, 0.88), 0.07, BONE);
+        }
+        Icon::Thirst => brush.flame((0.5, 0.52), 0.95, SEA),
+        Icon::Mind => {
+            brush.fill(
+                &[
+                    (0.04, 0.5),
+                    (0.30, 0.26),
+                    (0.70, 0.26),
+                    (0.96, 0.5),
+                    (0.70, 0.74),
+                    (0.30, 0.74),
+                ],
+                BONE,
+            );
+            brush.dot((0.5, 0.5), 0.17, Color32::from_rgb(96, 84, 150));
+            brush.dot((0.5, 0.5), 0.07, DARK);
+        }
+        Icon::Bleeding => {
+            brush.flame((0.38, 0.46), 0.80, RED);
+            brush.flame((0.72, 0.70), 0.44, RED);
+        }
+        Icon::Poison => {
+            brush.dot((0.5, 0.42), 0.30, VENOM);
+            brush.fill(
+                &[(0.34, 0.62), (0.66, 0.62), (0.62, 0.86), (0.38, 0.86)],
+                VENOM,
+            );
+            brush.dot((0.39, 0.42), 0.08, DARK);
+            brush.dot((0.61, 0.42), 0.08, DARK);
+        }
+        Icon::Note => {
+            brush.fill(
+                &[(0.20, 0.10), (0.80, 0.14), (0.78, 0.90), (0.18, 0.86)],
+                CLOTH,
+            );
+            for y in [0.30, 0.44, 0.58, 0.72] {
+                brush.line(&[(0.30, y), (0.68, y + 0.01)], 0.03, DARK);
+            }
+        }
         Icon::Warmth => brush.flame((0.5, 0.52), 0.95, FIRE),
         Icon::Cold => {
             for i in 0..3 {
@@ -344,6 +396,14 @@ fn resource(brush: &Brush, kind: ResourceKind) {
                 brush.line(&[(x - 0.09, 0.22), (x + 0.09, 0.22)], 0.07, METAL);
             }
         }
+        ResourceKind::Herb => {
+            for (x, y) in [(0.24, 0.30), (0.76, 0.24), (0.18, 0.60), (0.80, 0.56)] {
+                brush.line(&[(0.5, 0.82), (x, y)], 0.03, DARK);
+                brush.flame((x, y), 0.34, LEAF);
+            }
+            brush.line(&[(0.5, 0.94), (0.5, 0.20)], 0.04, DARK);
+            brush.flame((0.5, 0.20), 0.36, Color32::from_rgb(150, 196, 92));
+        }
         ResourceKind::Pulley => {
             brush.line(&[(0.18, 0.5), (0.18, 0.95)], 0.05, ROPE);
             brush.line(&[(0.82, 0.5), (0.82, 0.95)], 0.05, ROPE);
@@ -418,6 +478,32 @@ fn supply(brush: &Brush, kind: SupplyKind) {
             brush.line(&[(0.5, 0.36), (0.5, 0.64)], 0.08, RED);
             brush.line(&[(0.36, 0.5), (0.64, 0.5)], 0.08, RED);
         }
+        SupplyKind::Water => {
+            brush.fill(
+                &[(0.26, 0.30), (0.74, 0.30), (0.68, 0.92), (0.32, 0.92)],
+                METAL,
+            );
+            brush.fill(
+                &[(0.32, 0.40), (0.68, 0.40), (0.64, 0.86), (0.36, 0.86)],
+                SEA,
+            );
+            brush.line(&[(0.24, 0.30), (0.76, 0.30)], 0.05, CLOTH);
+        }
+        SupplyKind::Antidote | SupplyKind::Tonic => {
+            let drink = match kind {
+                SupplyKind::Tonic => Color32::from_rgb(120, 104, 200),
+                _ => LEAF,
+            };
+            brush.dot((0.5, 0.64), 0.30, METAL);
+            brush.dot((0.5, 0.66), 0.24, drink);
+            brush.line(&[(0.5, 0.40), (0.5, 0.18)], 0.16, METAL);
+            brush.line(&[(0.40, 0.14), (0.60, 0.14)], 0.10, WOOD);
+        }
+        SupplyKind::Flare => {
+            brush.line(&[(0.22, 0.90), (0.58, 0.44)], 0.16, RED);
+            brush.line(&[(0.30, 0.80), (0.36, 0.72)], 0.17, CLOTH);
+            brush.flame((0.68, 0.26), 0.52, SPARK);
+        }
         SupplyKind::Bolt | SupplyKind::VenomBolt => {
             let tip = if kind == SupplyKind::Bolt {
                 METAL
@@ -465,6 +551,21 @@ fn gear(brush: &Brush, gear: Gear) {
             brush.dot((0.5, 0.60), 0.32, RUST);
             brush.line(&[(0.5, 0.30), (0.5, 0.14)], 0.14, DARK);
             brush.line(&[(0.24, 0.42), (0.5, 0.10), (0.76, 0.42)], 0.03, ROPE);
+        }
+        Gear::Crowbar => {
+            brush.line(
+                &[(0.16, 0.90), (0.66, 0.24), (0.80, 0.16), (0.90, 0.26)],
+                0.09,
+                RUST,
+            );
+            brush.line(&[(0.10, 0.84), (0.22, 0.94)], 0.07, METAL);
+        }
+        Gear::ClimbingRope => {
+            for r in [0.34, 0.24] {
+                brush.ring((0.44, 0.58), r, 0.08, ROPE);
+            }
+            brush.line(&[(0.66, 0.34), (0.84, 0.10)], 0.06, ROPE);
+            brush.line(&[(0.74, 0.08), (0.94, 0.08), (0.92, 0.26)], 0.06, METAL);
         }
         Gear::WarmCoat => {
             brush.fill(

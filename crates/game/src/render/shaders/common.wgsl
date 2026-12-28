@@ -19,7 +19,8 @@ struct Globals {
     glow: vec4<f32>,
     sky_light: vec4<f32>,
     ground_light: vec4<f32>,
-    // x: metres between terrain samples, y: half the map size in metres, z: sea level.
+    // x: metres between terrain samples, y: half the map size in metres, z: sea level,
+    // w: metres at which fog hides everything but a third.
     grid: vec4<f32>,
     shadow_from_world: array<mat4x4<f32>, 3>,
     // xyz: metres per texel of each cascade, w: distance at which shadows end.
@@ -42,9 +43,26 @@ struct Globals {
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 // Terrain heights, one texel per sample. Not filterable, so read with textureLoad.
 @group(0) @binding(3) var heights: texture_2d<f32>;
+// Surfaces made by tools/blender/materials.py, one per layer. Neutral colors with roughness in
+// alpha, and the first two parts of the normal.
+@group(0) @binding(4) var surface_colors: texture_2d_array<f32>;
+@group(0) @binding(5) var surface_normals: texture_2d_array<f32>;
+@group(0) @binding(6) var surface_sampler: sampler;
 
-// The fog is thin across the island and complete well before the edge of the water plane.
-const FOG_DISTANCE = 2600.0;
+// The layers. Must match `Texture` in shapes.rs.
+const SAND_LAYER = 0;
+const GRASS_LAYER = 1;
+const SOIL_LAYER = 2;
+const ROCK_LAYER = 3;
+const PLANK_LAYER = 4;
+const BARK_LAYER = 5;
+const METAL_LAYER = 6;
+const CLOTH_LAYER = 7;
+const MASONRY_LAYER = 8;
+const HIDE_LAYER = 9;
+const CHIPPED_LAYER = 10;
+const ROPE_LAYER = 11;
+
 const UNDERWATER_DISTANCE = 9.0;
 
 // The sky without sun and moon, for a unit vector. Everything below the horizon looks like the
@@ -80,7 +98,7 @@ fn with_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if is_underwater() {
         return mix(underwater_color(), color, exp(-distance / UNDERWATER_DISTANCE));
     }
-    let depth = distance / FOG_DISTANCE;
+    let depth = distance / globals.grid.w;
     return mix(sky_color(offset / distance), color, exp(-depth * depth));
 }
 
@@ -154,7 +172,27 @@ fn lamp_visibility(world: vec3<f32>, to_lamp: vec3<f32>) -> f32 {
 }
 
 fn lamp_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    return lamp_light_and_shine(world, normal, normal, 1.0).light;
+}
+
+struct LampLight {
+    light: vec3<f32>,
+    shine: vec3<f32>,
+}
+
+// How strongly a surface mirrors a light, compared with how strongly a white one scatters it.
+fn shininess(normal: vec3<f32>, view: vec3<f32>, to_light: vec3<f32>, rough: f32) -> f32 {
+    let halfway = normalize(view + to_light);
+    let sharp = max(dot(normal, halfway), 0.0);
+    let grazing = max(dot(to_light, halfway), 0.0);
+    let a = max(rough * rough, 0.02);
+    let spread = sharp * sharp * (a * a - 1.0) + 1.0001;
+    return a * a / (spread * spread * max(0.1, grazing * grazing) * (rough * 4.0 + 2.0));
+}
+
+fn lamp_light_and_shine(world: vec3<f32>, normal: vec3<f32>, view: vec3<f32>, rough: f32) -> LampLight {
     var sum = vec3<f32>(0.0);
+    var shine = vec3<f32>(0.0);
     for (var i = 0; i < i32(globals.lamps_used.x); i++) {
         let offset = globals.lamps[i].xyz - world;
         let distance2 = dot(offset, offset);
@@ -166,9 +204,69 @@ fn lamp_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
         }
         let facing = max(dot(normal, offset) / sqrt(distance2 + 0.01), 0.0) * 0.85 + 0.15;
         let strength = globals.lamps[i].w * facing * window * window * 3.6 / (distance2 * 0.55 + 1.5);
-        sum += globals.lamp_colors[i].rgb * (strength * lamp_visibility(world, offset));
+        let light = globals.lamp_colors[i].rgb * (strength * lamp_visibility(world, offset));
+        sum += light;
+        if rough < 0.95 {
+            shine += light * min(shininess(normal, view, normalize(offset), rough), 12.0);
+        }
     }
-    return sum;
+    return LampLight(sum, shine);
+}
+
+// All light that a solid surface sends to the camera. `flat_normal` is the normal without the
+// small bumps of the texture.
+fn lighting(world: vec3<f32>, normal: vec3<f32>, flat_normal: vec3<f32>, base: vec3<f32>, rough: f32, metal: f32) -> vec3<f32> {
+    let view = normalize(globals.camera.xyz - world);
+    let to_light = globals.to_light.xyz;
+    let facing = max(dot(normal, to_light), 0.0);
+    var direct = vec3<f32>(0.0);
+    var shine = 0.0;
+    if facing > 0.0 && dot(flat_normal, to_light) > 0.0 && globals.light.g > 0.0 {
+        direct = globals.light.rgb * (facing * light_visibility(world, flat_normal));
+        shine = min(shininess(normal, view, to_light, rough), 12.0);
+    }
+    let lamps = lamp_light_and_shine(world, normal, view, rough);
+    let mirrored = mix(vec3<f32>(0.04), base, metal);
+    let scattered = base * (1.0 - metal * 0.85);
+    let rim = pow(1.0 - max(dot(normal, view), 0.0), 5.0);
+    let around = ambient(reflect(-view, normal)) * (mirrored + (1.0 - rough) * rim) * (1.0 - 0.55 * rough);
+    return scattered * (direct + ambient(normal) + lamps.light)
+        + mirrored * (direct * shine + lamps.shine) + around;
+}
+
+struct Detail {
+    // Around 1.
+    tint: vec3<f32>,
+    rough: f32,
+    normal: vec3<f32>,
+}
+
+// A repeating surface on something of any form. `p` is the place in units of the texture, whose
+// grain runs along x; `normal` and the result are in the same space. Leaves out the sides that
+// can hardly be seen. The changes of `p` from pixel to pixel choose the level of detail.
+fn detail(layer: i32, p: vec3<f32>, normal: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, bumps: f32) -> Detail {
+    var weights = abs(normal);
+    weights = weights * weights * weights * weights;
+    weights = max(weights / (weights.x + weights.y + weights.z) - 0.06, vec3<f32>(0.0));
+    weights /= weights.x + weights.y + weights.z;
+    var texel = vec4<f32>(0.0);
+    var bend = vec3<f32>(0.0);
+    if weights.x > 0.0 {
+        texel += weights.x * textureSampleGrad(surface_colors, surface_sampler, p.zy, layer, dx.zy, dy.zy);
+        let n = textureSampleGrad(surface_normals, surface_sampler, p.zy, layer, dx.zy, dy.zy).rg * 2.0 - 1.0;
+        bend += weights.x * vec3<f32>(0.0, n.y, n.x);
+    }
+    if weights.y > 0.0 {
+        texel += weights.y * textureSampleGrad(surface_colors, surface_sampler, p.xz, layer, dx.xz, dy.xz);
+        let n = textureSampleGrad(surface_normals, surface_sampler, p.xz, layer, dx.xz, dy.xz).rg * 2.0 - 1.0;
+        bend += weights.y * vec3<f32>(n.x, 0.0, n.y);
+    }
+    if weights.z > 0.0 {
+        texel += weights.z * textureSampleGrad(surface_colors, surface_sampler, p.xy, layer, dx.xy, dy.xy);
+        let n = textureSampleGrad(surface_normals, surface_sampler, p.xy, layer, dx.xy, dy.xy).rg * 2.0 - 1.0;
+        bend += weights.z * vec3<f32>(n.x, n.y, 0.0);
+    }
+    return Detail(texel.rgb * 2.0, texel.a, normalize(normal + bend * bumps));
 }
 
 // Whole numbers, because neighbours must get exactly the same value for the corner they share.
@@ -216,7 +314,10 @@ fn noise3(p: vec3<f32>) -> f32 {
 
 // Adds noise of one step of the 8-bit target, which turns bands in smooth gradients into grain
 // too fine to see. The target encodes to sRGB, so a step is wider in bright linear colors.
-fn dithered(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+fn dithered(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    // Very bright light rolls off softly instead of being cut, as on film.
+    let over = max(linear - 0.62, vec3<f32>(0.0));
+    let color = min(linear, vec3<f32>(0.62)) + 0.38 * (1.0 - exp(-over / 0.38));
     let step = max(2.2 * pow(max(color, vec3<f32>(0.0)), vec3<f32>(0.55)), vec3<f32>(0.0774)) / 255.0;
     let noise = hash(pixel) + hash(pixel + 71.7) - 1.0;
     return color + noise * step;

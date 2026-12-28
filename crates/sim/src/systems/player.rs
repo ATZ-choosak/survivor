@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     config::{self, TICK_SECONDS},
-    model::{Player, PlayerAction, PlayerInput},
+    model::{Player, PlayerAction, PlayerInput, ShipPart},
 };
 
 /// `recovery` is a factor on how fast stamina comes back.
@@ -116,11 +116,18 @@ fn world_direction(movement: Vec2, yaw: f32) -> Vec2 {
 /// Stamina recovers only while sprint is released, so an exhausted player who
 /// keeps holding it walks steadily instead of stuttering between speeds.
 fn spend_stamina(player: &mut Player, sprinting: bool, recovery: f32) -> f32 {
-    if !sprinting {
+    // The engine takes both arms.
+    let heavy = player.inventory.ship_parts.contains(&ShipPart::Engine);
+    let walk = if heavy {
+        config::WALK_SPEED * config::HEAVY_FACTOR
+    } else {
+        config::WALK_SPEED
+    };
+    if !sprinting || heavy {
         player.stamina = (player.stamina
             + config::STAMINA_REGEN_PER_SECOND * recovery * TICK_SECONDS)
             .min(config::PLAYER_MAX_STAMINA);
-        return config::WALK_SPEED;
+        return walk;
     }
     let cost = config::SPRINT_STAMINA_PER_SECOND * TICK_SECONDS;
     if player.stamina < cost {

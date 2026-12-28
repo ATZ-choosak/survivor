@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use rand_chacha::ChaCha8Rng;
 
-use super::{Ground, combat, movement::Surroundings, random};
+use super::{Ground, cave_env, combat, movement::Surroundings, random, stalker};
 use crate::{
     config::{self, TICK_SECONDS},
     model::{Boss, BossAttack, BossState, GameEvent, GameState, Player},
@@ -21,7 +21,46 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         if boss.hp <= 0.0 {
             continue;
         }
+        if let Some(plan) = cave_env::lair_at(boss.home).and_then(cave_env::plan) {
+            let at_ease = match boss.state {
+                BossState::Patrol { .. }
+                | BossState::Chase
+                | BossState::Stalk { .. }
+                | BossState::Search { .. }
+                | BossState::Flee { .. } => true,
+                BossState::Telegraph { .. }
+                | BossState::Attack { .. }
+                | BossState::Stagger { .. }
+                | BossState::Defeated => false,
+            };
+            if at_ease {
+                boss.state = stalker::step(&mut boss, plan, state, ground, events);
+                state.bosses[index] = boss;
+                continue;
+            }
+        }
         boss.state = match boss.state {
+            BossState::Patrol { .. } | BossState::Chase | BossState::Telegraph { .. }
+                if stalker::is_dazzled(&boss, state) =>
+            {
+                events.push(GameEvent::BossFlees(boss.kind));
+                BossState::Flee {
+                    ticks_left: config::FLEE_TICKS,
+                }
+            }
+            BossState::Flee { ticks_left } if ticks_left > 1 => {
+                let around = surroundings(state, ground);
+                let (home, speed) = (boss.home.xz(), boss.kind.spec().speed);
+                walk(&mut boss, home, speed * 1.6, &around);
+                BossState::Flee {
+                    ticks_left: ticks_left - 1,
+                }
+            }
+            BossState::Flee { .. } => BossState::Patrol {
+                waypoint: boss.home,
+            },
+            // Only in lairs.
+            BossState::Stalk { .. } | BossState::Search { .. } => BossState::Chase,
             BossState::Patrol { waypoint } => patrol(&mut boss, waypoint, state, ground),
             BossState::Chase => chase(&mut boss, state, ground),
             BossState::Telegraph { attack, ticks_left } if ticks_left > 1 => BossState::Telegraph {
@@ -113,7 +152,7 @@ fn chase(boss: &mut Boss, state: &mut GameState, ground: &impl Ground) -> BossSt
     BossState::Chase
 }
 
-fn telegraph(boss: &Boss, attack: BossAttack) -> BossState {
+pub(super) fn telegraph(boss: &Boss, attack: BossAttack) -> BossState {
     let ticks = attack.spec().telegraph_ticks;
     let (part, whole) = config::LORD_RAGE_TELEGRAPH;
     BossState::Telegraph {
@@ -127,7 +166,11 @@ fn telegraph(boss: &Boss, attack: BossAttack) -> BossState {
 }
 
 /// One of the attacks that suit this distance, at random.
-fn choose_attack(boss: &Boss, distance: f32, rng: &mut ChaCha8Rng) -> Option<BossAttack> {
+pub(super) fn choose_attack(
+    boss: &Boss,
+    distance: f32,
+    rng: &mut ChaCha8Rng,
+) -> Option<BossAttack> {
     let suitable = || {
         (boss.kind.attacks().iter())
             .filter(|attack| (attack.spec().from..=attack.spec().to).contains(&distance))
@@ -243,7 +286,10 @@ fn gives_up(boss: &Boss, player: Vec3) -> bool {
     strayed || player.xz().distance(home) > config::BOSS_LEASH + config::BOSS_SIGHT
 }
 
-fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundings<'a, G> {
+pub(super) fn surroundings<'a, G: Ground>(
+    state: &'a GameState,
+    ground: &'a G,
+) -> Surroundings<'a, G> {
     Surroundings {
         ground,
         buildings: &state.buildings,
@@ -254,7 +300,12 @@ fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundi
 }
 
 /// Moves towards `goal`. Returns false when something in the way allows hardly any progress.
-fn walk(boss: &mut Boss, goal: Vec2, speed: f32, around: &Surroundings<impl Ground>) -> bool {
+pub(super) fn walk(
+    boss: &mut Boss,
+    goal: Vec2,
+    speed: f32,
+    around: &Surroundings<impl Ground>,
+) -> bool {
     let offset = goal - boss.position.xz();
     let ahead = offset.normalize_or_zero();
     let wanted = offset.clamp_length_max(speed * TICK_SECONDS);

@@ -1,4 +1,4 @@
-//! The six slots at the bottom of the screen, and what pressing their number does.
+//! The eight slots at the bottom of the screen, and what pressing their number does.
 
 use sim::{GameState, PlayerCommand, SupplyKind, ToolKind};
 
@@ -8,9 +8,12 @@ pub enum Slot {
     Axe,
     Weapon,
     Light,
-    Meal,
-    Bandage,
     Hammer,
+    Food,
+    Water,
+    /// Whichever cure is needed most.
+    Medicine,
+    Flare,
 }
 
 /// What a slot shows.
@@ -21,13 +24,15 @@ pub enum Content {
 }
 
 impl Slot {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Axe,
         Self::Weapon,
         Self::Light,
-        Self::Meal,
-        Self::Bandage,
         Self::Hammer,
+        Self::Food,
+        Self::Water,
+        Self::Medicine,
+        Self::Flare,
     ];
 
     fn tools(self) -> &'static [ToolKind] {
@@ -36,22 +41,29 @@ impl Slot {
             Self::Weapon => &[ToolKind::Spear, ToolKind::Crossbow],
             Self::Light => &[ToolKind::Torch, ToolKind::PhosphorTorch],
             Self::Hammer => &[ToolKind::Hammer],
-            Self::Meal | Self::Bandage => &[],
+            Self::Food | Self::Water | Self::Medicine | Self::Flare => &[],
+        }
+    }
+
+    fn supply(self, state: &GameState) -> Option<SupplyKind> {
+        match self {
+            Self::Food => Some(SupplyKind::Meal),
+            Self::Water => Some(SupplyKind::Water),
+            Self::Medicine => Some(medicine(state)),
+            Self::Flare => Some(SupplyKind::Flare),
+            Self::Axe | Self::Weapon | Self::Light | Self::Hammer => None,
         }
     }
 
     pub fn content(self, state: &GameState) -> Content {
-        match self {
-            Self::Meal => Content::Supply(SupplyKind::Meal),
-            Self::Bandage => Content::Supply(SupplyKind::Bandage),
-            Self::Axe | Self::Weapon | Self::Light | Self::Hammer => {
-                let tools = self.tools();
-                let owned = |tool: &&ToolKind| state.player.inventory.tools.contains_key(tool);
-                let used = tools.iter().find(|tool| in_use(state, **tool));
-                let shown = used.or_else(|| tools.iter().find(owned));
-                Content::Tool(shown.copied().unwrap_or(tools[0]))
-            }
+        if let Some(kind) = self.supply(state) {
+            return Content::Supply(kind);
         }
+        let tools = self.tools();
+        let owned = |tool: &&ToolKind| state.player.inventory.tools.contains_key(tool);
+        let used = tools.iter().find(|tool| in_use(state, **tool));
+        let shown = used.or_else(|| tools.iter().find(owned));
+        Content::Tool(shown.copied().unwrap_or(tools[0]))
     }
 
     /// Whether what is in it is in the player's hands.
@@ -63,8 +75,8 @@ impl Slot {
     pub fn press(self, state: &GameState) -> Option<PlayerCommand> {
         let owned = |tool: &ToolKind| state.player.inventory.tools.contains_key(tool);
         match self {
-            Self::Meal => Some(PlayerCommand::Use(SupplyKind::Meal)),
-            Self::Bandage => Some(PlayerCommand::Use(SupplyKind::Bandage)),
+            Self::Flare => Some(PlayerCommand::Throw),
+            Self::Food | Self::Water | Self::Medicine => self.supply(state).map(PlayerCommand::Use),
             Self::Axe | Self::Weapon | Self::Hammer => {
                 let tools = self.tools();
                 // The one after the tool in hand, or the first.
@@ -87,6 +99,24 @@ impl Slot {
             },
         }
     }
+}
+
+/// What helps most of what is carried.
+fn medicine(state: &GameState) -> SupplyKind {
+    const ALL: [SupplyKind; 3] = [SupplyKind::Bandage, SupplyKind::Antidote, SupplyKind::Tonic];
+    let player = &state.player;
+    let carried = |kind: &SupplyKind| player.inventory.supply(*kind) > 0;
+    let ailing = |kind: &SupplyKind| {
+        (kind.remedy().and_then(|remedy| remedy.cures))
+            .is_some_and(|ailment| player.vitals.ailments.contains_key(&ailment))
+    };
+    (ALL.into_iter().find(|kind| carried(kind) && ailing(kind)))
+        .or_else(|| {
+            ALL.into_iter()
+                .find(|kind| carried(kind) && player.needs(*kind))
+        })
+        .or_else(|| ALL.into_iter().find(carried))
+        .unwrap_or(SupplyKind::Bandage)
 }
 
 fn in_use(state: &GameState, tool: ToolKind) -> bool {
@@ -121,5 +151,25 @@ mod tests {
         state.player.inventory.tools.extend([glow]);
         let glow = Some(PlayerCommand::Light(ToolKind::PhosphorTorch));
         assert_eq!(Slot::Light.press(&state), glow);
+    }
+
+    #[test]
+    fn the_medicine_slot_offers_the_cure_that_is_needed() {
+        let mut state = GameState::new(1, Vec3::ZERO, Vec3::X * 50.0, |_| Vec3::Z * 900.0);
+        let press = |state: &GameState| Slot::Medicine.press(state);
+        assert_eq!(press(&state), Some(PlayerCommand::Use(SupplyKind::Bandage)));
+        let supplies = [SupplyKind::Bandage, SupplyKind::Antidote, SupplyKind::Tonic];
+        state
+            .player
+            .inventory
+            .supplies
+            .extend(supplies.map(|s| (s, 1)));
+        state.player.vitals.sanity = 20.0;
+        assert_eq!(press(&state), Some(PlayerCommand::Use(SupplyKind::Tonic)));
+        (state.player.vitals.ailments).insert(sim::Ailment::Poisoned, 100);
+        assert_eq!(
+            press(&state),
+            Some(PlayerCommand::Use(SupplyKind::Antidote))
+        );
     }
 }

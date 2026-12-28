@@ -1,12 +1,13 @@
-use std::f32::consts::TAU;
+use std::{collections::BTreeSet, f32::consts::TAU};
 
 use glam::{Vec2, Vec3};
 use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, GridCell, Inventory, Loot,
-    Node, Pickup, Recipe, Shipyard, SupplyKind, ToolKind,
+    Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell, Inventory,
+    Lair, Loot, Node, NoteId, Phantom, Pickup, Recipe, Rockfall, Shipyard, Sound, SupplyKind,
+    ToolKind, Vitals,
 };
 use crate::config;
 
@@ -73,6 +74,11 @@ pub struct Player {
     /// The burning torch in the left hand.
     #[serde(default)]
     pub light: Option<ToolKind>,
+    #[serde(default)]
+    pub vitals: Vitals,
+    /// Whether they hold their breath to stay unheard.
+    #[serde(default)]
+    pub silent: bool,
 }
 
 /// Rain that burns, between times without it.
@@ -116,6 +122,8 @@ pub enum PlayerCommand {
     Use(SupplyKind),
     /// Arms a trap, or lights or fuels a fire.
     Tend(EntityId),
+    /// Lights a flare and throws it ahead.
+    Throw,
     Build {
         kind: BuildingKind,
         cell: GridCell,
@@ -138,6 +146,8 @@ pub struct PlayerInput {
     pub dodge: bool,
     pub attack: bool,
     pub interact: bool,
+    /// Held down, not a press.
+    pub hold_breath: bool,
     pub command: Option<PlayerCommand>,
 }
 
@@ -173,6 +183,22 @@ pub struct GameState {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub weather: Weather,
+    /// In the order of [`super::Zone::LAIRS`]. Empty until [`Self::open_lairs`]; without them, the
+    /// bosses live in the open and carry the parts themselves.
+    #[serde(default)]
+    pub lairs: Vec<Lair>,
+    /// The pages that have been read.
+    #[serde(default)]
+    pub notes: BTreeSet<NoteId>,
+    #[serde(default)]
+    pub flares: Vec<Flare>,
+    #[serde(default)]
+    pub rocks: Vec<Rockfall>,
+    #[serde(default)]
+    pub phantom: Option<Phantom>,
+    /// The loudest thing in the current tick.
+    #[serde(default)]
+    pub sound: Option<Sound>,
     pub(crate) next_id: u32,
 }
 
@@ -206,6 +232,8 @@ impl GameState {
                 inventory: Inventory::default(),
                 held: None,
                 light: None,
+                vitals: Vitals::default(),
+                silent: false,
             },
             shipyard: Shipyard::new(ship_position),
             buildings: Vec::new(),
@@ -226,6 +254,12 @@ impl GameState {
                 .into(),
             nodes: Vec::new(),
             weather: Weather::default(),
+            lairs: Vec::new(),
+            notes: BTreeSet::new(),
+            flares: Vec::new(),
+            rocks: Vec::new(),
+            phantom: None,
+            sound: None,
             next_id: 0,
         }
     }

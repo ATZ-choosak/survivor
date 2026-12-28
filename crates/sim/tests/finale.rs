@@ -24,6 +24,7 @@ const IDLE: PlayerInput = PlayerInput {
     dodge: false,
     attack: false,
     interact: false,
+    hold_breath: false,
     command: None,
 };
 const INTERACT: PlayerInput = PlayerInput {
@@ -521,7 +522,12 @@ fn survivor(state: &GameState) -> PlayerInput {
         | Goal::BuildSlipway
         | Goal::InstallParts
         | Goal::Depart
-        | Goal::HoldOut => return IDLE,
+        | Goal::HoldOut
+        | Goal::Read(_)
+        | Goal::Enter(_)
+        | Goal::Solve(_)
+        | Goal::Take(_)
+        | Goal::Leave(_) => return IDLE,
         Goal::Defeat(_) => {}
     }
     let clock = &state.day_night;
@@ -548,7 +554,8 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
     let limit = 30 * (DAY_TICKS + NIGHT_TICKS);
     let mut ticks = 0;
     while !matches!(state.run, RunState::Escaped | RunState::Dead) && ticks < limit {
-        let input = survivor(&state);
+        let mut input = survivor(&state);
+        input.command = input.command.or(state.care().map(PlayerCommand::Use));
         state.step(&input, &ground, &mut events);
         ticks += 1;
         // Rarely, because a long run would spend most of its time on this.

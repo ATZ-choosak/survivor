@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ResourceKind, ShipPart, ToolKind, ToolTier};
+use super::{NoteId, ResourceKind, ShipPart, ToolKind, ToolTier};
 
 /// A place to craft at. Better ones need things made at the ones before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -48,6 +48,14 @@ pub enum SupplyKind {
     Bolt,
     /// Goes on hurting whoever it hits.
     VenomBolt,
+    /// Boiled coconut water.
+    Water,
+    /// Herbs against poison.
+    Antidote,
+    /// Calms the mind.
+    Tonic,
+    /// Thrown to light the way, and to blind what lives in the dark.
+    Flare,
 }
 
 /// Things that work by being owned.
@@ -61,6 +69,10 @@ pub enum Gear {
     WaterBag,
     /// The cold of the night does no harm.
     WarmCoat,
+    /// Breaks boards and cracked walls.
+    Crowbar,
+    /// For the shaft of the temple.
+    ClimbingRope,
 }
 
 /// Lasting improvements of the ship.
@@ -84,7 +96,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 30] = {
+    pub const ALL: [Self; 36] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -94,6 +106,10 @@ impl Recipe {
             Tool(ToolKind::PhosphorTorch, ToolTier::Wood),
             Supply(SupplyKind::Meal),
             Supply(SupplyKind::Bandage),
+            Supply(SupplyKind::Water),
+            Supply(SupplyKind::Antidote),
+            Supply(SupplyKind::Flare),
+            Supply(SupplyKind::Tonic),
             Material(ResourceKind::Plank),
             Material(ResourceKind::Rope),
             Material(ResourceKind::Pulley),
@@ -102,6 +118,8 @@ impl Recipe {
             Tool(ToolKind::Axe, ToolTier::Stone),
             Tool(ToolKind::Pickaxe, ToolTier::Stone),
             Tool(ToolKind::Hammer, ToolTier::Stone),
+            Gear(super::Gear::Crowbar),
+            Gear(super::Gear::ClimbingRope),
             Gear(super::Gear::WaterBag),
             Gear(super::Gear::WarmCoat),
             Material(ResourceKind::Iron),
@@ -127,6 +145,8 @@ pub struct RecipeSpec {
     pub station: Station,
     /// Has to be installed on the ship first.
     pub part: Option<ShipPart>,
+    /// The page that tells how, for secret recipes.
+    pub note: Option<NoteId>,
     pub cost: crate::config::Cost,
     /// How many pieces come out.
     pub amount: u32,

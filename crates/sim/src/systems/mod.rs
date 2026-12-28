@@ -2,6 +2,7 @@
 
 mod boss;
 mod building_defense;
+mod cave_env;
 mod combat;
 mod crafting;
 mod day_night;
@@ -13,6 +14,9 @@ mod harvest;
 mod loot;
 mod movement;
 mod player;
+mod puzzles;
+mod stalker;
+mod survival;
 mod wave;
 mod weather;
 
@@ -21,6 +25,7 @@ use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
 use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
 pub use building_defense::Operation;
+pub use cave_env::{Depths, Doors, Handle, Mark, Plan, TILE, TILES, Tile, lair_at, plan};
 pub use crafting::mend_cost;
 pub use departure::ShipWork;
 pub use guide::Goal;
@@ -47,7 +52,11 @@ impl GameState {
             RunState::Escaped | RunState::Dead => return,
             RunState::Surviving | RunState::Departing { .. } => {}
         }
+        // The walls and doors of the lairs are ground like any other.
+        let ground = &Depths::new(ground, &self.lairs);
         self.tick += 1;
+        self.sound = None;
+        self.player.silent = input.hold_breath && self.player.breath_ticks > 0;
         day_night::step(&mut self.day_night, events);
         forage::step(self, ground);
         wave::step(self, ground, events);
@@ -59,6 +68,9 @@ impl GameState {
         };
         let recovery = self.recovery();
         player::step(&mut self.player, input, recovery, &around);
+        survival::footsteps(self, input);
+        survival::step(self, input, ground, events);
+        cave_env::burn_flares(self, ground);
         weather::step(self, events);
         crafting::burn(self, events);
         combat::drown(self, events);
@@ -71,6 +83,7 @@ impl GameState {
         {
             events.push(GameEvent::CommandRejected(reason));
         }
+        puzzles::step(self, ground, events);
         enemies::step(self, ground, events);
         boss::step(self, ground, events);
         building_defense::step(self, events);
@@ -90,7 +103,8 @@ impl GameState {
             PlayerCommand::Mend(tool) => crafting::mend(self, tool, events),
             PlayerCommand::Hold(tool) => crafting::hold(self, tool),
             PlayerCommand::Light(tool) => crafting::light(self, tool),
-            PlayerCommand::Use(kind) => crafting::use_supply(self, kind, events),
+            PlayerCommand::Throw => cave_env::throw_flare(self, events),
+            PlayerCommand::Use(kind) => survival::use_supply(self, kind, events),
             PlayerCommand::Tend(id) => building_defense::tend(self, id, events),
             PlayerCommand::Build {
                 kind,

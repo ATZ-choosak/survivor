@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use glam::Vec3;
 use sim::{
-    BuildingKind, EntityId, GameEvent, GameState, GridCell, PlayerAction, PlayerCommand,
+    BuildingKind, EntityId, GameEvent, GameState, GridCell, NoteId, PlayerAction, PlayerCommand,
     PlayerInput, Recipe, Rejection, Station, config, config::TICK_SECONDS,
 };
 use winit::keyboard::KeyCode;
@@ -14,7 +14,7 @@ use crate::{
     aim::{self, Action},
     camera::Camera,
     clock::{MAX_FRAME, TickClock},
-    collision::Terrain,
+    collision::{self, Terrain},
     hotbar::Slot,
     input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
@@ -47,6 +47,8 @@ pub struct Session {
     crafting: Option<Station>,
     /// The recipe picked in the panel. It stays for the next time.
     chosen: Option<Recipe>,
+    /// The page on the screen. The game stands still behind it.
+    reading: Option<NoteId>,
     /// Plays instead of the user in a demonstration.
     pilot: Option<Pilot>,
     /// Waits for the next tick.
@@ -117,6 +119,7 @@ impl Session {
             sites.boss(kind)
         });
         state.scatter_resources(&Terrain(map));
+        state.open_lairs();
         Self {
             look: Camera::facing(sites.spawn, Vec3::ZERO),
             fly,
@@ -140,6 +143,7 @@ impl Session {
             build: None,
             crafting: None,
             chosen: None,
+            reading: None,
             pilot: None,
             command: None,
         }
@@ -232,8 +236,14 @@ impl Session {
                     build.rotation = (build.rotation + 1) % 4;
                 }
             }
+            Hotkey::Flare => self.command = Some(PlayerCommand::Throw),
+            Hotkey::Journal => match self.reading {
+                Some(_) => self.reading = None,
+                // The last page found, which is the one that matters most.
+                None => self.reading = self.state.notes.last().copied(),
+            },
             Hotkey::Crafting => match self.crafting {
-                Some(_) => self.close_crafting(),
+                Some(_) => self.close_panels(),
                 None => self.open_crafting(self.nearest_station()),
             },
         }
@@ -267,8 +277,18 @@ impl Session {
         self.crafting
     }
 
+    #[cfg(test)]
     pub fn is_crafting(&self) -> bool {
         self.crafting.is_some()
+    }
+
+    /// The page that is open.
+    pub fn reading(&self) -> Option<NoteId> {
+        self.reading
+    }
+
+    pub fn read(&mut self, note: Option<NoteId>) {
+        self.reading = note.filter(|note| self.state.notes.contains(note));
     }
 
     /// Opens the panel, or turns it to another station.
@@ -280,8 +300,14 @@ impl Session {
         }
     }
 
-    pub fn close_crafting(&mut self) {
+    /// Whether something is open that needs the cursor.
+    pub fn has_panel(&self) -> bool {
+        self.crafting.is_some() || self.reading.is_some()
+    }
+
+    pub fn close_panels(&mut self) {
         self.crafting = None;
+        self.reading = None;
     }
 
     pub fn chosen(&self) -> Option<Recipe> {
@@ -327,8 +353,11 @@ impl Session {
                 frame.min(MAX_FRAME).as_secs_f32(),
             );
         }
-        self.seconds += frame.min(MAX_FRAME).as_secs_f64();
         self.events.clear();
+        if self.reading.is_some() {
+            return;
+        }
+        self.seconds += frame.min(MAX_FRAME).as_secs_f64();
         for _ in 0..self.clock.advance(frame) {
             let input = self.input(map);
             self.previous.update(&self.state);
@@ -345,6 +374,11 @@ impl Session {
         for event in &self.events {
             if let GameEvent::NodeStruck { index } = event {
                 self.struck = Some((*index, self.seconds));
+            }
+            if let GameEvent::NoteFound(note) = event
+                && self.pilot.is_none()
+            {
+                self.reading = Some(*note);
             }
             match event {
                 GameEvent::Damaged { .. } => log::debug!("{event:?}"),
@@ -422,11 +456,13 @@ impl Session {
         if let Some(camera) = self.fly {
             return camera;
         }
-        let feet = self
-            .previous
-            .player
-            .lerp(self.state.player.position, self.clock.fraction());
-        let lowest = map.height_at(feet.x, feet.z) + MIN_EYE_CLEARANCE;
+        let feet = between(
+            self.previous.player,
+            self.state.player.position,
+            self.clock.fraction(),
+        );
+        let ground = collision::height(map, &self.state, feet.x, feet.z);
+        let lowest = ground + MIN_EYE_CLEARANCE;
         Camera {
             position: feet.with_y((feet.y + EYE_HEIGHT).max(lowest)),
             ..self.look
@@ -441,13 +477,27 @@ impl Session {
     pub fn enemy_position(&self, enemy: &sim::Enemy) -> Vec3 {
         let previous = self.previous.enemies.iter().find(|(id, _)| *id == enemy.id);
         previous.map_or(enemy.position, |(_, before)| {
-            before.lerp(enemy.position, self.clock.fraction())
+            between(*before, enemy.position, self.clock.fraction())
         })
     }
 
     /// Where the boss at `index` in `GameState::bosses` is now, between two ticks.
     pub fn boss_position(&self, index: usize) -> Vec3 {
-        self.previous.bosses[index].lerp(self.state.bosses[index].position, self.clock.fraction())
+        let before = self.previous.bosses[index];
+        between(
+            before,
+            self.state.bosses[index].position,
+            self.clock.fraction(),
+        )
+    }
+}
+
+/// Nobody walks this far in a tick, so whoever did has gone through a door.
+fn between(before: Vec3, now: Vec3, share: f32) -> Vec3 {
+    if before.distance_squared(now) > 100.0 {
+        now
+    } else {
+        before.lerp(now, share)
     }
 }
 
@@ -839,6 +889,8 @@ mod tests {
                 look.pitch = -0.5;
                 state.player.hp = 100.0;
             });
+            // A page may have been found, and the game waits while it is read.
+            session.close_panels();
             if i.is_multiple_of(40) {
                 session.key(KeyCode::KeyE, true, true);
                 session.click(true);

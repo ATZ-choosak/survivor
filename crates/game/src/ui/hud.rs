@@ -3,14 +3,16 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use glam::Vec3;
 use sim::{
-    Boss, BossState, BuildingKind, DayNightState, DayPhase, GameEvent, GameState, Gear, Goal, Loot,
-    NodeKind, RunState, ShipPart, ShipWork, Target, Weather, Zone,
+    Ailment, Boss, BossState, BuildingKind, DayNightState, DayPhase, GameEvent, GameState, Gear,
+    Goal, Loot, NodeKind, RunState, ShipPart, ShipWork, Target, Weather, Zone,
     config::{self, Cost},
 };
 
 use super::{
     ACCENT, BAD, FAINT, GOOD, GameView, Lang, TEXT,
     icons::{self, Icon},
+    skin::{self, Skin},
+    story,
 };
 use crate::{
     aim::{Action, Interaction},
@@ -21,13 +23,14 @@ use crate::{
 /// Seconds that a message stays.
 const MESSAGE_SECONDS: f32 = 4.0;
 const MESSAGES: usize = 6;
+const ALERT_SECONDS: f32 = 5.0;
 /// Half the width of the compass in radians.
 const COMPASS_REACH: f32 = 1.4;
 /// A zone is named within this distance of its middle.
 const ZONE_RADIUS: f32 = 70.0;
 
 const INK: Color32 = Color32::from_rgb(70, 46, 28);
-const PARCHMENT: Color32 = Color32::from_rgb(232, 214, 174);
+const PARCHMENT: Color32 = Color32::from_rgb(210, 186, 142);
 const BRASS: Color32 = Color32::from_rgb(158, 112, 58);
 const DARK_BRASS: Color32 = Color32::from_rgb(84, 56, 30);
 const ALARM: Color32 = Color32::from_rgb(255, 92, 78);
@@ -43,6 +46,8 @@ pub struct Feed {
     hurt: f32,
     /// The same for hitting something.
     hit: f32,
+    /// The last change that everybody has to know about, and its age in seconds.
+    alert: Option<(GameEvent, f32)>,
 }
 
 impl Feed {
@@ -54,7 +59,14 @@ impl Feed {
             *age += seconds;
         }
         self.messages.retain(|(_, age)| *age < MESSAGE_SECONDS);
+        if let Some((_, age)) = &mut self.alert {
+            *age += seconds;
+        }
+        self.alert = self.alert.filter(|(_, age)| *age < ALERT_SECONDS);
         for event in events {
+            if is_big(event) {
+                self.alert = Some((*event, 0.0));
+            }
             if let GameEvent::Damaged { target, .. } = event {
                 match target {
                     Target::Player => self.hurt = 1.0,
@@ -72,6 +84,10 @@ impl Feed {
             self.messages.push((*event, 0.0));
         }
     }
+}
+
+fn is_big(event: &GameEvent) -> bool {
+    matches!(event, GameEvent::ShipPartInstalled(_)) || story::alert(Lang::English, event).is_some()
 }
 
 /// Angle in radians from the middle of the view to a place, positive to the right.
@@ -104,7 +120,11 @@ fn engaged(state: &GameState) -> Option<&Boss> {
         .bosses
         .iter()
         .filter(|boss| match boss.state {
-            BossState::Patrol { .. } | BossState::Defeated => false,
+            BossState::Patrol { .. }
+            | BossState::Stalk { .. }
+            | BossState::Search { .. }
+            | BossState::Flee { .. }
+            | BossState::Defeated => false,
             BossState::Chase
             | BossState::Telegraph { .. }
             | BossState::Attack { .. }
@@ -166,11 +186,7 @@ impl Pen<'_> {
 
     /// A dark board with a frame.
     fn board(&self, rect: Rect, edge: Color32) {
-        let fill = Color32::from_rgba_unmultiplied(22, 20, 19, 222);
-        self.painter.rect_filled(rect, 8.0, fill);
-        let stroke = Stroke::new(3.0, edge);
-        self.painter
-            .rect_stroke(rect, 8.0, stroke, StrokeKind::Inside);
+        skin::board(self.painter, rect, edge);
     }
 
     fn icon(&self, center: Pos2, size: f32, icon: Icon, fade: f32) {
@@ -197,6 +213,7 @@ pub fn show(ui: &mut egui::Ui, lang: Lang, game: &GameView) {
         pen.painter
             .rect_stroke(pen.screen, 0.0, stroke, StrokeKind::Inside);
     }
+    dread(&pen, state, ui.input(|input| input.time) as f32);
     crosshair(&pen, game);
     vitals(&pen, state);
     ship_panel(&pen, game);
@@ -211,6 +228,7 @@ pub fn show(ui: &mut egui::Ui, lang: Lang, game: &GameView) {
         }
     }
     messages(&pen, game.feed);
+    alert(&pen, state, game.feed);
 }
 
 fn crosshair(pen: &Pen, game: &GameView) {
@@ -274,6 +292,7 @@ fn vitals(pen: &Pen, state: &GameState) {
         let at = bar.right_center() - vec2(10.0, 0.0);
         pen.text(at, Align2::RIGHT_CENTER, &value, 16.0, TEXT);
     }
+    needs_row(pen, state, pos2(left, bottom - count as f32 * 43.0 - 12.0));
     // Warm at a fire, cold at night without one.
     let at = pos2(left + 356.0, bottom - 21.0);
     let (icon, note) = if state.is_by_fire() {
@@ -292,6 +311,149 @@ fn vitals(pen: &Pen, state: &GameState) {
     }
 }
 
+/// Round gauges for what the body and the mind need, and what ails them.
+fn needs_row(pen: &Pen, state: &GameState, corner: Pos2) {
+    const RADIUS: f32 = 25.0;
+    let vitals = &state.player.vitals;
+    let gauges = [
+        (Icon::Hunger, vitals.hunger, Color32::from_rgb(206, 132, 58)),
+        (Icon::Thirst, vitals.thirst, Color32::from_rgb(78, 150, 206)),
+        (Icon::Warmth, vitals.warmth, Color32::from_rgb(226, 104, 48)),
+        (Icon::Mind, vitals.sanity, Color32::from_rgb(142, 122, 206)),
+    ];
+    let mut at = corner + vec2(RADIUS + 2.0, -RADIUS);
+    for (icon, value, color) in gauges {
+        let share = (value / config::VITAL_MAX).clamp(0.0, 1.0);
+        let low = share < 0.25;
+        let back = Color32::from_rgba_unmultiplied(20, 17, 15, 215);
+        pen.painter.circle_filled(at, RADIUS + 3.0, back);
+        pen.painter
+            .circle_stroke(at, RADIUS, Stroke::new(5.0, Color32::from_gray(48)));
+        // From the top, clockwise.
+        let steps = (share * 40.0).ceil() as usize;
+        let arc: Vec<_> = (0..=steps)
+            .map(|i| {
+                let turn = std::f32::consts::TAU * share * i as f32 / steps.max(1) as f32;
+                at + vec2(turn.sin(), -turn.cos()) * RADIUS
+            })
+            .collect();
+        let color = if low { BAD } else { color };
+        pen.painter.add(Shape::line(arc, Stroke::new(5.0, color)));
+        pen.icon(at, 28.0, icon, if low { 1.0 } else { 0.85 });
+        at.x += 2.0 * RADIUS + 16.0;
+    }
+    for ailment in vitals.ailments.keys() {
+        let icon = match ailment {
+            Ailment::Bleeding => Icon::Bleeding,
+            Ailment::Poisoned => Icon::Poison,
+        };
+        let rect = Rect::from_center_size(at, vec2(50.0, 50.0));
+        pen.board(rect, BAD);
+        pen.icon(at, 36.0, icon, 1.0);
+        at.x += 2.0 * RADIUS + 16.0;
+    }
+    if !state.notes.is_empty() {
+        let text = format!("[J] {}/{}", state.notes.len(), sim::NoteId::ALL.len());
+        pen.icon(at, 32.0, Icon::Note, 0.9);
+        let beside = at + vec2(22.0, 0.0);
+        pen.text(beside, Align2::LEFT_CENTER, &text, 16.0, FAINT);
+    }
+}
+
+/// The edges close in when the mind gives way, when hidden, and in the cold.
+fn dread(pen: &Pen, state: &GameState, time: f32) {
+    let vitals = &state.player.vitals;
+    let lost = 1.0 - (vitals.sanity / 45.0).clamp(0.0, 1.0);
+    let beat = 0.75 + 0.25 * (time * (2.0 + 3.0 * lost)).sin();
+    vignette(pen, Color32::BLACK, 0.85 * lost * beat);
+    if state.is_hidden() {
+        vignette(pen, Color32::BLACK, 0.7);
+    }
+    let cold = 1.0 - (vitals.warmth / 35.0).clamp(0.0, 1.0);
+    vignette(pen, Color32::from_rgb(170, 205, 230), 0.45 * cold);
+}
+
+/// Shades the screen from its edges inwards.
+fn vignette(pen: &Pen, color: Color32, strength: f32) {
+    if strength < 0.01 {
+        return;
+    }
+    let mut mesh = egui::Mesh::default();
+    let (center, half) = (pen.screen.center(), pen.screen.size() * 0.5);
+    const SIDES: u32 = 48;
+    for i in 0..SIDES {
+        let way = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / SIDES as f32);
+        let edge = color.gamma_multiply(strength.min(1.0));
+        mesh.colored_vertex(center + way * half * 0.62, Color32::TRANSPARENT);
+        mesh.colored_vertex(center + way * half * 1.5, edge);
+        let (a, b) = (2 * i, 2 * ((i + 1) % SIDES));
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(b, a + 1, b + 1);
+    }
+    pen.painter.add(Shape::mesh(mesh));
+}
+
+/// Big words that fade in and out above the middle.
+fn alert(pen: &Pen, state: &GameState, feed: &Feed) {
+    let Some((event, age)) = &feed.alert else {
+        return;
+    };
+    let (title, text, threat) = match event {
+        GameEvent::ShipPartInstalled(_) => {
+            if !state.shipyard.is_complete() {
+                return;
+            }
+            let (title, text) = story::complete(pen.lang);
+            (title, text, false)
+        }
+        event => match story::alert(pen.lang, event) {
+            Some(alert) => alert,
+            None => return,
+        },
+    };
+    let fade = (age / 0.35)
+        .min((ALERT_SECONDS - age) / 1.2)
+        .clamp(0.0, 1.0);
+    let color = if threat { ALARM } else { PARCHMENT };
+    let at = pos2(
+        pen.screen.center().x,
+        pen.screen.top() + pen.screen.height() * 0.33,
+    );
+    let wide = pen.width(title, 46.0).max(pen.width(text, 21.0)) * 0.5 + 60.0;
+    // A soft dark band behind, so that it reads on sand and snow.
+    let mut mesh = egui::Mesh::default();
+    let dark = Color32::from_black_alpha((150.0 * fade) as u8);
+    for (x, shade) in [
+        (-wide - 90.0, Color32::TRANSPARENT),
+        (-wide * 0.6, dark),
+        (wide * 0.6, dark),
+        (wide + 90.0, Color32::TRANSPARENT),
+    ] {
+        mesh.colored_vertex(at + vec2(x, -40.0), shade);
+        mesh.colored_vertex(at + vec2(x, 62.0), shade);
+    }
+    for i in 0..3 {
+        mesh.add_triangle(2 * i, 2 * i + 1, 2 * i + 2);
+        mesh.add_triangle(2 * i + 2, 2 * i + 1, 2 * i + 3);
+    }
+    pen.painter.add(Shape::mesh(mesh));
+    pen.text(
+        at,
+        Align2::CENTER_CENTER,
+        title,
+        46.0,
+        color.gamma_multiply(fade),
+    );
+    let below = at + vec2(0.0, 40.0);
+    pen.text(
+        below,
+        Align2::CENTER_CENTER,
+        text,
+        21.0,
+        TEXT.gamma_multiply(fade),
+    );
+}
+
 /// The zone that the player is in, if any.
 fn zone_at(game: &GameView) -> Option<Zone> {
     let at = game.session.state().player.position;
@@ -308,13 +470,15 @@ fn ship_panel(pen: &Pen, game: &GameView) {
     let ship = &state.shipyard;
     let (installed, all) = ship.progress();
     let place = match zone_at(game) {
+        _ if state.below().is_some() => state.below().map_or("", |zone| story::lair(lang, zone)),
         Some(Zone::Beach) => lang.pick("ฐานชายหาด", "BEACH HUB"),
         Some(zone) => lang.zone(zone),
         None => lang.pick("กลางเกาะ", "THE WILDS"),
     };
     let hull = ship.hp / config::SHIP_MAX_HP;
     let corner = pen.screen.left_top() + vec2(48.0, 46.0);
-    let night = state.day_night.phase == DayPhase::Night;
+    // Paper cannot be read in the dark.
+    let night = state.day_night.phase == DayPhase::Night || state.below().is_some();
     let fade = |part: ShipPart| {
         let carried = state.player.inventory.ship_parts.contains(&part);
         match (ship.installed.contains(&part), carried) {
@@ -357,15 +521,11 @@ fn ship_panel(pen: &Pen, game: &GameView) {
     let rect = Rect::from_min_size(corner + vec2(0.0, 58.0), vec2(344.0, 290.0));
     let bump = pos2(rect.center().x, rect.top() + 8.0);
     // Darker towards the edge, like old paper.
-    for (grow, color) in [
-        (5.0, Color32::from_black_alpha(70)),
-        (2.0, Color32::from_rgb(150, 112, 66)),
-        (-1.0, Color32::from_rgb(206, 178, 128)),
-        (-7.0, PARCHMENT),
-    ] {
-        pen.painter.circle_filled(bump, 66.0 + grow, color);
-        pen.painter.rect_filled(rect.expand(grow), 10.0, color);
-    }
+    let round = Rect::from_center_size(bump, vec2(132.0, 132.0));
+    skin::paper(pen.painter, round, 66.0, PARCHMENT);
+    skin::paper(pen.painter, rect, 8.0, PARCHMENT);
+    let joint = Rect::from_center_size(rect.center_top() + vec2(0.0, 8.0), vec2(108.0, 16.0));
+    skin::fill(pen.painter, joint, 0.0, Skin::Paper, skin::toned(PARCHMENT));
     for (x, y, size) in [
         (0.08, 0.93, 26.0),
         (0.94, 0.12, 20.0),
@@ -636,7 +796,7 @@ fn objective(pen: &Pen, game: &GameView) {
         pos2(right + 10.0, y - 20.0 + height),
     );
     pen.painter
-        .rect_filled(back, 6.0, Color32::from_black_alpha(105));
+        .rect_filled(back, 6.0, Color32::from_black_alpha(150));
     for (text, color) in lines {
         pen.painter.circle_filled(pos2(left, y), 4.0, color);
         // Long ones shrink instead of leaving the board.
@@ -734,6 +894,10 @@ fn banner(pen: &Pen, at: Pos2, text: &str, share: f32, color: Color32, note: Opt
 
 fn compass(pen: &Pen, game: &GameView, center: Pos2) {
     let state = game.session.state();
+    if state.below().is_some() {
+        // The needle only spins down there.
+        return;
+    }
     let half = 280.0;
     let strip = Rect::from_center_size(center, vec2(2.0 * half, 26.0));
     let back = Color32::from_black_alpha(95);
@@ -821,30 +985,27 @@ fn nearest_find(state: &GameState) -> Option<(Icon, Vec3)> {
         .map(|(kind, place)| (Icon::Resource(kind), place))
 }
 
-const SLOT: f32 = 90.0;
-const GAP: f32 = 9.0;
+const SLOT: f32 = 74.0;
+const GAP: f32 = 7.0;
+const ROW: usize = Slot::ALL.len();
 
-/// A wooden frame with six slots. Returns the middle of each and the frame.
-fn frame(pen: &Pen) -> ([Pos2; 6], Rect) {
-    let width = 6.0 * SLOT + 5.0 * GAP;
+/// A wooden frame with the slots. Returns the middle of each and the frame.
+fn frame(pen: &Pen) -> ([Pos2; ROW], Rect) {
+    let width = ROW as f32 * (SLOT + GAP) - GAP;
     let middle = pos2(pen.screen.center().x, pen.screen.bottom() - 112.0);
     let rect = Rect::from_center_size(middle, vec2(width + 34.0, SLOT + 34.0));
     let painter = pen.painter;
-    painter.rect_filled(rect.expand(3.0), 6.0, DARK_WOOD);
-    painter.rect_filled(rect, 5.0, WOOD);
-    painter.rect_filled(rect.shrink(8.0), 4.0, DARK_WOOD);
-    // Grain on the frame, and lashings at its corners.
-    for (i, y) in [rect.top() + 4.0, rect.bottom() - 4.0]
-        .into_iter()
-        .enumerate()
-    {
-        for j in 0..7 {
-            let x = rect.left() + 22.0 + 84.0 * j as f32 + 17.0 * i as f32;
-            let grain = Stroke::new(1.2, Color32::from_rgb(98, 70, 46));
-            let end = (x + 58.0).min(rect.right() - 18.0);
-            painter.line_segment([pos2(x, y), pos2(end, y + 0.6)], grain);
-        }
-    }
+    painter.rect_filled(rect.expand(4.0), 7.0, Color32::from_black_alpha(130));
+    skin::fill(painter, rect, 5.0, Skin::Wood, skin::toned(WOOD));
+    skin::bevel(painter, rect, 1.0);
+    skin::fill(
+        painter,
+        rect.shrink(8.0),
+        3.0,
+        Skin::Wood,
+        skin::toned(DARK_WOOD),
+    );
+    // Lashings at its corners.
     let rope = Color32::from_rgb(150, 116, 74);
     for corner in [
         rect.left_top(),
@@ -877,7 +1038,7 @@ fn slot(pen: &Pen, center: Pos2, number: usize, lit: bool, icon: Icon, fade: f32
     } else {
         Color32::from_rgb(54, 42, 32)
     };
-    painter.rect_filled(rect, 6.0, back);
+    skin::fill(painter, rect, 5.0, Skin::Leather, skin::toned(back));
     let edge = if lit {
         Stroke::new(3.0, Color32::from_rgb(255, 208, 96))
     } else {
@@ -937,8 +1098,8 @@ fn hotbar(pen: &Pen, state: &GameState) {
         }
     }
     let text = pen.lang.pick(
-        "[B] สร้าง  •  [I] คราฟต์  •  [E] ใช้  •  [1-6] หยิบของ",
-        "[B] Build  •  [I] Inventory  •  [E] Interact  •  [1-6] Hotbar",
+        "[B] สร้าง  •  [I] คราฟต์  •  [E] ใช้  •  [1-8] หยิบของ  •  [J] บันทึก",
+        "[B] Build  •  [I] Inventory  •  [E] Interact  •  [1-8] Hotbar  •  [J] Journal",
     );
     keys(pen, rect, text);
     // Bolts for the crossbow.
@@ -960,10 +1121,10 @@ fn build_menu(pen: &Pen, game: &GameView, ghost: &Ghost) {
     let state = game.session.state();
     let all = BuildingKind::ALL;
     let index = all.iter().position(|kind| *kind == ghost.kind).unwrap_or(0);
-    let row = index / 6;
+    let row = index / ROW;
     let (centers, rect) = frame(pen);
     for (i, center) in centers.into_iter().enumerate() {
-        let Some(kind) = all.get(row * 6 + i).copied() else {
+        let Some(kind) = all.get(row * ROW + i).copied() else {
             break;
         };
         let spec = kind.spec();
@@ -980,7 +1141,7 @@ fn build_menu(pen: &Pen, game: &GameView, ghost: &Ghost) {
             fade,
         );
     }
-    let pages = all.len().div_ceil(6);
+    let pages = all.len().div_ceil(ROW);
     for i in 0..pages {
         let x = rect.center().x + (i as f32 - (pages - 1) as f32 / 2.0) * 16.0;
         let color = if i == row {
@@ -1053,6 +1214,13 @@ fn prompt(pen: &Pen, game: &GameView) {
                 &[] as Cost,
             )
         }
+        Action::Interact(Interaction::Use(handle)) => {
+            let cost: Cost = match handle {
+                sim::Handle::Hoist => config::HOIST_COST,
+                _ => &[],
+            };
+            (format!("[E] {}", lang.handle(handle, state)), cost)
+        }
         Action::Interact(Interaction::Ship(work)) => {
             let cost: Cost = match work {
                 ShipWork::Repair => config::SHIP_REPAIR_COST,
@@ -1062,8 +1230,9 @@ fn prompt(pen: &Pen, game: &GameView) {
             (format!("[E] {}", lang.ship_work(work)), cost)
         }
         Action::Interact(Interaction::PartsMissing) => {
-            let text = "Parts are missing. Defeat the bosses to get them";
-            let text = lang.pick("เรือยังขาดชิ้นส่วน เอาชนะบอสเพื่อหามา", text);
+            let text =
+                "Parts are missing. They were dragged off to the forest, the cave and the ruins";
+            let text = lang.pick("เรือยังขาดชิ้นส่วน มันถูกลากไปซ่อนในป่า ถ้ำ และวิหาร", text);
             (text.to_string(), &[] as Cost)
         }
         Action::Repair(_, kind) => {
@@ -1162,6 +1331,8 @@ fn messages(pen: &Pen, feed: &Feed) {
             | GameEvent::ToolBroke(_)
             | GameEvent::StormStarted
             | GameEvent::AlarmRaised { .. }
+            | GameEvent::Ailing(_)
+            | GameEvent::PuzzleFailed(_)
             | GameEvent::WaveStarted { .. } => BAD,
             GameEvent::BossDefeated(_)
             | GameEvent::ShipPartInstalled(_)

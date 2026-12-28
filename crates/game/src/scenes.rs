@@ -5,8 +5,8 @@ use std::f32::consts::FRAC_PI_8;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
     BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy, EnemyKind,
-    EnemyTarget, GameState, Gear, GridCell, Loot, ResourceKind, RunState, ShipPart, SupplyKind,
-    ToolKind, ToolTier, config,
+    EnemyTarget, Flare, GameState, Gear, GridCell, Loot, Phantom, Puzzle, ResourceKind, Rockfall,
+    RunState, ShipPart, SupplyKind, ToolKind, ToolTier, Zone, config,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
@@ -35,10 +35,26 @@ pub enum Scene {
     Beach,
     /// All workplaces and everything else that a camp can have.
     Workshop,
+    /// The hold of the wreck, with its warden on the way.
+    Wreck,
+    /// The lock of the hold.
+    Dials,
+    /// The flooded cave.
+    Cave,
+    /// The temple hall with its lord.
+    Temple,
+    /// Running from the falling temple.
+    Collapse,
+    /// The ways in, from outside.
+    WreckDoor,
+    CaveDoor,
+    TempleDoor,
+    /// Hungry, cold, wounded and out of one's mind.
+    Dread,
 }
 
 impl Scene {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 21] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -51,6 +67,15 @@ impl Scene {
         Self::Drowning,
         Self::Beach,
         Self::Workshop,
+        Self::Wreck,
+        Self::Dials,
+        Self::Cave,
+        Self::Temple,
+        Self::Collapse,
+        Self::WreckDoor,
+        Self::CaveDoor,
+        Self::TempleDoor,
+        Self::Dread,
     ];
 
     pub fn name(self) -> &'static str {
@@ -67,6 +92,15 @@ impl Scene {
             Self::Drowning => "drowning",
             Self::Beach => "beach",
             Self::Workshop => "workshop",
+            Self::Wreck => "wreck",
+            Self::Dials => "dials",
+            Self::Cave => "cave",
+            Self::Temple => "temple",
+            Self::Collapse => "collapse",
+            Self::WreckDoor => "wreck-door",
+            Self::CaveDoor => "cave-door",
+            Self::TempleDoor => "temple-door",
+            Self::Dread => "dread",
         }
     }
 }
@@ -87,6 +121,63 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 state.player.inventory.resources.clear();
             }
             Scene::Workshop => workshop(state, look, map),
+            Scene::Wreck => {
+                inside(state, look, Zone::Forest, (18.0, 11.5), (19.5, 16.0));
+                lair_boss(state, 0, (19.6, 14.4), BossState::Chase);
+            }
+            Scene::Dials => {
+                inside(state, look, Zone::Forest, (17.3, 18.95), (17.2, 17.0));
+                state.lairs[0].puzzle = Puzzle::Dials { set: [2, 4, 1] };
+                look.pitch = -0.08;
+            }
+            Scene::Cave => {
+                inside(state, look, Zone::TidalCave, (12.0, 9.4), (16.0, 14.0));
+                lair_boss(state, 1, (15.0, 13.2), BossState::Chase);
+            }
+            Scene::Temple => {
+                inside(state, look, Zone::Ruins, (12.0, 15.6), (12.0, 22.0));
+                lair_boss(state, 2, (12.6, 18.8), telegraph(BossAttack::Slam, 10));
+            }
+            Scene::Collapse => {
+                inside(state, look, Zone::Ruins, (12.0, 14.0), (12.0, 4.0));
+                state.lairs[2].puzzle = Puzzle::Collapsing {
+                    ticks_left: config::seconds(31),
+                };
+                let at = state.player.position;
+                for (x, z, ticks_left) in [(1.5, -4.0, 20), (-1.8, -6.5, 34), (0.4, -9.0, 60)] {
+                    let at = at + Vec3::new(x, 0.0, z);
+                    state.rocks.push(Rockfall { at, ticks_left });
+                }
+                lair_boss(state, 2, (12.0, 17.5), BossState::Chase);
+            }
+            Scene::WreckDoor => door(state, look, map, 0),
+            Scene::CaveDoor => door(state, look, map, 1),
+            Scene::TempleDoor => door(state, look, map, 2),
+            Scene::Dread => {
+                inside(state, look, Zone::Forest, (12.0, 1.9), (3.0, 1.9));
+                inside(state, look, Zone::Forest, (21.0, 11.0), (21.0, 2.0));
+                state.player.light = None;
+                state.player.hp = 31.0;
+                let vitals = &mut state.player.vitals;
+                vitals.hunger = 9.0;
+                vitals.thirst = 14.0;
+                vitals.warmth = 12.0;
+                vitals.sanity = 11.0;
+                vitals
+                    .ailments
+                    .insert(sim::Ailment::Bleeding, config::seconds(20));
+                let at = state.player.position - Vec3::Z * 6.0;
+                state.phantom = Some(Phantom {
+                    position: at,
+                    ticks_left: 100,
+                });
+                let at = state.player.position + Vec3::new(1.2, 0.05, -2.8);
+                state.flares.push(Flare {
+                    position: at,
+                    velocity: Vec3::ZERO,
+                    ticks_left: config::FLARE_TICKS,
+                });
+            }
             Scene::Build | Scene::BuildBlocked => {
                 let facing = near_ship(state, look, map);
                 look.pitch = -0.42;
@@ -149,6 +240,47 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
     if matches!(scene, Scene::Build | Scene::BuildBlocked) {
         session.key(KeyCode::KeyB, true, true);
     }
+}
+
+/// Puts the player into a lair, at a place given in tiles, with a view of another one.
+fn inside(
+    state: &mut GameState,
+    look: &mut Camera,
+    zone: Zone,
+    at: (f32, f32),
+    towards: (f32, f32),
+) {
+    let Some(plan) = sim::plan(zone) else { return };
+    let place = |(x, z): (f32, f32)| {
+        let at = plan.origin() + Vec2::new(x, z) * sim::TILE;
+        Vec3::new(at.x, plan.floor_at(at), at.y)
+    };
+    for lair in &mut state.lairs {
+        lair.open = true;
+    }
+    state.player.position = place(at);
+    state.player.grounded = true;
+    state.player.light = Some(ToolKind::Torch);
+    *look = Camera::facing(state.player.position, place(towards));
+    look.pitch = -0.05;
+}
+
+fn lair_boss(state: &mut GameState, index: usize, at: (f32, f32), doing: BossState) {
+    let zone = state.bosses[index].kind.zone();
+    let Some(plan) = sim::plan(zone) else { return };
+    let at = plan.origin() + Vec2::new(at.0, at.1) * sim::TILE;
+    let boss = &mut state.bosses[index];
+    boss.position = Vec3::new(at.x, plan.floor_at(at), at.y);
+    boss.facing = (state.player.position.xz() - at).normalize_or(Vec2::X);
+    boss.state = doing;
+}
+
+fn door(state: &mut GameState, look: &mut Camera, map: &Heightmap, index: usize) {
+    let to = state.lairs[index].entrance.xz();
+    let way = (state.shipyard.position.xz() - to).normalize_or(Vec2::X);
+    let from = to + Vec2::from_angle(0.35).rotate(way) * 8.5;
+    stand(state, look, map, from, to);
+    look.pitch += 0.12;
 }
 
 fn telegraph(attack: BossAttack, ticks_left: u32) -> BossState {

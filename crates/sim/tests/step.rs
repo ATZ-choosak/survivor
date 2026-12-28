@@ -33,6 +33,7 @@ const FORWARD: PlayerInput = PlayerInput {
     dodge: false,
     attack: false,
     interact: false,
+    hold_breath: false,
     command: None,
 };
 const INTERACT: PlayerInput = PlayerInput {
@@ -226,6 +227,7 @@ fn day_and_night_change_on_the_exact_tick() {
     for _ in 1..NIGHT_TICKS {
         // The wave is not the subject here.
         state.enemies.clear();
+        state.player.vitals = Vitals::default();
         assert!(run(&mut state, idle, &FLAT, 1).is_empty());
     }
     assert_eq!(

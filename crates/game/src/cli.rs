@@ -24,11 +24,12 @@ files:
                           the sun sets at 18
   --quality NAME        auto, low, medium, high (default) or ultra
   --scene NAME          set up a situation: beach, workshop, enemies, build, build-blocked, pickups, swipe,
-                          charge, slam, stagger, departure or drowning
+                          charge, slam, stagger, departure, drowning, wreck, dials, cave, temple,
+                          collapse, wreck-door, cave-door, temple-door or dread
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,
-                          craft, pause, dead or escaped";
+                          craft, pause, dead, escaped, intro or note";
 
 /// The UI to draw over a capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,9 @@ pub enum StillScreen {
     Pause,
     Dead,
     Escaped,
+    Intro,
+    /// A page of the journal.
+    Note,
 }
 
 impl StillScreen {
@@ -56,6 +60,8 @@ impl StillScreen {
             "pause" => Self::Pause,
             "dead" => Self::Dead,
             "escaped" => Self::Escaped,
+            "intro" => Self::Intro,
+            "note" => Self::Note,
             _ => return None,
         })
     }

@@ -6,9 +6,7 @@ use glam::{Quat, Vec3};
 use sim::{PlayerAction, ToolKind, ToolTier, config};
 
 use super::*;
-
-const SKIN: Vec3 = v(0.52, 0.29, 0.175);
-const SLEEVE: Vec3 = v(0.20, 0.16, 0.10);
+use crate::figures::Model;
 
 impl Shapes {
     pub(super) fn hands(&mut self, camera: &Camera, session: &Session, time: f32) {
@@ -31,6 +29,14 @@ impl Shapes {
         let speed = player.velocity.with_y(0.0).length() / config::WALK_SPEED;
         let sway = v((time * 5.0).sin() * 0.010, (time * 10.0).sin() * 0.009, 0.0) * speed.min(1.6)
             + Vec3::Y * 0.004 * (time * 1.7).sin();
+        // Cold and fear shake them, each direction at its own pace.
+        let tremble = player.vitals.tremble() * 0.006;
+        let shaking = v(
+            (time * 61.0).sin() + (time * 37.0).sin(),
+            (time * 53.0).sin() + (time * 41.0).cos(),
+            0.0,
+        );
+        let sway = sway + shaking * tremble;
         let view = Pose {
             origin: camera.position,
             turn: Quat::from_rotation_y(-camera.yaw) * Quat::from_rotation_x(camera.pitch),
@@ -78,7 +84,7 @@ impl Shapes {
             ),
         };
         let right = view.joint(grip + sway, lean);
-        self.hand(&right, 1.0);
+        self.hand(&right, Model::RightHand);
         if let Some(tool) = held {
             tool_blocks(tool, tier, wear, &right, &mut |block| {
                 self.marks.push(block)
@@ -89,7 +95,7 @@ impl Shapes {
             let turn = Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(-0.10);
             let place = v(-0.36, -0.30, -0.70) + sway * v(-1.0, 1.0, 1.0);
             let left = view.joint(place, turn);
-            self.hand(&left, -1.0);
+            self.hand(&left, Model::LeftHand);
             tool_blocks(light, ToolTier::Wood, 0.0, &left, &mut |block| {
                 self.marks.push(block);
             });
@@ -101,67 +107,16 @@ impl Shapes {
             self.fire(top, 0.26, color, time);
             // A little in front, so that the hands do not drown in it.
             let lamp = view.origin + view.turn * v(-0.4, 0.45, -1.5);
-            self.lamp(lamp, 1.15, 15.0, color, time);
+            self.lamp(lamp, 1.35, 17.0, color, time);
         } else if held == Some(ToolKind::Crossbow) {
             let left = right.joint(v(-0.02, 0.0, -0.34), Quat::from_rotation_x(-1.2));
-            self.hand(&left, -1.0);
+            self.hand(&left, Model::LeftHand);
         }
     }
 
-    /// A hand around a handle that runs along +Y through the middle; `side` is 1 for the right.
-    fn hand(&mut self, pose: &Pose, side: f32) {
-        let marks = &mut self.marks;
-        let m = |x: f32, y: f32, z: f32| v(x * side, y, z);
-        let mut round = |at: Vec3, size: Vec3, shade: f32| {
-            let block = pose.block(at, size, SKIN * shade);
-            marks.push(block.shaped(Shape::Ball).of(Material::Skin));
-        };
-        // Back of the hand and the ball of the thumb.
-        round(m(0.040, -0.002, 0.012), v(0.052, 0.112, 0.085), 1.0);
-        round(m(0.020, -0.022, 0.036), v(0.056, 0.085, 0.050), 1.03);
-        // Fingers go around the handle from behind it.
-        for i in 0..4 {
-            let y = 0.042 - 0.0275 * i as f32;
-            let long = [0.98, 1.05, 1.0, 0.86][i];
-            let joints = [
-                m(0.046, y, -0.022),
-                m(0.014, y - 0.002, -0.046 * long),
-                m(-0.026, y - 0.004, -0.034 * long),
-                m(-0.038, y - 0.006, 0.004),
-            ];
-            for (j, pair) in joints.windows(2).enumerate() {
-                let thick = 0.0275 - 0.002 * j as f32;
-                let bone = pose.bar(pair[0], pair[1], thick, SKIN);
-                marks.push(bone.of(Material::Skin));
-                let knuckle = pose.block(pair[1], Vec3::splat(thick * 1.04), SKIN * 0.97);
-                marks.push(knuckle.shaped(Shape::Ball).of(Material::Skin));
-            }
-        }
-        // The thumb lies across the front.
-        let thumb = [
-            m(0.030, 0.012, 0.045),
-            m(0.002, 0.042, 0.043),
-            m(-0.026, 0.056, 0.030),
-        ];
-        for pair in thumb.windows(2) {
-            marks.push(
-                pose.bar(pair[0], pair[1], 0.031, SKIN * 1.04)
-                    .of(Material::Skin),
-            );
-            let knuckle = pose.block(pair[1], Vec3::splat(0.031), SKIN * 1.04);
-            marks.push(knuckle.shaped(Shape::Ball).of(Material::Skin));
-        }
-        let nail = pose.block(m(-0.031, 0.060, 0.044), v(0.016, 0.014, 0.008), SKIN * 1.35);
-        marks.push(nail.shaped(Shape::Ball));
-        // Wrist and forearm, down to a rolled-up sleeve.
-        let wrist = m(0.048, -0.045, 0.045);
-        let elbow = m(0.170, -0.300, 0.300);
-        let arm = pose.bar(elbow, wrist, 0.094, SKIN * 0.98);
-        marks.push(arm.shaped(Shape::Taper).of(Material::Skin));
-        let knob = pose.block(wrist, Vec3::splat(0.060), SKIN);
-        marks.push(knob.shaped(Shape::Ball).of(Material::Skin));
-        let cuff = wrist.lerp(elbow, 0.62);
-        marks.push(pose.bar(cuff, elbow, 0.115, SLEEVE).cloth());
+    /// A hand around a handle that runs along +Y through the origin of the pose.
+    fn hand(&mut self, pose: &Pose, model: Model) {
+        self.figures.rigid(model, pose.origin, pose.turn);
     }
 }
 

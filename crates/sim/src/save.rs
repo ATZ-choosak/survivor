@@ -8,7 +8,9 @@ use glam::Vec3;
 
 use crate::{
     config,
-    model::{Boss, BossState, Condition, GameState, PlayerAction, RunState, Weather},
+    model::{
+        Boss, BossState, Condition, GameState, Lair, PlayerAction, Puzzle, RunState, Weather, Zone,
+    },
 };
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
@@ -101,6 +103,13 @@ fn boss_fits(boss: &Boss) -> bool {
     let state_fits = match boss.state {
         BossState::Patrol { waypoint } => waypoint.distance(boss.home) <= 1_000.0 && boss.hp > 0.0,
         BossState::Chase => boss.hp > 0.0,
+        BossState::Stalk { ticks_left } => ticks_left <= config::STALK_TICKS && boss.hp > 0.0,
+        BossState::Search { at, ticks_left } => {
+            at.abs().max_element() <= 100_000.0
+                && ticks_left <= config::SEARCH_TICKS
+                && boss.hp > 0.0
+        }
+        BossState::Flee { ticks_left } => ticks_left <= config::FLEE_TICKS && boss.hp > 0.0,
         BossState::Telegraph { attack, ticks_left } => {
             ticks_left <= attack.spec().telegraph_ticks && boss.hp > 0.0
         }
@@ -115,6 +124,17 @@ fn boss_fits(boss: &Boss) -> bool {
     state_fits
         && (0.0..=boss.kind.spec().max_hp).contains(&boss.hp)
         && (boss.facing.length() - 1.0).abs() < 1e-3
+}
+
+fn lair_fits(lair: &Lair) -> bool {
+    match lair.puzzle {
+        Puzzle::Dials { set } => set.iter().all(|n| (1..=config::DIAL_MAX).contains(n)),
+        Puzzle::Valves { turned } => turned < 3,
+        Puzzle::Hoisting { ticks_left } => ticks_left <= config::HOIST_TICKS,
+        Puzzle::Draining { ticks_left } => ticks_left <= config::DRAIN_TICKS,
+        Puzzle::Collapsing { ticks_left } => ticks_left <= config::COLLAPSE_TICKS,
+        Puzzle::Hoist | Puzzle::Switches { .. } | Puzzle::Unsealed | Puzzle::Solved => true,
+    }
 }
 
 /// Rejects corrupt values that would later overflow a counter or escape the world.
@@ -151,12 +171,29 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         Weather::AcidRain { ticks_left } => ticks_left <= config::STORM_TICKS,
     };
     let inventory = &player.inventory;
+    let vitals = &player.vitals;
+    let vital = |value: f32| (0.0..=config::VITAL_MAX).contains(&value);
+    let vitals_fit = [vitals.hunger, vitals.thirst, vitals.warmth, vitals.sanity]
+        .into_iter()
+        .all(vital)
+        && (vitals.ailments.iter()).all(|(ailment, left)| *left <= ailment.ticks());
+    // Each of these counts down to 0 and is then gone.
+    let counting = |left: u32, most: u32| (1..=most).contains(&left);
+    let below_fits = (state.lairs.is_empty() || state.lairs.len() == Zone::LAIRS.len())
+        && (state.lairs.iter().zip(Zone::LAIRS)).all(|(l, zone)| l.zone == zone && lair_fits(l))
+        && (state.flares.iter()).all(|f| counting(f.ticks_left, config::FLARE_TICKS))
+        && (state.rocks.iter()).all(|r| counting(r.ticks_left, config::ROCKFALL_TICKS))
+        && (state.phantom.iter()).all(|p| counting(p.ticks_left, config::PHANTOM_TICKS));
     let hp_fits = |hp: f32, max: f32| hp > 0.0 && hp <= max;
     let positions = [player.position, player.velocity, state.shipyard.position]
         .into_iter()
         .chain(state.pickups.iter().map(|p| p.position))
         .chain(state.enemies.iter().map(|e| e.position))
         .chain(state.nodes.iter().map(|n| n.position))
+        .chain(state.lairs.iter().map(|l| l.entrance))
+        .chain(state.flares.iter().flat_map(|f| [f.position, f.velocity]))
+        .chain(state.rocks.iter().map(|r| r.at))
+        .chain(state.phantom.iter().map(|p| p.position))
         .chain(state.bosses.iter().flat_map(|b| [b.position, b.home]));
 
     let checks = [
@@ -225,6 +262,8 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         ),
         (state.bosses.iter().all(boss_fits), "boss"),
         (run_fits, "departure"),
+        (vitals_fit, "vital sign"),
+        (below_fits, "lair"),
         (
             (0.0..=config::SHIP_MAX_HP).contains(&state.shipyard.hp),
             "ship hp",

@@ -18,8 +18,13 @@ struct VertexOutput {
     // On the surface in metres, with x along the grain; w is different for every block.
     @location(3) local: vec4<f32>,
     @location(4) shade: f32,
-    // Material, wear and glow.
-    @location(5) @interpolate(flat) look: vec3<f32>,
+    // Material, wear, glow, and metres that the texture covers.
+    @location(5) @interpolate(flat) look: vec4<f32>,
+    @location(6) @interpolate(flat) rotation: vec4<f32>,
+    // The normal in the same directions as `local`.
+    @location(7) local_normal: vec3<f32>,
+    // Which direction was exchanged with x by `grain_first`: y or z.
+    @location(8) @interpolate(flat) turned: vec2<f32>,
 }
 
 const KINDS = 32.0;
@@ -28,14 +33,25 @@ const STONE = 2;
 const METAL = 3;
 const CLOTH = 4;
 const ROPE = 5;
-const SKIN = 6;
-const HIDE = 7;
-const FLAME = 8;
-const HALO = 9;
+const HIDE = 6;
+const FLAME = 7;
+const HALO = 8;
+const WATER = 9;
 
 fn rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     let t = 2.0 * cross(q.xyz, v);
     return v + q.w * t + cross(q.xyz, t);
+}
+
+// Turns the longest side to x. Doing it twice changes nothing.
+fn grain_first(v: vec3<f32>, size: vec3<f32>) -> vec3<f32> {
+    if size.y > size.x && size.y > size.z {
+        return v.yxz;
+    }
+    if size.z >= size.x {
+        return v.zyx;
+    }
+    return v;
 }
 
 @vertex
@@ -60,12 +76,7 @@ fn vs_main(in: Vertex) -> VertexOutput {
     } else {
         out.world = in.center.xyz + rotate(in.rotation, at);
         // The grain runs along the longest side.
-        var along = at;
-        if size.y > size.x && size.y > size.z {
-            along = at.yxz;
-        } else if size.z >= size.x {
-            along = at.zyx;
-        }
+        let along = grain_first(at, size);
         let own = fract(dot(in.center.xyz, vec3<f32>(3.17, 5.31, 7.73)));
         // Things in the hands move with the camera, so their place says nothing about them.
         let held = f32(distance(in.center.xyz, globals.camera.xyz) < 1.6);
@@ -75,84 +86,75 @@ fn vs_main(in: Vertex) -> VertexOutput {
     out.normal = rotate(in.rotation, normalize(in.normal.xyz / max(size, vec3<f32>(1e-4))));
     out.color = vec4<f32>(in.color.rgb, in.half_size.w);
     out.shade = in.shade.r;
-    out.look = vec3<f32>(f32(material), fract(kind) * 2.0, in.center.w);
+    // Small things show small patterns.
+    let largest = max(size.x, max(size.y, size.z));
+    var cover = clamp(largest * 0.9, 0.16, 1.1);
+    if material == ROPE {
+        cover = clamp(min(size.x, min(size.y, size.z)) * 7.0, 0.03, 0.5);
+    }
+    out.look = vec4<f32>(f32(material), fract(kind) * 2.0, in.center.w, cover);
+    out.rotation = in.rotation;
+    out.turned = abs(grain_first(vec3<f32>(1.0, 0.0, 0.0), size).yz);
+    out.local_normal = grain_first(normalize(in.normal.xyz / max(size, vec3<f32>(1e-4))), size);
     return out;
 }
 
 struct Surface {
     color: vec3<f32>,
-    // Bends the normal, along the grain and across it.
-    shine: f32,
+    rough: f32,
+    metal: f32,
+    // In the directions of `local`.
+    normal: vec3<f32>,
 }
 
-fn surface(material: i32, base: vec3<f32>, local: vec4<f32>, wear: f32) -> Surface {
-    let p = local.xyz + local.w * 13.7;
+fn surface(material: i32, base: vec3<f32>, in: VertexOutput, dx: vec3<f32>, dy: vec3<f32>) -> Surface {
+    // Every block shows another part of the texture.
+    let p = in.local.xyz / in.look.w + in.local.w * vec3<f32>(13.7, 5.3, 8.9);
+    let n = normalize(in.local_normal);
+    let wear = in.look.y;
+    let own = 0.82 + 0.36 * in.local.w;
+    let d = in.local.xyz + in.local.w * 13.7;
     switch material {
         case WOOD: {
-            // Long fibres, a few knots, and a different shade for every piece.
-            let fibre = noise3(p * vec3<f32>(2.2, 46.0, 46.0));
-            let rings = noise3(p * vec3<f32>(0.9, 13.0, 13.0));
-            let spots = noise3(p * vec3<f32>(4.0, 9.0, 9.0));
-            var color = base * (0.55 + 0.45 * fibre + 0.40 * rings) * (0.82 + 0.36 * local.w);
-            color = mix(color, base * 0.35, smoothstep(0.78, 0.92, spots) * 0.8);
-            // Cracks.
-            color *= 1.0 - 0.6 * smoothstep(0.80, 0.90, noise3(p * vec3<f32>(1.3, 30.0, 30.0) + 7.0));
+            let wood = detail(PLANK_LAYER, p, n, dx, dy, 1.0);
             // Weathered or charred.
-            let char = smoothstep(1.05 - wear, 1.25 - wear, noise3(p * 7.0) + 0.25);
-            return Surface(mix(color, vec3<f32>(0.018, 0.015, 0.013), char * 0.9), 0.05);
+            let char = smoothstep(1.05 - wear, 1.25 - wear, noise3(d * 7.0) + 0.25);
+            let color = mix(base * wood.tint * own, vec3<f32>(0.018, 0.015, 0.013), char * 0.9);
+            return Surface(color, wood.rough, 0.0, wood.normal);
         }
         case STONE: {
-            let big = noise3(p * 6.0);
-            let fine = noise3(p * 31.0);
-            var color = base * (0.62 + 0.45 * big + 0.35 * fine);
+            let small = in.look.w < 0.3;
+            let stone = detail(select(ROCK_LAYER, CHIPPED_LAYER, small), p, n, dx, dy, 1.0);
             // Chips show the fresh stone inside.
-            let chip = smoothstep(1.0 - 0.45 * wear, 1.03 - 0.45 * wear, noise3(p * 24.0 + 3.0) + 0.12);
-            color = mix(color, base * 1.7, chip);
-            return Surface(color, 0.06);
+            let chip = smoothstep(1.0 - 0.45 * wear, 1.03 - 0.45 * wear, noise3(d * 24.0 + 3.0) + 0.12);
+            let color = mix(base * stone.tint * own, base * 1.7, chip);
+            return Surface(color, stone.rough, 0.0, stone.normal);
         }
         case METAL: {
-            let brushed = noise3(p * vec3<f32>(9.0, 90.0, 90.0));
-            var color = base * (0.80 + 0.35 * brushed);
-            let rust = smoothstep(0.92 - 0.75 * wear, 1.10 - 0.70 * wear, noise3(p * 13.0) * 0.6 + noise3(p * 37.0) * 0.4 + 0.2);
-            let red = mix(vec3<f32>(0.16, 0.055, 0.02), vec3<f32>(0.38, 0.15, 0.05), noise3(p * 50.0));
-            color = mix(color, red, rust);
-            return Surface(color, 0.9 * (1.0 - rust));
+            let metal = detail(METAL_LAYER, p, n, dx, dy, 1.0);
+            let worn = smoothstep(0.92 - 0.75 * wear, 1.10 - 0.70 * wear, noise3(d * 13.0) * 0.6 + noise3(d * 37.0) * 0.4 + 0.2);
+            let rust = max(worn, smoothstep(0.55, 0.80, metal.rough) * 0.8);
+            let red = mix(vec3<f32>(0.16, 0.055, 0.02), vec3<f32>(0.38, 0.15, 0.05), noise3(d * 50.0));
+            let color = mix(base * metal.tint * 1.35, red, rust);
+            return Surface(color, mix(metal.rough, 0.9, rust), 0.85 * (1.0 - rust), metal.normal);
         }
         case CLOTH: {
-            let weave = sin(p.x * 420.0) * sin((p.y + p.z) * 420.0);
-            let stains = noise3(p * 3.0) * 0.6 + noise3(p * 11.0) * 0.4;
-            var color = base * (0.72 + 0.45 * stains) * (1.0 + 0.10 * weave * fade_detail(400.0));
-            color = mix(color, color * 0.3, wear * noise3(p * 19.0));
-            return Surface(color, 0.02);
+            let cloth = detail(CLOTH_LAYER, p, n, dx, dy, 1.0);
+            let color = base * cloth.tint;
+            return Surface(mix(color, color * 0.3, wear * noise3(d * 19.0)), cloth.rough, 0.0, cloth.normal);
         }
         case ROPE: {
-            // Twisted strands.
-            let strand = 0.5 + 0.5 * sin(p.x * 260.0 + atan2(p.y, p.z) * 2.0 + (p.y + p.z) * 180.0);
-            return Surface(base * (0.55 + 0.6 * mix(0.5, strand, fade_detail(260.0)) + 0.2 * noise3(p * 60.0)), 0.03);
-        }
-        case SKIN: {
-            let blotch = noise3(p * 26.0);
-            let pores = noise3(p * 330.0);
-            var color = base * (0.86 + 0.16 * blotch + 0.14 * pores);
-            // Redder where it is thin.
-            color.r *= 1.0 + 0.10 * noise3(p * 14.0 + 5.0);
-            return Surface(color, 0.18);
+            let rope = detail(ROPE_LAYER, p, n, dx, dy, 1.0);
+            return Surface(base * rope.tint, rope.rough, 0.0, rope.normal);
         }
         case HIDE: {
-            let folds = abs(noise3(p * vec3<f32>(7.0, 12.0, 12.0)) - 0.5) * 2.0;
-            let warts = smoothstep(0.62, 0.80, noise3(p * 27.0));
-            return Surface(base * (0.45 + 0.75 * folds + 0.55 * warts), 0.35);
+            let hide = detail(HIDE_LAYER, p, n, dx, dy, 1.0);
+            return Surface(base * hide.tint, hide.rough, 0.0, hide.normal);
         }
         default: {
-            return Surface(base, 0.04);
+            return Surface(base, 0.6, 0.0, n);
         }
     }
-}
-
-// Below 1 where details of this many waves per metre are smaller than a pixel.
-var<private> pixel_size: f32;
-fn fade_detail(frequency: f32) -> f32 {
-    return clamp(1.6 - pixel_size * frequency * 0.7, 0.0, 1.0);
 }
 
 fn flame(at: vec2<f32>, seed: f32, tint: vec3<f32>) -> vec4<f32> {
@@ -178,9 +180,30 @@ fn flame(at: vec2<f32>, seed: f32, tint: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(color * strength, strength * 0.55);
 }
 
+// Still water in the dark, which shows lamps and hides what lies deep.
+fn pool(in: VertexOutput, up: vec3<f32>) -> vec4<f32> {
+    let time = globals.camera.w;
+    let at = in.world * 1.6;
+    let near = 1.0 - smoothstep(6.0, 30.0, distance(in.world, globals.camera.xyz));
+    let ripples = vec3<f32>(
+        noise3(at + vec3<f32>(time * 0.35, time * 0.4, 0.0)) - 0.5,
+        0.0,
+        noise3(at + vec3<f32>(40.0, time * 0.45, time * 0.3)) - 0.5,
+    ) + 0.5 * vec3<f32>(noise3(at * 3.1 + time * 0.6) - 0.5, 0.0, noise3(at * 3.3 - time * 0.5) - 0.5);
+    let normal = normalize(up + ripples * 0.22 * near);
+    let view = normalize(globals.camera.xyz - in.world);
+    let mirror = 0.04 + 0.96 * pow(1.0 - max(dot(normal, view), 0.0), 5.0);
+    let alpha = clamp(in.color.a + mirror * 0.4, 0.0, 0.96);
+    let lamps = lamp_light_and_shine(in.world, normal, view, 0.16);
+    let color = in.color.rgb * (lamps.light + ambient(normal)) * alpha + lamps.shine * 0.05
+        + ambient(reflect(-view, normal)) * mirror;
+    return vec4<f32>(dithered(color, in.clip.xy), alpha);
+}
+
 @fragment
 fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    pixel_size = length(fwidth(in.world));
+    let dx = dpdx(in.local.xyz) / in.look.w;
+    let dy = dpdy(in.local.xyz) / in.look.w;
     let material = i32(in.look.x);
     if material == FLAME {
         let fire = flame(in.local.xy, in.local.w, in.color.rgb);
@@ -194,32 +217,28 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0)
         let night = 1.0 - clamp(globals.sky_light.b * 2.2, 0.0, 0.85);
         return vec4<f32>(in.color.rgb * (in.look.z * soft * night), 0.0);
     }
-    let normal = normalize(in.normal);
-    var look = Surface(in.color.rgb, 0.04);
+    let flat_normal = normalize(in.normal);
+    if material == WATER {
+        return pool(in, flat_normal);
+    }
+    var normal = flat_normal;
+    var look = Surface(in.color.rgb, 0.7, 0.0, flat_normal);
     let distance = distance(in.world, globals.camera.xyz);
-    if globals.lamps_used.w > 0.0 && distance < 45.0 {
-        look = surface(material, in.color.rgb, in.local, in.look.y);
-        look.color = mix(look.color, in.color.rgb, smoothstep(25.0, 45.0, distance));
+    if globals.lamps_used.w > 0.0 && distance < 60.0 {
+        look = surface(material, in.color.rgb, in, dx, dy);
+        look.color = mix(look.color, in.color.rgb, smoothstep(40.0, 60.0, distance));
+        // Only the change is turned, because the block may be longer in one direction.
+        let bend = look.normal - normalize(in.local_normal);
+        var offset = bend;
+        if in.turned.x > 0.5 {
+            offset = bend.yxz;
+        } else if in.turned.y > 0.5 {
+            offset = bend.zyx;
+        }
+        normal = normalize(flat_normal + rotate(in.rotation, offset));
     }
     let base = look.color * in.shade;
-
-    let to_light = globals.to_light.xyz;
-    let facing = max(dot(normal, to_light), 0.0);
-    var direct = 0.0;
-    if facing > 0.0 {
-        direct = facing * light_visibility(in.world, normal);
-    }
-    let view = normalize(globals.camera.xyz - in.world);
-    let halfway = normalize(view + to_light);
-    let shine = look.shine * pow(max(dot(normal, halfway), 0.0), 38.0) * direct * 1.6;
-    // Metal mirrors a little of the sky, everything else has a faint rim.
-    let rim = pow(1.0 - max(dot(normal, view), 0.0), 4.0) * (0.05 + 0.4 * look.shine);
-    let light = globals.light.rgb * direct + ambient(normal) + lamp_light(in.world, normal);
-    var color = base * (light + in.look.z) + globals.light.rgb * shine + globals.sky_light.rgb * rim * 0.6;
-    if material == SKIN {
-        // Light that went through the skin comes out red.
-        color += base * vec3<f32>(0.5, 0.12, 0.06) * (globals.light.rgb * 0.22 + lamp_light(in.world, view) * 0.25);
-    }
+    let color = lighting(in.world, normal, flat_normal, base, look.rough, look.metal) + base * in.look.z;
     // Premultiplied, which changes nothing for solid blocks.
     return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy) * in.color.a, in.color.a);
 }

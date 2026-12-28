@@ -143,7 +143,7 @@ pub const BRUTE_FIRST_DAY: u32 = 2;
 pub const BRUTE_EVERY: u32 = 4;
 /// Every morning, each kind of resource is filled up to this many pickups, of this amount each.
 /// Counted by kind, so that wood keeps coming even if nobody collects the rest.
-pub const FORAGE: [(ResourceKind, usize, u32); 8] = [
+pub const FORAGE: [(ResourceKind, usize, u32); 9] = [
     (ResourceKind::Wood, 26, 4),
     (ResourceKind::Fiber, 16, 3),
     (ResourceKind::Stone, 9, 4),
@@ -152,6 +152,7 @@ pub const FORAGE: [(ResourceKind, usize, u32); 8] = [
     (ResourceKind::Canvas, 5, 1),
     (ResourceKind::Resin, 10, 2),
     (ResourceKind::Coconut, 8, 1),
+    (ResourceKind::Herb, 8, 1),
 ];
 /// They appear between these distances from the ship.
 pub const FORAGE_MIN_DISTANCE: f32 = 10.0;
@@ -511,17 +512,6 @@ impl ToolKind {
     }
 }
 
-impl SupplyKind {
-    /// Hit points that using one restores, for those that can be used.
-    pub const fn heals(self) -> Option<f32> {
-        match self {
-            Self::Meal => Some(20.0),
-            Self::Bandage => Some(40.0),
-            Self::Bolt | Self::VenomBolt => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct CreatureSpec {
     pub max_hp: f32,
@@ -689,3 +679,158 @@ impl ToolTier {
         }
     }
 }
+
+// Body and mind.
+
+pub const VITAL_MAX: f32 = 100.0;
+/// Below this a vital sign has consequences.
+pub const VITAL_LOW: f32 = 25.0;
+/// Below this the mind sees things.
+pub const DREAD: f32 = 45.0;
+const fn over(minutes: f32) -> f32 {
+    VITAL_MAX / (minutes * 60.0)
+}
+/// All per second.
+pub const HUNGER_RATE: f32 = over(26.0);
+pub const THIRST_RATE: f32 = over(17.0);
+/// Factor on both while sprinting.
+pub const EXERTION: f32 = 1.6;
+pub const CHILL_RATE: f32 = over(4.0);
+/// With wet clothes.
+pub const SOAKED_RATE: f32 = over(1.2);
+pub const WARM_RATE: f32 = over(0.5);
+pub const DARK_RATE: f32 = over(4.0);
+/// With a boss close by, on top of the dark.
+pub const TERROR_RATE: f32 = over(2.5);
+pub const TERROR_RANGE: f32 = 12.0;
+pub const CALM_RATE: f32 = over(3.0);
+/// Share of the chill that a torch in the hand lets through.
+pub const TORCH_CHILL: f32 = 0.35;
+pub const STARVING_DAMAGE: f32 = 0.4;
+pub const FREEZING_DAMAGE: f32 = 0.6;
+/// Factor on the recovery of stamina with a low vital sign.
+pub const WEAK_FACTOR: f32 = 0.6;
+/// Every so many blows, one opens a wound or poisons.
+pub const BLEEDING_EVERY: u32 = 4;
+pub const POISON_EVERY: u32 = 5;
+pub const PHANTOM_TICKS: u32 = seconds(5);
+/// On average, a troubled mind sees something this often.
+pub const PHANTOM_EVERY: u32 = seconds(18);
+
+impl crate::model::Ailment {
+    pub const fn ticks(self) -> u32 {
+        match self {
+            Self::Bleeding => seconds(40),
+            Self::Poisoned => seconds(25),
+        }
+    }
+
+    /// Once per second.
+    pub const fn damage(self) -> f32 {
+        match self {
+            Self::Bleeding => 0.7,
+            Self::Poisoned => 0.9,
+        }
+    }
+}
+
+/// What using up a supply does.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Remedy {
+    pub hp: f32,
+    pub hunger: f32,
+    pub thirst: f32,
+    pub warmth: f32,
+    pub sanity: f32,
+    pub cures: Option<crate::model::Ailment>,
+}
+
+impl SupplyKind {
+    /// `None` for what is not eaten, drunk or applied.
+    pub const fn remedy(self) -> Option<Remedy> {
+        use crate::model::Ailment;
+        const NOTHING: Remedy = Remedy {
+            hp: 0.0,
+            hunger: 0.0,
+            thirst: 0.0,
+            warmth: 0.0,
+            sanity: 0.0,
+            cures: None,
+        };
+        match self {
+            Self::Meal => Some(Remedy {
+                hp: 20.0,
+                hunger: 50.0,
+                thirst: 5.0,
+                warmth: 15.0,
+                ..NOTHING
+            }),
+            Self::Bandage => Some(Remedy {
+                hp: 40.0,
+                cures: Some(Ailment::Bleeding),
+                ..NOTHING
+            }),
+            Self::Water => Some(Remedy {
+                thirst: 55.0,
+                ..NOTHING
+            }),
+            Self::Antidote => Some(Remedy {
+                hp: 10.0,
+                cures: Some(Ailment::Poisoned),
+                ..NOTHING
+            }),
+            Self::Tonic => Some(Remedy {
+                sanity: 70.0,
+                warmth: 20.0,
+                ..NOTHING
+            }),
+            Self::Bolt | Self::VenomBolt | Self::Flare => None,
+        }
+    }
+}
+
+// Flares, lairs and what lives in them.
+
+pub const FLARE_TICKS: u32 = seconds(25);
+pub const FLARE_SPEED: f32 = 11.0;
+pub const FLARE_LIGHT: f32 = 12.0;
+/// A boss that sees a flare this close runs.
+pub const DAZZLE_RANGE: f32 = 7.0;
+pub const FLEE_TICKS: u32 = seconds(9);
+pub const LAMP_RANGE: f32 = 6.0;
+
+/// Reach for doors, dials and pages.
+pub const HANDLE_RANGE: f32 = 2.4;
+pub const ENTRANCE_RANGE: f32 = 4.0;
+/// The mouth of the cave can be entered up to this sea level.
+pub const CAVE_TIDE: f32 = 0.5;
+pub const HOIST_COST: Cost = &[(ResourceKind::Rope, 1), (ResourceKind::Pulley, 1)];
+pub const HOIST_TICKS: u32 = seconds(12);
+pub const DRAIN_TICKS: u32 = seconds(35);
+pub const COLLAPSE_TICKS: u32 = seconds(70);
+/// The highest number on a dial. They start at 1.
+pub const DIAL_MAX: u8 = 6;
+/// The water that stands in the cave until it is drained, and how far it goes down.
+pub const CAVE_WATER: f32 = 0.7;
+pub const DRAINED_WATER: f32 = -1.6;
+pub const ROCKFALL_EVERY: u32 = seconds(1);
+pub const ROCKFALL_TICKS: u32 = 72;
+pub const ROCKFALL_RADIUS: f32 = 1.4;
+pub const ROCKFALL_DAMAGE: f32 = 14.0;
+/// Speed while carrying the engine.
+pub const HEAVY_FACTOR: f32 = 0.85;
+
+/// How far noises carry.
+pub const SPRINT_NOISE: f32 = 13.0;
+pub const WALK_NOISE: f32 = 4.0;
+pub const BLOW_NOISE: f32 = 16.0;
+pub const DEVICE_NOISE: f32 = 12.0;
+pub const LOUD_NOISE: f32 = 100.0;
+/// A boss sees a light in the dark from far, and anybody without one only up close.
+pub const LAIR_SIGHT_LIT: f32 = 15.0;
+pub const LAIR_SIGHT_DARK: f32 = 5.0;
+/// It hears breathing from here, unless the player holds their breath.
+pub const BREATHING_RANGE: f32 = 3.0;
+pub const STALK_TICKS: u32 = seconds(14);
+pub const STALK_DISTANCE: f32 = 9.0;
+pub const SEARCH_TICKS: u32 = seconds(8);

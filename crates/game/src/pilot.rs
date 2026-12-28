@@ -23,7 +23,13 @@ pub struct Pilot {
 impl Pilot {
     /// The input for the next tick.
     pub fn steer(&mut self, state: &GameState, map: &Heightmap) -> PlayerInput {
-        let mut input = self.decide(state, map);
+        let mut input = match state.below() {
+            Some(zone) => self.explore(state, zone),
+            None => self.decide(state, map),
+        };
+        if state.player.action == PlayerAction::Free || input.command.is_none() {
+            input.command = state.care().map(PlayerCommand::Use).or(input.command);
+        }
         let at = state.player.position;
         // A step at walking speed is 8 cm.
         let moved = at.distance(self.last_position) > 0.02;
@@ -62,16 +68,20 @@ impl Pilot {
                 ..self.walk(state, map, ship)
             };
         }
-        if let Some(enemy) = nearest_enemy(state, at, 12.0) {
+        if let Some(enemy) = nearest_enemy(state, at, 6.0) {
             return PlayerInput {
-                command: heal(state).or(hold(state, ToolKind::Spear)),
+                command: hold(state, ToolKind::Spear),
                 ..strike(state, enemy)
             };
         }
         let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
         let fighting = state.bosses.iter().find(|boss| {
             let engaged = match boss.state {
-                BossState::Patrol { .. } | BossState::Defeated => false,
+                BossState::Patrol { .. }
+                | BossState::Stalk { .. }
+                | BossState::Search { .. }
+                | BossState::Flee { .. }
+                | BossState::Defeated => false,
                 BossState::Chase
                 | BossState::Telegraph { .. }
                 | BossState::Attack { .. }
@@ -82,7 +92,7 @@ impl Pilot {
         if let Some(boss) = fighting {
             return if dry(boss) {
                 PlayerInput {
-                    command: heal(state).or(hold(state, ToolKind::Spear)),
+                    command: hold(state, ToolKind::Spear),
                     ..duel(state, boss)
                 }
             } else {
@@ -141,6 +151,18 @@ impl Pilot {
 
         let ready = shortage.is_empty();
         match goal {
+            Goal::Read(note) => {
+                let place = state.note_place(note).unwrap_or(ship);
+                let place = place.with_y(map.height_at(place.x, place.z));
+                if place.distance(at) < 1.5 {
+                    use_here(state, place)
+                } else {
+                    self.walk(state, map, place)
+                }
+            }
+            Goal::Enter(zone) | Goal::Solve(zone) | Goal::Leave(zone) => {
+                self.enter(state, map, zone)
+            }
             Goal::Build(_) | Goal::Craft(_) | Goal::Rekindle if ready => {
                 self.work(state, map, goal)
             }
@@ -162,6 +184,7 @@ impl Pilot {
             | Goal::InstallParts
             | Goal::Depart
             | Goal::HoldOut
+            | Goal::Take(_)
             | Goal::Defeat(_) => match next_boss(state) {
                 // Gets there early and waits for the tide at a distance.
                 Some(boss) if !dry(boss) && at.distance(boss.home) < BOSS_SIGHT + 16.0 => {
@@ -169,11 +192,151 @@ impl Pilot {
                 }
                 Some(boss) => self.walk(state, map, boss.position),
                 None if at.distance(ship) > 14.0 => self.walk(state, map, camp(state)),
-                None => PlayerInput {
-                    command: heal(state),
-                    ..facing(state, ship)
-                },
+                None => facing(state, ship),
             },
+        }
+    }
+
+    /// Goes to the way into a lair, and in if it can be done in time.
+    fn enter(&mut self, state: &GameState, map: &Heightmap, zone: Zone) -> PlayerInput {
+        let ship = state.shipyard.position;
+        let at = state.player.position;
+        let day = &state.day_night;
+        let early = day.phase == DayPhase::Day && day.progress() < 0.6;
+        let Some(lair) = state.lair(zone).filter(|_| early && state.player.hp > 80.0) else {
+            // The night belongs to the camp.
+            return if at.distance(ship) > 14.0 {
+                self.walk(state, map, camp(state))
+            } else {
+                facing(state, ship)
+            };
+        };
+        if lair.entrance.distance(at) > ENTRANCE_RANGE - 1.0 {
+            return self.walk(state, map, lair.entrance);
+        }
+        if state.can_use(Handle::Entrance(zone)).is_ok() {
+            use_here(state, lair.entrance)
+        } else {
+            // The tide is still in.
+            facing(state, lair.entrance)
+        }
+    }
+
+    /// Finds its way through a lair, and does there what the pages say.
+    fn explore(&mut self, state: &GameState, zone: Zone) -> PlayerInput {
+        let (Some(plan), Some(lair)) = (plan(zone), state.lair(zone)) else {
+            return PlayerInput::default();
+        };
+        let at = state.player.position;
+        let doors = lair.doors();
+        let light = (state.player.light.is_none())
+            .then(|| {
+                [ToolKind::PhosphorTorch, ToolKind::Torch]
+                    .into_iter()
+                    .find(|tool| state.player.inventory.tools.contains_key(tool))
+                    .map(PlayerCommand::Light)
+            })
+            .flatten();
+        let threat = (state.bosses.iter()).find(|boss| {
+            let hunting = match boss.state {
+                BossState::Chase
+                | BossState::Telegraph { .. }
+                | BossState::Attack { .. }
+                | BossState::Stagger { .. } => true,
+                BossState::Stalk { .. } => boss.position.distance(at) < 7.0,
+                BossState::Patrol { .. }
+                | BossState::Search { .. }
+                | BossState::Flee { .. }
+                | BossState::Defeated => false,
+            };
+            hunting
+                && lair_at(boss.position) == Some(zone)
+                && boss.position.distance(at) < 11.0
+                && plan.is_clear(at.xz(), boss.position.xz(), doors)
+        });
+        let falling = matches!(lair.puzzle, Puzzle::Collapsing { .. });
+        if let Some(boss) = threat {
+            let flares = state.player.inventory.supply(SupplyKind::Flare);
+            let burning = |flare: &Flare| flare.position.distance(at) < 14.0;
+            if flares > 0 && !state.flares.iter().any(burning) {
+                return PlayerInput {
+                    command: Some(PlayerCommand::Throw),
+                    ..facing(state, boss.position)
+                };
+            }
+            if !falling && !boss.is_shielded(state.sea_at(boss.position)) {
+                return PlayerInput {
+                    command: hold(state, ToolKind::Spear),
+                    ..duel(state, boss)
+                };
+            }
+        }
+        let crack = || {
+            let edge = plan.centre((8, 3));
+            let far = plan.centre((6, 3));
+            let near = if edge.distance(at.xz()) < far.distance(at.xz()) {
+                edge
+            } else {
+                far
+            };
+            near.extend(plan.base).xzy()
+        };
+        let device = |index: usize| {
+            let handle = Handle::Device(zone, index);
+            (plan.mark(Mark::Device(index)), Some(handle))
+        };
+        let (place, wanted) = if zone == Zone::TidalCave && lair.cracked {
+            // The dry way around the deep water.
+            (crack(), None)
+        } else {
+            match (state.goal(), lair.puzzle) {
+                (Goal::Read(note), _) => (
+                    state.note_place(note).unwrap_or(at),
+                    Some(Handle::Note(note)),
+                ),
+                (Goal::Take(_), _) => {
+                    let part = state.pickups.iter().find(|pickup| {
+                        matches!(pickup.loot, Loot::ShipPart(_))
+                            && lair_at(pickup.position) == Some(zone)
+                    });
+                    (part.map_or(at, |part| part.position), None)
+                }
+                (Goal::Leave(_), _) => (plan.mark(Mark::Entry), Some(Handle::Exit(zone))),
+                (_, Puzzle::Dials { set }) => {
+                    let code = state.code();
+                    device((0..3).find(|i| set[*i] != code[*i]).unwrap_or(0))
+                }
+                (_, Puzzle::Valves { turned }) => {
+                    device(state.valve_order()[usize::from(turned).min(2)])
+                }
+                (_, Puzzle::Switches { on }) => device(on.iter().position(|on| !on).unwrap_or(0)),
+                (_, Puzzle::Hoist) => (plan.mark(Mark::Hoist), Some(Handle::Hoist)),
+                // Nothing to do but wait, near the way out.
+                (_, _) => (plan.mark(Mark::Entry), None),
+            }
+        };
+        // Only what is wanted: the next valve may be the wrong one.
+        let ready = match state.handle() {
+            Some(Handle::Crack(_)) => true,
+            Some(handle) => wanted == Some(handle),
+            None => false,
+        };
+        if ready || place.xz().distance(at.xz()) < 0.6 {
+            return PlayerInput {
+                command: light,
+                // Whoever waits beside the way out does not mean to leave.
+                interact: (ready || !matches!(state.handle(), Some(Handle::Exit(_))))
+                    && state.tick.is_multiple_of(8),
+                ..Default::default()
+            };
+        }
+        let next = plan.next_step(at.xz(), place.xz(), doors);
+        let next = next.map_or(place, |next| next.extend(at.y).xzy());
+        PlayerInput {
+            movement: Vec2::Y,
+            sprint: falling,
+            command: light,
+            ..facing(state, next)
         }
     }
 
@@ -239,7 +402,7 @@ impl Pilot {
             });
         match intruder {
             Some(enemy) if enemy.position.distance(at) < 3.0 => PlayerInput {
-                command: heal(state).or(hold(state, ToolKind::Spear)),
+                command: hold(state, ToolKind::Spear),
                 ..strike(state, enemy)
             },
             Some(enemy) => self.walk(state, map, enemy.position),
@@ -260,17 +423,6 @@ fn hold(state: &GameState, tool: ToolKind) -> Option<PlayerCommand> {
     let player = &state.player;
     let can = player.inventory.tools.contains_key(&tool) && player.action == PlayerAction::Free;
     (can && player.weapon() != Some(tool)).then_some(PlayerCommand::Hold(tool))
-}
-
-/// Uses what heals, once it is needed.
-fn heal(state: &GameState) -> Option<PlayerCommand> {
-    if state.player.hp > 60.0 {
-        return None;
-    }
-    [SupplyKind::Bandage, SupplyKind::Meal]
-        .into_iter()
-        .find(|kind| state.player.inventory.supply(*kind) > 0)
-        .map(PlayerCommand::Use)
 }
 
 /// The boss to go for at this time of day, if any.
@@ -294,6 +446,14 @@ fn facing(state: &GameState, goal: Vec3) -> PlayerInput {
     PlayerInput {
         yaw: (-offset.x).atan2(-offset.z),
         ..Default::default()
+    }
+}
+
+fn use_here(state: &GameState, place: Vec3) -> PlayerInput {
+    PlayerInput {
+        // One press at a time.
+        interact: state.tick.is_multiple_of(8),
+        ..facing(state, place)
     }
 }
 
@@ -356,7 +516,11 @@ fn duel(state: &GameState, boss: &Boss) -> PlayerInput {
             attack: close && state.player.stamina > DODGE_STAMINA + ATTACK_STAMINA,
             ..approach
         },
-        BossState::Patrol { .. } | BossState::Chase => approach,
+        BossState::Patrol { .. }
+        | BossState::Stalk { .. }
+        | BossState::Search { .. }
+        | BossState::Flee { .. }
+        | BossState::Chase => approach,
     }
 }
 
@@ -364,6 +528,8 @@ fn duel(state: &GameState, boss: &Boss) -> PlayerInput {
 #[derive(Default)]
 struct Route {
     goal: Vec3,
+    /// What was walked to last, however near.
+    last_goal: Vec2,
     /// Ticks before a search may follow the last one, which can take many milliseconds.
     rest_ticks: u32,
     /// From the last point to the first, so that points passed are popped.
@@ -383,6 +549,7 @@ impl Route {
     /// The point to walk to next.
     fn next(&mut self, state: &GameState, map: &Heightmap, goal: Vec3) -> Vec3 {
         let at = state.player.position.xz();
+        self.last_goal = goal.xz();
         if goal.xz().distance(at) < 2.5 {
             return goal;
         }
@@ -457,6 +624,9 @@ impl Route {
             self.avoided.push(*point);
             self.points.clear();
             self.rest_ticks = 0;
+        } else {
+            // Right in front, and still out of reach: up on a ledge, most likely.
+            self.hopeless.push(self.last_goal);
         }
     }
 
@@ -567,6 +737,7 @@ mod tests {
         let sites = &world.sites;
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
         state.scatter_resources(&ground);
+        state.open_lairs();
         let mut pilot = Pilot::default();
         let mut events = Vec::new();
         for _ in 0..6 * (DAY_TICKS + NIGHT_TICKS) {
@@ -586,10 +757,69 @@ mod tests {
             assert_eq!(state.run, RunState::Escaped, "seed {seed}");
             let count =
                 |wanted: fn(&GameEvent) -> bool| events.iter().filter(|e| wanted(e)).count();
-            assert_eq!(count(|e| matches!(e, GameEvent::BossDefeated(_))), 3);
+            assert_eq!(count(|e| matches!(e, GameEvent::ShipPartInstalled(_))), 3);
+            assert!(count(|e| matches!(e, GameEvent::NoteFound(_))) >= 5);
             assert!(count(|e| matches!(e, GameEvent::BuildingPlaced { .. })) >= 3);
             assert!(count(|e| matches!(e, GameEvent::Crafted(_))) >= 5);
             assert!(count(|e| matches!(e, GameEvent::EnemyDefeated { .. })) > 10);
+        }
+    }
+
+    /// Tells what happens below, second by second. Run like the survey below.
+    #[test]
+    #[ignore = "a trace for finding out why a run fails"]
+    fn trace() {
+        let seed = (std::env::var("SEED").ok()).map_or(1, |seed| seed.parse().unwrap());
+        let world = Generated::new(seed).unwrap().world;
+        let ground = Terrain(&world.map);
+        let sites = &world.sites;
+        let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
+        state.scatter_resources(&ground);
+        state.open_lairs();
+        let mut pilot = Pilot::default();
+        let mut events = Vec::new();
+        let mut goal = state.goal();
+        for _ in 0..6 * (DAY_TICKS + NIGHT_TICKS) {
+            let input = pilot.steer(&state, &world.map);
+            state.step(&input, &ground, &mut events);
+            let time = state.tick / u64::from(TICK_HZ);
+            if state.below().is_some() || state.goal() != goal || state.tick.is_multiple_of(1920) {
+                goal = state.goal();
+                if state.below().is_none() || state.tick.is_multiple_of(64) {
+                    let boss = |boss: &Boss| {
+                        let away = boss.position.distance(state.player.position);
+                        format!("{away:.0}m {:?} {:.0}", boss.state, boss.hp)
+                    };
+                    let at = state.player.position;
+                    let near = (state.bosses.iter())
+                        .min_by_key(|b| b.position.distance(at) as u32)
+                        .map(boss);
+                    println!(
+                        "{time} {:.0} hp {:.0} {:?} {goal:?} {near:?} {:?} next {:?} of {} hopeless {}",
+                        at,
+                        state.player.hp,
+                        state.player.vitals.ailments,
+                        (input.movement, input.attack, input.interact, input.command),
+                        pilot.route.points.last(),
+                        pilot.route.points.len(),
+                        pilot.route.hopeless.len()
+                    );
+                }
+            }
+            for event in events.drain(..) {
+                let loud = matches!(
+                    event,
+                    GameEvent::LootPickedUp(_)
+                        | GameEvent::NodeStruck { .. }
+                        | GameEvent::Harvested(_)
+                );
+                if !loud {
+                    println!("  {time} {event:?}");
+                }
+            }
+            if matches!(state.run, RunState::Escaped | RunState::Dead) {
+                break;
+            }
         }
     }
 
@@ -603,13 +833,17 @@ mod tests {
                     for seed in (first..=18).step_by(6) {
                         let (state, _) = play(seed);
                         println!(
-                            "seed {seed}: {:?} on day {} with {:.0} HP, ship {:.0}, at {:.0}, next {:?}",
+                            "seed {seed}: {:?} on day {} {:?} {:.2} with {:.0} HP, ship {:.0}, at {:.0}, next {:?}, {:?}, parts {:?}",
                             state.run,
                             state.day_night.day,
+                            state.day_night.phase,
+                            state.day_night.progress(),
                             state.player.hp,
                             state.shipyard.hp,
                             state.player.position,
                             state.goal(),
+                            state.lairs.iter().map(|lair| lair.puzzle).collect::<Vec<_>>(),
+                            state.shipyard.installed,
                         );
                     }
                 });

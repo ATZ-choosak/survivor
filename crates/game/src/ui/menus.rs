@@ -3,23 +3,60 @@
 use egui::{Color32, RichText};
 
 use super::{
-    ACCENT, BAD, Command, FAINT, Lang, Model, centered, panel, problem_list, title, wide_button,
+    ACCENT, BAD, Command, FAINT, Lang, Model, centered, panel, problem_list, skin, story, title,
+    wide_button,
 };
 use crate::screens::Action;
 
 /// A column of buttons on the left, with the island on the right.
 fn column(ui: &mut egui::Ui, name: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    let mut side = ui.max_rect();
-    side.set_width(560.0);
-    ui.painter()
-        .rect_filled(side, 0.0, Color32::from_black_alpha(150));
+    // Dark at the edge of the screen, and clear towards the island.
+    let screen = ui.max_rect();
+    let mut shade = egui::Mesh::default();
+    for (i, (x, alpha)) in [(0.0, 235), (420.0, 190), (900.0, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let color = Color32::from_black_alpha(alpha);
+        let x = screen.left() + x;
+        shade.colored_vertex(egui::pos2(x, screen.top()), color);
+        shade.colored_vertex(egui::pos2(x, screen.bottom()), color);
+        if i > 0 {
+            let at = 2 * i as u32;
+            shade.add_triangle(at - 2, at - 1, at);
+            shade.add_triangle(at - 1, at, at + 1);
+        }
+    }
+    ui.painter().add(shade);
     egui::Area::new(egui::Id::unique(name))
         .anchor(egui::Align2::LEFT_CENTER, egui::vec2(90.0, 0.0))
         .show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(RichText::new("SURVIVOR").size(68.0).strong().color(ACCENT));
+            wordmark(ui);
             contents(ui);
         });
+}
+
+/// The name of the game, spaced out like letters cut into a board.
+fn wordmark(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(380.0, 92.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let letters = "SURVIVOR";
+    let step = rect.width() / letters.len() as f32;
+    for (i, letter) in letters.chars().enumerate() {
+        let at = rect.left_center() + egui::vec2(step * (i as f32 + 0.5), -6.0);
+        let font = egui::FontId::proportional(66.0);
+        let put = |shift: f32, color: Color32| {
+            let at = at + egui::vec2(0.0, shift);
+            painter.text(at, egui::Align2::CENTER_CENTER, letter, font.clone(), color);
+        };
+        put(4.0, Color32::from_black_alpha(200));
+        put(1.5, Color32::from_rgb(110, 62, 22));
+        put(0.0, Color32::from_rgb(238, 196, 120));
+    }
+    let y = rect.bottom() - 6.0;
+    let line = [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)];
+    painter.line_segment(line, (2.0, Color32::from_rgb(140, 96, 48)));
 }
 
 pub fn main(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
@@ -131,6 +168,28 @@ pub fn loading(ui: &mut egui::Ui, lang: Lang) {
         });
 }
 
+/// The story, over black. Any key goes on.
+pub fn intro(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
+    ui.painter()
+        .rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(215));
+    egui::Area::new(egui::Id::unique("intro"))
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ui.ctx(), |ui| {
+            ui.set_width(860.0);
+            ui.vertical_centered(|ui| {
+                for (heading, text) in story::intro(lang) {
+                    ui.label(RichText::new(heading).size(28.0).color(ACCENT));
+                    ui.label(RichText::new(text).size(21.0).line_height(Some(34.0)));
+                    ui.add_space(26.0);
+                }
+                let name = lang.pick("ลืมตา", "Open your eyes");
+                if skin::button(ui, name, egui::vec2(260.0, 48.0)) {
+                    model.commands.push(Command::Screen(Action::Back));
+                }
+            });
+        });
+}
+
 pub fn paused(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
     let Model {
         problems, commands, ..
@@ -150,14 +209,16 @@ pub fn paused(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         problem_list(ui, lang, problems);
     });
     let keys = lang.pick(
-        "WASD เดิน · Shift วิ่ง · Space กระโดด · C/Alt หลบ · คลิกซ้าย โจมตี/ตัด · E ใช้/เก็บ · 1-6 หยิบของ · B สร้าง · H ซ่อม · I คราฟต์",
-        "WASD move · Shift sprint · Space jump · C/Alt dodge · Left click attack/chop · E use · 1-6 hotbar · B build · H repair · I craft",
+        "WASD เดิน · Shift วิ่ง · Space กระโดด · C/Alt หลบ · Ctrl กลั้นหายใจ · คลิกซ้าย โจมตี/ตัด\n\
+         E ใช้/เก็บ · 1-8 หยิบของ · G ขว้างพลุไฟ · J บันทึก · I คราฟต์ · B สร้าง · H ซ่อม",
+        "WASD move · Shift sprint · Space jump · C/Alt dodge · Ctrl hold breath · Left click attack/chop\n\
+         E use · 1-8 hotbar · G throw a flare · J journal · I craft · B build · H repair",
     );
     egui::Area::new(egui::Id::unique("keys"))
         // Above the health and stamina bars, which it would cover in a narrow window.
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -110.0))
         .show(ui.ctx(), |ui| {
-            panel().inner_margin(12.0).show(ui, |ui| {
+            panel(ui, 14.0, |ui| {
                 let text = RichText::new(keys).small().color(FAINT);
                 ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
             });
@@ -174,6 +235,7 @@ pub fn dead(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         ui.vertical_centered(|ui| {
             let heading = lang.pick("คุณตายแล้ว", "You died");
             ui.label(RichText::new(heading).heading().color(BAD));
+            ui.label(RichText::new(story::epitaph(lang)).small().color(FAINT));
             ui.label(match lang {
                 Lang::Thai => format!("รอดมาถึงวันที่ {day}"),
                 Lang::English => format!("You made it to day {day}"),
@@ -201,12 +263,14 @@ pub fn escaped(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         .map(|game| game.session.state().day_night.day)
         .unwrap_or(1);
     let commands = &mut model.commands;
-    centered(ui, "escaped", 420.0, |ui| {
+    centered(ui, "escaped", 760.0, |ui| {
         ui.vertical_centered(|ui| {
             title(
                 ui,
                 lang.pick("หนีออกจากเกาะได้แล้ว!", "You escaped the island!"),
             );
+            ui.label(RichText::new(story::ending(lang)).line_height(Some(34.0)));
+            ui.add_space(8.0);
             ui.label(match lang {
                 Lang::Thai => format!("ใช้เวลาทั้งหมด {day} วัน"),
                 Lang::English => format!("It took you {day} days"),

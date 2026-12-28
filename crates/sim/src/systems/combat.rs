@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, harvest};
+use super::{Ground, harvest, survival};
 use crate::{
     config,
     model::{
@@ -19,6 +19,7 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
     if state.player.action != connects {
         return;
     }
+    state.make_noise(state.player.position, config::BLOW_NOISE);
     let (sin, cos) = state.player.yaw.sin_cos();
     let facing = Vec2::new(-sin, -cos);
     let weapon = state.player.weapon();
@@ -45,7 +46,7 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
             connected = true;
         }
     }
-    let sea = state.tide_level();
+    let sea = state.sea_at(state.player.position);
     let player = &state.player;
     for boss in &mut state.bosses {
         let reach = config::ATTACK_RANGE + config::BOSS_RADIUS;
@@ -113,7 +114,7 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
         .filter(|(_, boss)| boss.state != BossState::Defeated)
         .filter_map(|(i, boss)| Some((i, ahead(boss.position, config::BOSS_RADIUS)?)))
         .min_by(|a, b| a.1.total_cmp(&b.1));
-    let sea = state.tide_level();
+    let sea = state.sea_at(from);
     match (enemy, boss) {
         (Some((index, near)), other) if other.is_none_or(|(_, far)| near <= far) => {
             let enemy = &mut state.enemies[index];
@@ -167,8 +168,12 @@ pub fn suffer(state: &mut GameState, events: &mut Vec<GameEvent>) {
 
 /// Runs down the breath of a player whose head is under water, then their hit points.
 pub fn drown(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    let sea = state.tide_level();
+    let sea = state.sea_at(state.player.position);
     let player = &mut state.player;
+    if player.silent && sea <= player.position.y + config::MOUTH_HEIGHT {
+        player.breath_ticks = player.breath_ticks.saturating_sub(1);
+        return;
+    }
     if sea <= player.position.y + config::MOUTH_HEIGHT {
         player.breath_ticks =
             (player.breath_ticks + config::BREATH_RECOVERY).min(config::BREATH_TICKS);
@@ -211,6 +216,7 @@ pub fn within_melee(a: Vec3, b: Vec3, reach: f32) -> bool {
 pub fn hurt_player(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
     if !player.is_dodging() {
         wound(player, amount, events);
+        survival::suffer_blow(player, events);
     }
 }
 
@@ -244,11 +250,14 @@ fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) -> bool 
     let amount = match boss.state {
         BossState::Defeated => return false,
         BossState::Stagger { .. } => amount * config::STAGGER_BONUS,
-        BossState::Patrol { .. } => {
+        BossState::Patrol { .. } | BossState::Stalk { .. } | BossState::Search { .. } => {
             boss.state = BossState::Chase;
             amount
         }
-        BossState::Chase | BossState::Telegraph { .. } | BossState::Attack { .. } => amount,
+        BossState::Chase
+        | BossState::Flee { .. }
+        | BossState::Telegraph { .. }
+        | BossState::Attack { .. } => amount,
     };
     boss.hp -= amount;
     events.push(GameEvent::Damaged {
@@ -280,7 +289,10 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         boss.state = BossState::Defeated;
         let (kind, position) = (boss.kind, boss.position);
         events.push(GameEvent::BossDefeated(kind));
-        state.spawn_pickup(Loot::ShipPart(kind.drops()), position);
+        // In a lair the part is somewhere else, behind its mechanism.
+        if state.lairs.is_empty() {
+            state.spawn_pickup(Loot::ShipPart(kind.drops()), position);
+        }
         let (kind, amount) = kind.remains();
         let beside = position + Vec3::new(1.0, 0.0, 0.6);
         state.spawn_pickup(Loot::Resource { kind, amount }, beside);

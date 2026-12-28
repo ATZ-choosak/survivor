@@ -5,12 +5,12 @@ use std::{env, fs, path::PathBuf, sync::Arc};
 use crate::settings::{PlantQuality, SurfaceQuality};
 use egui::{FontData, FontDefinitions, FontFamily};
 use sim::{
-    BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Loot, NodeKind, Operation, Recipe,
-    Rejection, ResourceKind, ShipPart, ShipUpgrade, ShipWork, Station, SupplyKind, ToolKind,
-    ToolTier, Zone,
+    Ailment, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle, Loot, NodeKind,
+    Operation, Puzzle, Recipe, Rejection, ResourceKind, ShipPart, ShipUpgrade, ShipWork, Station,
+    SupplyKind, ToolKind, ToolTier, Zone,
 };
 
-use super::Problem;
+use super::{Problem, story};
 use crate::storage::Broken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +73,7 @@ impl Lang {
             ResourceKind::Iron => self.pick("เหล็กแท่ง", "Iron"),
             ResourceKind::Nails => self.pick("ตะปู", "Nails"),
             ResourceKind::Pulley => self.pick("รอก", "Pulley"),
+            ResourceKind::Herb => self.pick("สมุนไพร", "Herb"),
         }
     }
 
@@ -182,6 +183,10 @@ impl Lang {
             SupplyKind::Bandage => self.pick("ผ้าพันแผล", "Bandage"),
             SupplyKind::Bolt => self.pick("ลูกดอก", "Bolt"),
             SupplyKind::VenomBolt => self.pick("ลูกดอกอาบพิษ", "Venom bolt"),
+            SupplyKind::Water => self.pick("น้ำต้มสุก", "Boiled water"),
+            SupplyKind::Antidote => self.pick("ยาสมุนไพร", "Herbal medicine"),
+            SupplyKind::Tonic => self.pick("ยาสงบใจ", "Calming tonic"),
+            SupplyKind::Flare => self.pick("พลุไฟ", "Flare"),
         }
     }
 
@@ -191,6 +196,8 @@ impl Lang {
             Gear::Chart => self.pick("แผนที่พยากรณ์", "Storm chart"),
             Gear::WaterBag => self.pick("ถุงน้ำใบใหญ่", "Large waterskin"),
             Gear::WarmCoat => self.pick("เสื้อคลุมกันหนาว", "Warm coat"),
+            Gear::Crowbar => self.pick("ชะแลง", "Crowbar"),
+            Gear::ClimbingRope => self.pick("เชือกปีน", "Climbing rope"),
         }
     }
 
@@ -237,14 +244,35 @@ impl Lang {
             },
             Recipe::Material(_) => self.pick("วัสดุสำหรับทำของชิ้นอื่น", "Used to make other things"),
             Recipe::Supply(kind) => match kind {
-                SupplyKind::Meal => self.pick("กินแล้วฟื้นเลือด 20", "Restores 20 health"),
-                SupplyKind::Bandage => self.pick("พันแล้วฟื้นเลือด 40", "Restores 40 health"),
+                SupplyKind::Meal => self.pick(
+                    "แก้หิว ฟื้นเลือด 20 และอุ่นขึ้น",
+                    "Food and warmth, restores 20 health",
+                ),
+                SupplyKind::Bandage => {
+                    self.pick("ห้ามเลือด และฟื้นเลือด 40", "Stops bleeding, restores 40 health")
+                }
                 SupplyKind::Bolt => self.pick("ลูกดอกของหน้าไม้", "For the crossbow"),
+                SupplyKind::Water => self.pick("แก้กระหาย", "Quenches thirst"),
+                SupplyKind::Antidote => self.pick("ถอนพิษ", "Cures poison"),
+                SupplyKind::Tonic => {
+                    self.pick("ทำให้ใจสงบ ภาพหลอนหายไป", "Calms the mind and its visions")
+                }
+                SupplyKind::Flare => self.pick(
+                    "ขว้างให้แสง และไล่สิ่งที่อยู่ในความมืด",
+                    "Thrown for light, drives off what lives in the dark",
+                ),
                 SupplyKind::VenomBolt => {
                     self.pick("ทำพิษต่อเนื่องและทำให้ช้าลง", "Poisons and slows whoever it hits")
                 }
             },
             Recipe::Gear(gear) => match gear {
+                Gear::Crowbar => self.pick(
+                    "งัดทางเข้าซากเรือ ปากถ้ำ และกำแพงร้าว",
+                    "Forces hatches, blocked mouths and cracked walls",
+                ),
+                Gear::ClimbingRope => {
+                    self.pick("ใช้ปีนลงวิหารใต้ดิน", "The only way down into the temple")
+                }
                 Gear::Compass => self.pick("บอกระยะทางไปทุกพื้นที่", "Tells the distance to every zone"),
                 Gear::Chart => self.pick(
                     "พยากรณ์พายุ และชี้วัสดุใกล้ตัว",
@@ -305,6 +333,31 @@ impl Lang {
                 Self::Thai => format!("ล้ม{}เพื่อเอาชิ้นส่วนเรือ", self.boss(kind)),
                 Self::English => format!("Defeat the {} for its ship part", self.boss(kind)),
             },
+            Goal::Read(_) => self
+                .pick("ตามหาบันทึกของกะลาสี", "Find the page of an earlier sailor")
+                .into(),
+            Goal::Enter(zone) => match self {
+                Self::Thai => format!(
+                    "เข้าไปค้นหา{}: {}",
+                    self.zone(zone),
+                    zone.part().map_or("", |p| self.part(p))
+                ),
+                Self::English => format!("Search the {}", self.zone(zone)),
+            },
+            Goal::Solve(zone) => match zone {
+                Zone::Beach | Zone::Forest => self.pick(
+                    "เปิดห้องเก็บของแล้วกว้านหางเสือ",
+                    "Open the hold and hoist the rudder",
+                ),
+                Zone::TidalCave => self.pick("หมุนวาล์วระบายน้ำตามลำดับ", "Turn the valves in order"),
+                Zone::Ruins => self.pick("สับคันโยกทั้งสามเปิดผนึก", "Throw the three levers"),
+            }
+            .into(),
+            Goal::Take(part) => match self {
+                Self::Thai => format!("เก็บ{}", self.part(part)),
+                Self::English => format!("Take the {}", self.part(part).to_lowercase()),
+            },
+            Goal::Leave(_) => self.pick("หาทางออกไปให้ได้", "Get out alive").into(),
             Goal::Depart => self.pick("ออกเรือหนีจากเกาะ", "Set sail").into(),
             Goal::HoldOut => self
                 .pick("ป้องกันเรือจนกว่าจะพร้อม", "Defend the ship until it is ready")
@@ -351,6 +404,21 @@ impl Lang {
             Rejection::NeedsSlipway => self.pick("ต้องสร้างนั่งร้านก่อน", "Build the slipway first"),
             Rejection::NoAmmunition => self.pick("ไม่มีลูกดอก", "No bolts left"),
             Rejection::NothingToDo => self.pick("ไม่มีอะไรต้องทำ", "Nothing to do"),
+            Rejection::NeedsNote(_) => self.pick(
+                "ยังไม่รู้วิธีทำ ต้องหาบันทึกก่อน",
+                "You do not know how. Find the page first",
+            ),
+            Rejection::NeedsGear(gear) => match gear {
+                Gear::Crowbar => self.pick("ต้องมีชะแลง", "Needs a crowbar"),
+                Gear::ClimbingRope => self.pick("ต้องมีเชือกปีน", "Needs a climbing rope"),
+                Gear::Compass | Gear::Chart | Gear::WaterBag | Gear::WarmCoat => {
+                    self.pick("ยังขาดอุปกรณ์", "Needs other gear")
+                }
+            },
+            Rejection::TideTooHigh => self.pick(
+                "น้ำท่วมปากถ้ำ รอน้ำลง",
+                "The mouth is flooded. Wait for low tide",
+            ),
             Rejection::NotUsable => self.pick("ใช้ตอนนี้ไม่ได้", "Cannot be used now"),
         }
     }
@@ -361,7 +429,45 @@ impl Lang {
             GameEvent::Damaged { .. }
             | GameEvent::BuildingPlaced { .. }
             | GameEvent::NodeStruck { .. }
+            | GameEvent::FlareThrown
+            | GameEvent::DeviceUsed(_)
+            | GameEvent::RocksFell
+            | GameEvent::LairLeft(_)
+            // The alerts tell these.
+            | GameEvent::LairEntered(_)
+            | GameEvent::PuzzleAdvanced(..)
+            | GameEvent::BossStalks(_)
+            | GameEvent::BossHunts(_)
+            | GameEvent::TempleFell
             | GameEvent::Harvested(_) => return None,
+            GameEvent::Ailing(ailment) => match ailment {
+                Ailment::Bleeding => {
+                    self.pick("แผลเปิด เลือดไหลไม่หยุด", "A deep wound. You are bleeding")
+                }
+                Ailment::Poisoned => self.pick("พิษเข้าแผล", "Poison is in the wound"),
+            }
+            .into(),
+            GameEvent::Cured(ailment) => match ailment {
+                Ailment::Bleeding => self.pick("เลือดหยุดแล้ว", "The bleeding has stopped"),
+                Ailment::Poisoned => self.pick("พิษหายแล้ว", "The poison is gone"),
+            }
+            .into(),
+            GameEvent::NoteFound(note) => match self {
+                Self::Thai => format!("พบบันทึก: {}", story::note_title(self, note)),
+                Self::English => format!("Page found: {}", story::note_title(self, note)),
+            },
+            GameEvent::LairOpened(_) => self.pick("ทางเข้าเปิดแล้ว", "The way in is clear").into(),
+            GameEvent::WallBroken(_) => self.pick("กำแพงพังลงมา", "The wall gives way").into(),
+            GameEvent::PuzzleFailed(_) => self
+                .pick("ผิดลำดับ! วาล์วดีดกลับหมด", "Wrong order! The valves spring back")
+                .into(),
+            GameEvent::BossFlees(kind) => match self {
+                Self::Thai => format!("{}หนีแสง", self.boss(kind)),
+                Self::English => format!("The {} flees from the light", self.boss(kind)),
+            },
+            GameEvent::Whisper => self
+                .pick("มีใครเรียกชื่อคุณ…", "Somebody whispers your name…")
+                .into(),
             GameEvent::Crafted(recipe) => match self {
                 Self::Thai => format!("ทำ{}แล้ว", self.recipe(recipe)),
                 Self::English => format!("Made: {}", self.recipe(recipe)),
@@ -450,6 +556,42 @@ impl Lang {
                 )
                 .into(),
         })
+    }
+
+    /// What the use key does with something in the lairs or at their doors.
+    pub fn handle(self, handle: Handle, state: &sim::GameState) -> String {
+        match handle {
+            Handle::Note(_) => self.pick("อ่านบันทึก", "READ THE PAGE").into(),
+            Handle::Entrance(zone) => {
+                let open = state.lair(zone).is_some_and(|lair| lair.open);
+                match zone {
+                    Zone::Beach | Zone::Forest if open => {
+                        self.pick("ลงไปในซากเรือ", "CLIMB INTO THE WRECK")
+                    }
+                    Zone::TidalCave if open => self.pick("มุดเข้าไปในถ้ำ", "CRAWL INTO THE CAVE"),
+                    Zone::Ruins if open => self.pick("ปีนลงวิหาร", "CLIMB DOWN INTO THE TEMPLE"),
+                    Zone::Beach | Zone::Forest => {
+                        self.pick("งัดประตูซากเรือ", "FORCE THE HATCH OF THE WRECK")
+                    }
+                    Zone::TidalCave => self.pick("งัดไม้ที่ขวางปากถ้ำ", "CLEAR THE MOUTH OF THE CAVE"),
+                    Zone::Ruins => self.pick("ผูกเชือกหย่อนลงปล่อง", "FIX THE ROPE TO THE SHAFT"),
+                }
+                .into()
+            }
+            Handle::Exit(_) => self.pick("กลับขึ้นไปข้างนอก", "GO BACK OUTSIDE").into(),
+            Handle::Crack(_) => self.pick("งัดกำแพงร้าว", "BREAK THE CRACKED WALL").into(),
+            Handle::Device(zone, index) => match state.lair(zone).map(|lair| lair.puzzle) {
+                Some(Puzzle::Dials { set }) => {
+                    let what = self.pick("หมุนหน้าปัด", "TURN THE DIAL");
+                    format!("{what}: {}", set[index])
+                }
+                Some(Puzzle::Switches { .. }) => self.pick("สับคันโยก", "THROW THE LEVER").into(),
+                Some(_) | None => self.pick("หมุนวาล์ว", "TURN THE VALVE").into(),
+            },
+            Handle::Hoist => self
+                .pick("ติดรอกแล้วกว้านขึ้น (เสียงดัง)", "RIG THE HOIST (LOUD)")
+                .into(),
+        }
     }
 
     pub fn problem(self, problem: &Problem) -> String {

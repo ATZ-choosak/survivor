@@ -24,7 +24,7 @@ pub fn show(
     egui::Area::new(egui::Id::unique("crafting"))
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, -10.0))
         .show(ui.ctx(), |ui| {
-            panel().show(ui, |ui| {
+            panel(ui, 28.0, |ui| {
                 ui.set_width(980.0);
                 title(ui, lang.pick("คราฟต์และสัมภาระ", "Crafting and inventory"));
                 stations(ui, lang, state, station, commands);
@@ -49,7 +49,7 @@ pub fn show(
                 ui.separator();
                 belongings(ui, lang, state);
                 if wide_button(ui, lang.pick("ปิด (I / Tab)", "Close (I / Tab)")) {
-                    commands.push(Command::CloseCrafting);
+                    commands.push(Command::ClosePanels);
                 }
             });
         });

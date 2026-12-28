@@ -72,6 +72,19 @@ pub enum BossState {
         waypoint: Vec3,
     },
     Chase,
+    /// Follows the player at a distance, out of the light, until it dares to come.
+    Stalk {
+        ticks_left: u32,
+    },
+    /// Looks around where it last heard or saw something.
+    Search {
+        at: Vec3,
+        ticks_left: u32,
+    },
+    /// Runs from a blinding light.
+    Flee {
+        ticks_left: u32,
+    },
     /// Visible wind-up that gives the player time to dodge.
     Telegraph {
         attack: BossAttack,

@@ -5,8 +5,8 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Loot, Operation, RunState,
-    ShipWork, Station, ToolKind,
+    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, Loot, Operation,
+    RunState, ShipWork, Station, ToolKind,
     config::{self, BUILD_RANGE, BUILDING_CELL, Cost},
 };
 use worldgen::Heightmap;
@@ -99,6 +99,8 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Interaction {
     PickUp(Loot),
+    /// Pages, ways in and out, and the mechanisms in the lairs.
+    Use(Handle),
     Ship(ShipWork),
     /// At the ship, but nothing can be done.
     PartsMissing,
@@ -107,7 +109,7 @@ pub enum Interaction {
 /// Things to pick up go first, then the building under the crosshair, then the ship.
 pub fn action(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<Action> {
     let near = interaction(state);
-    if let Some(found @ Interaction::PickUp(_)) = near {
+    if let Some(found @ (Interaction::PickUp(_) | Interaction::Use(_))) = near {
         return Some(Action::Interact(found));
     }
     let at = state.player.position.xz();
@@ -139,7 +141,7 @@ pub fn action(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<Act
     near.map(Action::Interact)
 }
 
-/// The same order as in `sim`: pickups first, then the ship.
+/// The same order as in `sim`: pickups first, then handles, then the ship.
 pub fn interaction(state: &GameState) -> Option<Interaction> {
     let feet = state.player.position;
     let nearest = state
@@ -150,6 +152,9 @@ pub fn interaction(state: &GameState) -> Option<Interaction> {
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((loot, _)) = nearest {
         return Some(Interaction::PickUp(loot));
+    }
+    if let Some(handle) = state.handle() {
+        return Some(Interaction::Use(handle));
     }
     if state.shipyard.position.distance(feet) > config::SHIP_RANGE {
         return None;

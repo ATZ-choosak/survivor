@@ -30,6 +30,7 @@ const IDLE: PlayerInput = PlayerInput {
     dodge: false,
     attack: false,
     interact: false,
+    hold_breath: false,
     command: None,
 };
 const FORWARD: PlayerInput = PlayerInput {

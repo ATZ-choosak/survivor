@@ -6,10 +6,12 @@
 mod aim;
 mod app;
 mod auto_quality;
+mod burrows;
 mod camera;
 mod cli;
 mod clock;
 mod collision;
+mod figures;
 mod hotbar;
 mod input;
 mod lighting;

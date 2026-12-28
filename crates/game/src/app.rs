@@ -45,7 +45,7 @@ use crate::{
 /// The island behind the menu when there is no saved game, and of test runs.
 const DEFAULT_SEED: u32 = 1;
 /// Time of day behind the menu.
-const BACKDROP_HOUR: f32 = 8.0;
+const BACKDROP_HOUR: f32 = 6.35;
 /// When a new game begins. At sunrise itself it is too dark to find anything.
 const FIRST_HOUR: f32 = 7.0;
 
@@ -199,18 +199,24 @@ fn test_session(world: &World, options: &Options) -> Session {
     session
 }
 
-/// The camera behind the main menu: a slow flight around the island.
+/// The camera behind the main menu, which hardly moves.
 fn backdrop_camera(world: &World, seconds: f64) -> Camera {
-    let half = world.map.config().half_size();
-    let angle = (seconds * 0.012 + 0.9) % std::f64::consts::TAU;
-    let (sin, cos) = (angle as f32).sin_cos();
-    let mut position = Vec3::new(cos, 0.0, sin) * half * 0.72;
-    let ground = world.map.height_at(position.x, position.z);
-    position.y = (half * 0.17).max(ground + 25.0);
-    let mut camera = Camera::facing(position, Vec3::ZERO);
+    // The ship on the beach against the rising sun, as if somebody sat in the sand and looked.
+    let ship = world.sites.ship;
+    let inland = (-ship).with_y(0.0).normalize_or(Vec3::X);
+    let turn = 1.0 + 0.05 * (seconds * 0.05).sin() as f32;
+    let (sin, cos) = turn.sin_cos();
+    let way = Vec3::new(
+        inland.x * cos - inland.z * sin,
+        0.0,
+        inland.x * sin + inland.z * cos,
+    );
+    let mut position = ship + way * 14.0;
+    position.y = world.map.height_at(position.x, position.z).max(0.5) + 1.5;
+    let mut camera = Camera::facing(position, ship);
     // Aside and up a little, because the menu covers the left.
-    camera.yaw -= 0.16;
-    camera.pitch = -0.17;
+    camera.yaw -= 0.24;
+    camera.pitch = 0.05 + 0.006 * (seconds * 0.31).sin() as f32;
     camera
 }
 
@@ -254,6 +260,12 @@ fn capture(
         Some(StillScreen::Pause) => Some(Screen::Paused),
         Some(StillScreen::Dead) => Some(Screen::Dead),
         Some(StillScreen::Escaped) => Some(Screen::Escaped),
+        Some(StillScreen::Intro) => Some(Screen::Intro),
+        Some(StillScreen::Note) => {
+            session.arrange(|state, _| state.notes.extend(sim::NoteId::ALL.into_iter().take(4)));
+            session.key(KeyCode::KeyJ, true, true);
+            Some(Screen::Playing)
+        }
     };
     let behind_menu = matches!(
         screen,
@@ -456,7 +468,7 @@ impl Running {
 
     /// Whether the mouse belongs to the game and not to a menu or panel.
     fn mouse_is_for_game(&self) -> bool {
-        self.screen.is_playing() && !self.session.as_ref().is_some_and(Session::is_crafting)
+        self.screen.is_playing() && !self.session.as_ref().is_some_and(Session::has_panel)
     }
 
     fn act(&mut self, action: Action) {
@@ -557,7 +569,10 @@ impl Running {
     fn begin(&mut self, start: Start, seed: u32) {
         self.problems.clear();
         self.start = start;
-        self.act(Action::StartGame);
+        self.act(match start {
+            Start::New => Action::StartStory,
+            Start::Backdrop | Start::Saved | Start::Test => Action::StartGame,
+        });
         let ready = self
             .world
             .as_ref()
@@ -585,6 +600,7 @@ impl Running {
                 let mut state = state.clone();
                 // Saves from before there were trees get theirs now.
                 state.grow_nodes(&Terrain(&world.map));
+                state.open_lairs();
                 Session::resume(state)
             }
             (Start::Test, _) => test_session(world, &self.options),
@@ -656,9 +672,9 @@ impl Running {
             return;
         }
         let speed = self.options.demo.unwrap_or(1.0);
-        let crafting = session.is_crafting();
+        let panel = session.has_panel();
         session.advance(elapsed.mul_f32(speed), &world.map);
-        let opened = session.is_crafting() != crafting;
+        let opened = session.has_panel() != panel;
         self.feed.update(session.events(), elapsed.as_secs_f32());
         let (mut morning, mut died, mut escaped) = (false, false, false);
         for event in session.events() {
@@ -693,6 +709,7 @@ impl Running {
                 backdrop_camera(world, self.idle_seconds)
             }
             Screen::Loading(_)
+            | Screen::Intro
             | Screen::Playing
             | Screen::Paused
             | Screen::Settings(Origin::Paused)
@@ -925,7 +942,12 @@ impl Running {
                         session.choose(recipe);
                     }
                 }
-                Command::CloseCrafting => self.close_crafting(),
+                Command::ClosePanels => self.close_panels(),
+                Command::Read(note) => {
+                    if let Some(session) = &mut self.session {
+                        session.read(Some(note));
+                    }
+                }
             }
         }
         self.commands = commands;
@@ -938,19 +960,19 @@ impl Running {
         }
     }
 
-    fn close_crafting(&mut self) {
+    fn close_panels(&mut self) {
         if let Some(session) = &mut self.session {
-            session.close_crafting();
+            session.close_panels();
         }
         self.set_mouse_look(self.mouse_is_for_game());
     }
 
     fn key(&mut self, key: KeyCode, pressed: bool, fresh: bool) {
-        let crafting = self.session.as_ref().is_some_and(Session::is_crafting);
+        let panel = self.session.as_ref().is_some_and(Session::has_panel);
         if key == KeyCode::Escape {
             if pressed && fresh {
-                if self.screen.is_playing() && crafting {
-                    self.close_crafting();
+                if self.screen.is_playing() && panel {
+                    self.close_panels();
                 } else {
                     self.act(Action::Back);
                 }
@@ -960,6 +982,10 @@ impl Running {
         let (Some(session), Some(world), true) =
             (&mut self.session, &self.world, self.screen.is_playing())
         else {
+            // Any of the usual keys goes on from the story.
+            if self.screen == Screen::Intro && pressed && fresh {
+                self.act(Action::Back);
+            }
             return;
         };
         if key == KeyCode::F1 && pressed && fresh {
@@ -967,7 +993,7 @@ impl Running {
         } else {
             session.key(key, pressed, fresh);
         }
-        if session.is_crafting() != crafting {
+        if session.has_panel() != panel {
             self.set_mouse_look(self.mouse_is_for_game());
         }
     }

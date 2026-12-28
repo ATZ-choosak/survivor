@@ -41,7 +41,7 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
 
 impl GameState {
     pub fn is_sheltered(&self) -> bool {
-        self.is_near(BuildingKind::Tent, config::SHELTER_RANGE)
+        self.below().is_some() || self.is_near(BuildingKind::Tent, config::SHELTER_RANGE)
     }
 
     pub fn is_raining(&self) -> bool {
@@ -67,6 +67,7 @@ impl GameState {
         } else {
             1.0
         };
+        let cold = cold * self.player.vitals.vigour();
         if self.player.inventory.gear.contains(&Gear::WaterBag) {
             cold * config::WATER_BAG_FACTOR
         } else {
@@ -76,6 +77,9 @@ impl GameState {
 
     fn healing_per_second(&self) -> f32 {
         if self.is_raining() && !self.is_sheltered() {
+            return 0.0;
+        }
+        if !self.player.vitals.is_healthy() {
             return 0.0;
         }
         let rested = match self.day_night.phase {

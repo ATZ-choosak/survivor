@@ -2,12 +2,15 @@
 
 mod capture;
 mod entities;
+mod figures;
 mod gpu;
+mod lairs;
 mod overlay;
 mod plants;
 mod shadow;
 mod sky;
 mod terrain;
+mod textures;
 mod timer;
 mod upscale;
 mod water;
@@ -21,7 +24,7 @@ use std::{
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use sim::{GameState, Weather};
+use sim::{GameState, Weather, Zone};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, event_loop::OwnedDisplayHandle, window::Window};
 use worldgen::Heightmap;
@@ -34,7 +37,9 @@ use crate::{
     shapes::{LAMPS, SHADES, Shapes},
 };
 use entities::Entities;
+use figures::FigurePipelines;
 use gpu::Gpu;
+use lairs::Lairs;
 use overlay::Overlay;
 pub use overlay::UiFrame;
 use plants::{MeadowBuffer, Plants};
@@ -48,6 +53,11 @@ use water::Water;
 
 /// The water animation repeats after this many seconds, which keeps time precise in `f32`.
 const WAVE_PERIOD: f64 = 512.0;
+
+/// Distances at which fog hides all but a third: on the island, where it is complete well before
+/// the edge of the water plane, and in the damp air of the lairs.
+const FOG: f32 = 2600.0;
+const FOG_BELOW: f32 = 44.0;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const CAPTURE_SIZE: [u32; 2] = [1920, 1080];
@@ -139,7 +149,6 @@ struct PipelineBuilder {
 }
 
 impl PipelineBuilder {
-    /// Builds a pipeline with entry points `vs_main` and `fs_main`, drawn with reverse-Z depth.
     fn build(
         &self,
         device: &wgpu::Device,
@@ -149,13 +158,37 @@ impl PipelineBuilder {
         primitive: wgpu::PrimitiveState,
         layer: Layer,
     ) -> wgpu::RenderPipeline {
+        let shader = with_common(shader);
+        self.build_with(
+            device,
+            label,
+            &self.layout,
+            &shader,
+            buffers,
+            primitive,
+            layer,
+        )
+    }
+
+    /// Builds a pipeline with entry points `vs_main` and `fs_main`, drawn with reverse-Z depth.
+    #[expect(clippy::too_many_arguments)]
+    fn build_with(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        layout: &wgpu::PipelineLayout,
+        shader: &str,
+        buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+        primitive: wgpu::PrimitiveState,
+        layer: Layer,
+    ) -> wgpu::RenderPipeline {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(with_common(shader).into()),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
-            layout: Some(&self.layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_main"),
@@ -217,7 +250,11 @@ pub struct Renderer {
     water: Water,
     sky: Sky,
     entities: Entities,
+    figures: FigurePipelines,
+    lairs: Lairs,
     plants: Plants,
+    materials: textures::Surfaces,
+    surface_sampler: wgpu::Sampler,
     upscaler: Upscaler,
     overlay: Overlay,
     timer: Option<GpuTimer>,
@@ -283,6 +320,12 @@ impl Renderer {
                         multisampled: false,
                     },
                 ),
+                textures::entry(4),
+                textures::entry(5),
+                fragment_entry(
+                    6,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
             ],
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -308,7 +351,17 @@ impl Renderer {
             water: Water::new(device, &pipelines),
             sky: Sky::new(device, &pipelines),
             entities: Entities::new(device, &pipelines, &shadows.pipeline_layout),
+            figures: FigurePipelines::new(
+                device,
+                &gpu.queue,
+                &pipelines,
+                &globals_layout,
+                &shadows.layout,
+            ),
+            lairs: Lairs::new(device, &pipelines),
             plants: Plants::new(device, &pipelines, &shadows.pipeline_layout),
+            materials: textures::materials(device, &gpu.queue),
+            surface_sampler: textures::sampler(device),
             overlay: Overlay::new(device, gpu.color_format()),
             timer: GpuTimer::new(device, &gpu.queue),
             gpu_ms: None,
@@ -381,6 +434,18 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(heights),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&self.materials.colors),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&self.materials.normals),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::Sampler(&self.surface_sampler),
                     },
                 ],
             })
@@ -505,8 +570,13 @@ impl Renderer {
             WaterQuality::Simple => 0.0,
             WaterQuality::Full => 1.0,
         };
+        let below = sim::lair_at(camera.position).is_some();
         // By day nobody sees torch light, so it costs nothing either.
-        let dusk = 1.0 - ((light.to_sun.y + 0.05) / 0.25).clamp(0.0, 1.0);
+        let dusk = if below {
+            1.0
+        } else {
+            1.0 - ((light.to_sun.y + 0.05) / 0.25).clamp(0.0, 1.0)
+        };
         let mut lamps = [[0.0; 4]; LAMPS];
         let mut lamp_colors = [[0.0; 4]; LAMPS];
         let mut shades = [[0.0; 4]; SHADES];
@@ -553,7 +623,12 @@ impl Renderer {
             sky_light: color(light.sky.sky_light),
             ground_light: color(light.sky.ground_light),
             // The tide moves less than half a millimetre per tick, so it needs no interpolation.
-            grid: [island.spacing, island.half_size, state.tide_level(), 0.0],
+            grid: [
+                island.spacing,
+                island.half_size,
+                state.sea_at(camera.position),
+                if below { FOG_BELOW } else { FOG },
+            ],
             shadow_from_world: due.cascades.map(|c| c.from_world.to_cols_array_2d()),
             shadow_size: [near, middle, far, self.schedule.distance()],
             quality: [
@@ -638,10 +713,14 @@ impl Renderer {
     ) -> DrawStats {
         let camera = scene.camera;
         let [width, height] = self.targets.size;
-        let light = Lighting::at(
-            scene.state.day_night.phase,
-            scene.state.day_night.progress(),
-        );
+        let below: Option<Zone> = sim::lair_at(camera.position);
+        let light = match below {
+            Some(_) => Lighting::underground(),
+            None => Lighting::at(
+                scene.state.day_night.phase,
+                scene.state.day_night.progress(),
+            ),
+        };
         // Sun and moon swap at the horizon, where both are dark and cast nothing.
         let lit = light.light != Vec3::ZERO;
         let aspect = width as f32 / height as f32;
@@ -651,6 +730,7 @@ impl Renderer {
         let queue = &self.gpu.queue;
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let blocks = self.entities.upload(queue, scene.shapes);
+        self.figures.upload(queue, &scene.shapes.figures);
         let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
         let plants = plants::plan(self.quality.plants);
         self.plants.upload(
@@ -687,6 +767,8 @@ impl Renderer {
                 .triangles;
             shadow_triangles += self.entities.draw_shadow(&mut pass, blocks);
             shadow_triangles += self.plants.draw_shadow(&mut pass, layer == 0);
+            let figures = &scene.shapes.figures;
+            shadow_triangles += self.figures.draw_shadow(&mut pass, figures, &volume);
         }
         lods.coarser = 0;
 
@@ -716,6 +798,18 @@ impl Renderer {
         pass.set_bind_group(0, &island.bind_group, &[]);
         // Near things first, because they hide much of the rest.
         let mut triangles = self.entities.draw_solid(&mut pass, blocks);
+        let figures = &scene.shapes.figures;
+        triangles += (self.figures).draw(&mut pass, figures, &view, camera.position);
+        if let Some(zone) = below {
+            // Nothing of the island can be seen from there.
+            triangles += self.lairs.draw(&mut pass, zone);
+            triangles += self.entities.draw_clear(&mut pass, blocks);
+            return DrawStats {
+                triangles,
+                shadow_triangles,
+                ..DrawStats::default()
+            };
+        }
         let meadow = &island.meadow;
         triangles += (self.plants).draw(&mut pass, meadow, camera.position, &view, &plants);
         let stats = island.terrain.draw(&mut pass, &self.terrain, &view, lods);
@@ -820,22 +914,25 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 5] {
+    fn world_shaders() -> [String; 7] {
         [
             include_str!("shaders/terrain.wgsl"),
             &water::shader(),
             include_str!("shaders/sky.wgsl"),
             entities::SHADER,
             plants::SHADER,
+            figures::SHADER,
+            lairs::SHADER,
         ]
         .map(with_common)
     }
 
-    fn shadow_shaders() -> [&'static str; 3] {
+    fn shadow_shaders() -> [&'static str; 4] {
         [
             include_str!("shaders/shadow.wgsl"),
             entities::SHADOW_SHADER,
             plants::SHADOW_SHADER,
+            figures::SHADOW_SHADER,
         ]
     }
 

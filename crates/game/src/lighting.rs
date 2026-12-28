@@ -98,6 +98,24 @@ const SKY: [(f32, SkyColors); 5] = [
 ];
 
 impl Lighting {
+    /// In the lairs, where neither sun nor moon gets to. Just enough to guess where the walls are.
+    pub fn underground() -> Self {
+        let dark = Vec3::new(0.0012, 0.0016, 0.0022);
+        Self {
+            to_sun: Vec3::NEG_Y,
+            to_light: Vec3::Y,
+            light: Vec3::ZERO,
+            sun_disc: Vec3::ZERO,
+            sky: SkyColors {
+                zenith: dark,
+                horizon: dark,
+                glow: Vec3::ZERO,
+                sky_light: Vec3::new(0.013, 0.016, 0.022),
+                ground_light: Vec3::new(0.007, 0.008, 0.010),
+            },
+        }
+    }
+
     /// `progress` is how far through `phase` the game is, from 0 to 1. The sun rises in the
     /// east (+X) at the start of the day and sets in the west at its end.
     pub fn at(phase: DayPhase, progress: f32) -> Self {

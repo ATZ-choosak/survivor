@@ -18,6 +18,8 @@ pub enum ResourceKind {
     /// Sap of the trees in the forest. Burns well.
     Resin,
     Coconut,
+    /// Medicine that grows wild.
+    Herb,
     Bone,
     VenomGland,
     PhosphorGland,
@@ -28,7 +30,7 @@ pub enum ResourceKind {
 }
 
 impl ResourceKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Wood,
         Self::Stone,
         Self::Fiber,
@@ -37,6 +39,7 @@ impl ResourceKind {
         Self::Canvas,
         Self::Resin,
         Self::Coconut,
+        Self::Herb,
         Self::Bone,
         Self::VenomGland,
         Self::PhosphorGland,

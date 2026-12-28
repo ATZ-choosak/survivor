@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use crate::{
     config::{self, Cost},
     model::{
-        BossKind, BossState, BuildingKind, Condition, GameState, Inventory, Recipe, ResourceKind,
-        RunState, ToolKind, ToolTier,
+        Ailment, BossKind, BossState, BuildingKind, Condition, GameState, Inventory, Loot, NoteId,
+        Puzzle, Recipe, ResourceKind, RunState, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
+        Zone,
     },
 };
 
@@ -21,6 +22,14 @@ pub enum Goal {
     BuildSlipway,
     InstallParts,
     Defeat(BossKind),
+    Read(NoteId),
+    /// Get into the lair of this zone.
+    Enter(Zone),
+    /// Work on the mechanism that holds its part.
+    Solve(Zone),
+    Take(ShipPart),
+    /// Get out of there with the part.
+    Leave(Zone),
     Depart,
     /// Until the ship leaves.
     HoldOut,
@@ -35,7 +44,16 @@ impl Goal {
             Self::Craft(recipe) => recipe.spec().map_or(&[], |spec| spec.cost),
             Self::RepairShip => config::SHIP_REPAIR_COST,
             Self::BuildSlipway => config::SLIPWAY_COST,
-            Self::InstallParts | Self::Defeat(_) | Self::Depart | Self::HoldOut => &[],
+            Self::Solve(Zone::Forest) => config::HOIST_COST,
+            Self::InstallParts
+            | Self::Defeat(_)
+            | Self::Read(_)
+            | Self::Enter(_)
+            | Self::Solve(_)
+            | Self::Take(_)
+            | Self::Leave(_)
+            | Self::Depart
+            | Self::HoldOut => &[],
         }
     }
 }
@@ -44,9 +62,37 @@ const METAL_SPEAR: Recipe = Recipe::Tool(ToolKind::Spear, ToolTier::Metal);
 
 impl GameState {
     pub fn goal(&self) -> Goal {
+        let goal = self.next_goal();
+        // The night may have taken the place where it is made.
+        let Goal::Craft(recipe) = goal else {
+            return goal;
+        };
+        let workplace = recipe.spec().and_then(|spec| match spec.station {
+            Station::Bench => Some(BuildingKind::Bench),
+            Station::Forge => Some(BuildingKind::Forge),
+            Station::CartographyTable => Some(BuildingKind::CartographyTable),
+            Station::Campfire | Station::Slipway => None,
+        });
+        let has = |kind| self.buildings.iter().any(|b| b.kind == kind);
+        match workplace {
+            Some(kind) if self.below().is_none() && !has(kind) => {
+                if kind != BuildingKind::Bench && !has(BuildingKind::Bench) {
+                    Goal::Build(BuildingKind::Bench)
+                } else {
+                    Goal::Build(kind)
+                }
+            }
+            Some(_) | None => goal,
+        }
+    }
+
+    fn next_goal(&self) -> Goal {
         match self.run {
             RunState::Departing { .. } => return Goal::HoldOut,
             RunState::Surviving | RunState::Escaped | RunState::Dead => {}
+        }
+        if let Some(zone) = self.below() {
+            return self.goal_below(zone);
         }
         let has = |kind| self.buildings.iter().any(|b| b.kind == kind);
         let ship = &self.shipyard;
@@ -71,6 +117,9 @@ impl GameState {
         if !inventory.tools.contains_key(&ToolKind::Axe) {
             let axe = Recipe::Tool(ToolKind::Axe, ToolTier::Wood);
             return missing_fire().unwrap_or(Goal::Craft(axe));
+        }
+        if let Some(goal) = self.basic_need() {
+            return missing_fire().unwrap_or(goal);
         }
         let forged = spear == Some(ToolTier::Metal);
         if !(ship.slipway && forged) {
@@ -98,9 +147,117 @@ impl GameState {
         if !inventory.ship_parts.is_empty() {
             return Goal::InstallParts;
         }
+        if !self.lairs.is_empty() {
+            return missing_fire()
+                .filter(|_| !self.is_ready_for_the_dark())
+                .unwrap_or_else(|| self.goal_of_the_search());
+        }
         (self.bosses.iter())
             .find(|boss| boss.state != BossState::Defeated)
             .map_or(Goal::InstallParts, |boss| Goal::Defeat(boss.kind))
+    }
+
+    /// Food, water and what the first pages teach.
+    fn basic_need(&self) -> Option<Goal> {
+        const SOON: f32 = 40.0;
+        let vitals = &self.player.vitals;
+        let supply = |kind| self.player.inventory.supply(kind);
+        if vitals.thirst < SOON && supply(SupplyKind::Water) == 0 {
+            return Some(Goal::Craft(Recipe::Supply(SupplyKind::Water)));
+        }
+        if vitals.hunger < SOON && supply(SupplyKind::Meal) == 0 {
+            return Some(Goal::Craft(Recipe::Supply(SupplyKind::Meal)));
+        }
+        // Never into the dark without something against wounds.
+        if self.day_night.day > 1 && !self.lairs.is_empty() && supply(SupplyKind::Bandage) < 2 {
+            return Some(Goal::Craft(Recipe::Supply(SupplyKind::Bandage)));
+        }
+        let poisoned = vitals.ailments.contains_key(&Ailment::Poisoned);
+        if poisoned && supply(SupplyKind::Antidote) == 0 {
+            return Some(Goal::Craft(Recipe::Supply(SupplyKind::Antidote)));
+        }
+        [NoteId::LastWatch, NoteId::Carpenter]
+            .into_iter()
+            .find(|note| !self.lairs.is_empty() && !self.notes.contains(note))
+            .map(Goal::Read)
+    }
+
+    fn has_torch(&self) -> bool {
+        self.player
+            .inventory
+            .tools
+            .keys()
+            .any(|tool| tool.is_light())
+    }
+
+    fn is_ready_for_the_dark(&self) -> bool {
+        self.has_torch() && self.player.inventory.supply(SupplyKind::Flare) >= 2
+    }
+
+    /// Getting ready for the next lair, and going there.
+    fn goal_of_the_search(&self) -> Goal {
+        let inventory = &self.player.inventory;
+        let installed =
+            |zone: Zone| (zone.part()).is_some_and(|part| self.shipyard.installed.contains(&part));
+        let Some(zone) = Zone::LAIRS.into_iter().find(|zone| !installed(*zone)) else {
+            return Goal::InstallParts;
+        };
+        // Carried out of its lair and dropped somewhere.
+        if let Some(part) = zone.part()
+            && (self.pickups.iter())
+                .any(|p| p.loot == Loot::ShipPart(part) && super::lair_at(p.position).is_none())
+        {
+            return Goal::Take(part);
+        }
+        let prepare = |cost: Cost, then: Goal| first_part(inventory, cost).unwrap_or(then);
+        if let Some(gear) = zone.gear()
+            && !inventory.gear.contains(&gear)
+            && !self.lair(zone).is_some_and(|lair| lair.open)
+        {
+            let craft = Goal::Craft(Recipe::Gear(gear));
+            return prepare(craft.cost(), craft);
+        }
+        if !self.has_torch() {
+            return Goal::Craft(Recipe::Tool(ToolKind::Torch, ToolTier::Wood));
+        }
+        if inventory.supply(SupplyKind::Flare) < 2 {
+            return Goal::Craft(Recipe::Supply(SupplyKind::Flare));
+        }
+        if zone == Zone::Forest
+            && let Some(goal) = first_part(inventory, config::HOIST_COST)
+        {
+            return goal;
+        }
+        Goal::Enter(zone)
+    }
+
+    fn goal_below(&self, zone: Zone) -> Goal {
+        let inventory = &self.player.inventory;
+        let Some(part) = zone.part() else {
+            return Goal::Leave(zone);
+        };
+        if self.shipyard.installed.contains(&part) || inventory.ship_parts.contains(&part) {
+            return Goal::Leave(zone);
+        }
+        let hint = match zone {
+            Zone::Beach => None,
+            Zone::Forest => Some(NoteId::Purser),
+            Zone::TidalCave => Some(NoteId::Diver),
+            Zone::Ruins => Some(NoteId::Scholar),
+        };
+        let puzzle = self.lair(zone).map_or(Puzzle::Solved, |lair| lair.puzzle);
+        match puzzle {
+            Puzzle::Hoist if !inventory.can_afford(config::HOIST_COST) => Goal::Leave(zone),
+            Puzzle::Unsealed | Puzzle::Solved => Goal::Take(part),
+            Puzzle::Dials { .. }
+            | Puzzle::Valves { .. }
+            | Puzzle::Switches { .. }
+            | Puzzle::Hoist
+            | Puzzle::Hoisting { .. }
+            | Puzzle::Draining { .. }
+            | Puzzle::Collapsing { .. } => (hint.filter(|note| !self.notes.contains(note)))
+                .map_or(Goal::Solve(zone), Goal::Read),
+        }
     }
 
     /// How much is still missing for a goal of the things that nobody can make.
