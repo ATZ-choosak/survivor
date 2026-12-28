@@ -147,7 +147,7 @@ pub const BOSS_RADIUS: f32 = 1.0;
 pub const BOSS_PATROL_RADIUS: f32 = 8.0;
 /// A boss notices the player from this far.
 pub const BOSS_SIGHT: f32 = 14.0;
-/// A boss gives up when the player is this far from its home.
+/// A boss gives up when it is this far from its home, unless the player is right there.
 pub const BOSS_LEASH: f32 = 40.0;
 /// Share of its full hit points that a patrolling boss regains per second.
 pub const BOSS_HEAL_PER_SECOND: f32 = 0.05;
@@ -258,8 +258,9 @@ impl BossAttack {
                 attack_ticks: 16,
                 recovery_ticks: 48,
                 from: 0.0,
-                to: 2.8,
-                reach: 3.5,
+                // Beyond the reach of the player's spear, so that nobody can poke for free.
+                to: ATTACK_RANGE + BOSS_RADIUS + 0.1,
+                reach: 4.3,
                 damage_factor: 1.0,
             },
             Self::Charge => AttackSpec {

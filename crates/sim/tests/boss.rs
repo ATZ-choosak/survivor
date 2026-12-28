@@ -100,13 +100,15 @@ fn it_gives_up_far_from_home_and_recovers() {
     boss(&mut state, WARDEN).hp = 100.0;
     idle(&mut state, 1);
     assert_eq!(state_of(&state, WARDEN), BossState::Chase);
-    state.player.position = HOME + Vec3::Z * (BOSS_LEASH + 0.5);
+    boss(&mut state, WARDEN).position = HOME + Vec3::Z * (BOSS_LEASH + 0.5);
+    state.player.position = HOME + Vec3::Z * (BOSS_LEASH + 13.0);
     idle(&mut state, 1);
     assert_eq!(
         state_of(&state, WARDEN),
         BossState::Patrol { waypoint: HOME }
     );
     idle(&mut state, (1.0 / BOSS_HEAL_PER_SECOND) as u32 * TICK_HZ);
+    assert!(matches!(state_of(&state, WARDEN), BossState::Patrol { .. }));
     assert_eq!(boss(&mut state, WARDEN).hp, WARDEN.spec().max_hp);
 }
 
@@ -115,7 +117,7 @@ fn each_attack_is_telegraphed_performed_and_recovered_from_on_the_exact_ticks() 
     for (kind, attack, distance) in [
         (WARDEN, BossAttack::Swipe, 2.0),
         (WARDEN, BossAttack::Charge, 8.0),
-        (BossKind::CoralGolem, BossAttack::Slam, 3.5),
+        (BossKind::CoralGolem, BossAttack::Slam, 3.9),
     ] {
         let spec = attack.spec();
         let mut state = meet(kind, distance);
@@ -159,7 +161,7 @@ fn attacks_only_reach_where_they_were_aimed() {
     for (kind, attack, facing, distance, hit) in [
         (WARDEN, swipe, Vec2::Y, 3.0, true),
         (WARDEN, swipe, Vec2::NEG_Y, 3.0, false),
-        (WARDEN, swipe, Vec2::Y, 4.0, false),
+        (WARDEN, swipe, Vec2::Y, 4.6, false),
         (golem, slam, Vec2::NEG_Y, 4.5, true),
         (golem, slam, Vec2::Y, 5.5, false),
     ] {
@@ -398,6 +400,164 @@ fn impossible_bosses_are_rejected_on_load() {
             matches!(result, Err(save::SaveError::Invalid("boss"))),
             "{index}"
         );
+    }
+}
+
+fn add_fence(state: &mut GameState, x: i32, z: i32, hp: f32) -> EntityId {
+    let id = state.allocate_id();
+    state.buildings.push(Building {
+        id,
+        kind: BuildingKind::Fence,
+        cell: GridCell { x, z },
+        rotation: 0,
+        hp,
+    });
+    id
+}
+
+#[test]
+fn no_boss_can_be_poked_from_beyond_its_own_attacks() {
+    for kind in BossKind::ALL {
+        for step in 0..=36 {
+            let mut state = meet(kind, step as f32 / 10.0);
+            boss(&mut state, kind).state = BossState::Chase;
+            idle(&mut state, 1);
+            let state = state_of(&state, kind);
+            assert!(
+                matches!(state, BossState::Telegraph { .. }),
+                "{kind:?} {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn it_fights_back_when_hit_from_outside_its_territory() {
+    let mut state = meet(WARDEN, BOSS_LEASH + 1.0);
+    let near_edge = HOME + Vec3::Z * (BOSS_LEASH - 1.0);
+    boss(&mut state, WARDEN).position = near_edge;
+    boss(&mut state, WARDEN).state = BossState::Patrol {
+        waypoint: near_edge,
+    };
+    idle(&mut state, 1);
+    // Out of its territory, the player is not noticed.
+    assert!(matches!(state_of(&state, WARDEN), BossState::Patrol { .. }));
+    let swing = PlayerInput {
+        attack: true,
+        ..Default::default()
+    };
+    run_on(&mut state, swing, &MEADOW, ATTACK_TICKS);
+    assert!(matches!(
+        state_of(&state, WARDEN),
+        BossState::Telegraph { .. }
+    ));
+    idle(&mut state, 2 * TICK_HZ);
+    assert!(state.player.hp < PLAYER_MAX_HP);
+}
+
+#[test]
+fn a_patrol_breaks_out_of_fences() {
+    let mut state = meet(WARDEN, 300.0);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            if (x, z) != (0, 0) {
+                add_fence(&mut state, x, z, 1.0);
+            }
+        }
+    }
+    idle(&mut state, 60 * TICK_HZ);
+    assert!(state.buildings.len() < 8);
+}
+
+#[test]
+fn the_aim_is_fixed_when_the_telegraph_begins() {
+    let mut state = meet(WARDEN, 3.0);
+    boss(&mut state, WARDEN).state = BossState::Chase;
+    idle(&mut state, 1);
+    state.player.position = HOME + Vec3::X * 3.0;
+    let spec = BossAttack::Swipe.spec();
+    let events = idle(&mut state, spec.telegraph_ticks + spec.attack_ticks);
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(boss(&mut state, WARDEN).facing, Vec2::Y);
+}
+
+#[test]
+fn a_dodge_lets_a_charge_pass() {
+    let mut state = meet(WARDEN, 4.0);
+    // Dodging into it, so that they meet.
+    let dodge = PlayerInput {
+        dodge: true,
+        movement: Vec2::Y,
+        ..Default::default()
+    };
+    boss(&mut state, WARDEN).facing = Vec2::Y;
+    boss(&mut state, WARDEN).state = BossState::Attack {
+        attack: BossAttack::Charge,
+        ticks_left: BossAttack::Charge.spec().attack_ticks,
+    };
+    let mut events = run_on(&mut state, dodge, &MEADOW, 1);
+    events.extend(idle(&mut state, DODGE_TICKS - 1));
+    assert!(events.is_empty(), "{events:?}");
+    let passed = boss(&mut state, WARDEN).position.z - state.player.position.z;
+    assert!(passed > 0.0, "never met");
+}
+
+#[test]
+fn height_separates_a_boss_from_players_and_fences() {
+    let cliff = Land(|_, z| if z > 2.5 { 6.0 } else { 1.0 });
+    let mut state = meet(WARDEN, 3.0);
+    state.player.position.y = 6.0;
+    boss(&mut state, WARDEN).state = BossState::Chase;
+    run_on(&mut state, PlayerInput::default(), &cliff, TICK_HZ);
+    assert_eq!(state_of(&state, WARDEN), BossState::Chase);
+
+    // Fences above, behind and in front; only the last is hit.
+    let mut state = meet(WARDEN, 300.0);
+    add_fence(&mut state, 0, 1, 1.0);
+    let behind = add_fence(&mut state, 0, -1, 1.0);
+    begin(&mut state, WARDEN, BossAttack::Swipe, Vec2::Y);
+    run_on(&mut state, PlayerInput::default(), &cliff, 2);
+    assert_eq!(state.buildings.len(), 2);
+    begin(&mut state, WARDEN, BossAttack::Swipe, Vec2::Y);
+    idle(&mut state, 2);
+    assert_eq!(state.buildings.len(), 1);
+    assert_eq!(state.buildings[0].id, behind);
+}
+
+#[test]
+fn nothing_solid_is_built_on_a_living_boss() {
+    for (alive, built) in [(true, 0), (false, 1)] {
+        let mut state = meet(WARDEN, 4.0);
+        let wood = (ResourceKind::Wood, 100);
+        state.player.inventory.resources.extend([wood]);
+        if !alive {
+            boss(&mut state, WARDEN).hp = 0.0;
+            boss(&mut state, WARDEN).state = BossState::Defeated;
+        }
+        let input = PlayerInput {
+            command: Some(PlayerCommand::Build {
+                kind: BuildingKind::Fence,
+                cell: GridCell { x: 0, z: 0 },
+                rotation: 0,
+            }),
+            ..Default::default()
+        };
+        run_on(&mut state, input, &MEADOW, 1);
+        assert_eq!(state.buildings.len(), built);
+    }
+}
+
+#[test]
+fn a_charge_stops_at_deep_water_without_a_crash() {
+    let shore = Land(|_, z| if z > 6.0 { -3.0 } else { 1.0 });
+    let mut state = meet(WARDEN, 300.0);
+    begin(&mut state, WARDEN, BossAttack::Charge, Vec2::Y);
+    run_on(&mut state, PlayerInput::default(), &shore, 30);
+    match state_of(&state, WARDEN) {
+        BossState::Stagger { ticks_left } => {
+            assert!(ticks_left <= BossAttack::Charge.spec().recovery_ticks);
+        }
+        other => panic!("{other:?}"),
     }
 }
 

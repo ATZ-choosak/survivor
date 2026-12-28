@@ -4,7 +4,8 @@ use super::Ground;
 use crate::{
     config,
     model::{
-        Building, BuildingKind, EntityId, GameEvent, GameState, GridCell, Rejection, ToolKind,
+        BossState, Building, BuildingKind, EntityId, GameEvent, GameState, GridCell, Rejection,
+        ToolKind,
     },
 };
 
@@ -29,7 +30,11 @@ pub fn build(
     let taken = state.buildings.iter().any(|b| b.cell == cell)
         || in_the_way(state.shipyard.position.xz())
         || spec.solid_height.is_some()
-            && (in_the_way(player) || state.enemies.iter().any(|e| in_the_way(e.position.xz())));
+            && (in_the_way(player)
+                || state.enemies.iter().any(|e| in_the_way(e.position.xz()))
+                || (state.bosses.iter())
+                    .filter(|boss| boss.state != BossState::Defeated)
+                    .any(|boss| cell.distance(boss.position.xz()) < config::BOSS_RADIUS));
     if taken {
         return Err(Rejection::Occupied);
     }

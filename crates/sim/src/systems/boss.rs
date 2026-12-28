@@ -53,7 +53,9 @@ fn patrol(
     ground: &impl Ground,
 ) -> BossState {
     let player = state.player.position.xz();
-    if player.distance(boss.position.xz()) <= config::BOSS_SIGHT && in_territory(boss, player) {
+    if player.distance(boss.position.xz()) <= config::BOSS_SIGHT
+        && player.distance(boss.home.xz()) <= config::BOSS_LEASH
+    {
         return BossState::Chase;
     }
     let max_hp = boss.kind.spec().max_hp;
@@ -62,7 +64,14 @@ fn patrol(
 
     let speed = boss.kind.spec().speed / 2.0;
     let around = surroundings(state, ground);
+    let wanted = (waypoint - boss.position)
+        .xz()
+        .clamp_length_max(speed * TICK_SECONDS);
+    let obstructed = around.obstacle(boss.position, wanted).is_some();
     let moving = walk(boss, waypoint.xz(), speed, &around);
+    if !moving && obstructed {
+        return telegraph(boss, BossAttack::Swipe);
+    }
     if moving && boss.position.xz().distance(waypoint.xz()) > 0.5 {
         BossState::Patrol { waypoint }
     } else {
@@ -74,7 +83,7 @@ fn patrol(
 
 fn chase(boss: &mut Boss, state: &mut GameState, ground: &impl Ground) -> BossState {
     let player = state.player.position;
-    if !in_territory(boss, player.xz()) {
+    if gives_up(boss, player) {
         return BossState::Patrol {
             waypoint: boss.home,
         };
@@ -190,7 +199,10 @@ fn perform(
                 return crash();
             }
             if allowed.distance(motion) > motion.length() * 0.5 {
-                return crash();
+                let to = boss.position.xz() + motion;
+                // It stops short of deep water by itself.
+                let deep = ground.height_at(to.x, to.y) < -config::MAX_WADE_DEPTH;
+                return if deep { recover } else { crash() };
             }
             shift(boss, allowed, ground);
             if touches(boss, &state.player) {
@@ -223,8 +235,12 @@ fn touches(boss: &Boss, player: &Player) -> bool {
     combat::within_melee(boss.position, player.position, reach)
 }
 
-fn in_territory(boss: &Boss, player: Vec2) -> bool {
-    player.distance(boss.home.xz()) <= config::BOSS_LEASH
+/// Judged by where the boss is, so that nobody can hit it from just outside without an answer.
+fn gives_up(boss: &Boss, player: Vec3) -> bool {
+    let home = boss.home.xz();
+    let in_a_fight = combat::within_melee(boss.position, player, BossAttack::Swipe.spec().to);
+    let strayed = boss.position.xz().distance(home) > config::BOSS_LEASH && !in_a_fight;
+    strayed || player.xz().distance(home) > config::BOSS_LEASH + config::BOSS_SIGHT
 }
 
 fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundings<'a, G> {
