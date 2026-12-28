@@ -33,6 +33,7 @@ const FORWARD: PlayerInput = PlayerInput {
     dodge: false,
     attack: false,
     interact: false,
+    command: None,
 };
 const INTERACT: PlayerInput = PlayerInput {
     movement: Vec2::ZERO,
@@ -214,12 +215,19 @@ fn day_and_night_change_on_the_exact_tick() {
     assert_eq!(state.day_night.phase, DayPhase::Day);
     assert_eq!(
         run(&mut state, idle, &FLAT, 1),
-        [GameEvent::PhaseChanged {
-            day: 1,
-            phase: DayPhase::Night
-        }]
+        [
+            GameEvent::PhaseChanged {
+                day: 1,
+                phase: DayPhase::Night
+            },
+            GameEvent::WaveStarted { day: 1 }
+        ]
     );
-    assert!(run(&mut state, idle, &FLAT, NIGHT_TICKS - 1).is_empty());
+    for _ in 1..NIGHT_TICKS {
+        // The wave is not the subject here.
+        state.enemies.clear();
+        assert!(run(&mut state, idle, &FLAT, 1).is_empty());
+    }
     assert_eq!(
         run(&mut state, idle, &FLAT, 1),
         [GameEvent::PhaseChanged {
@@ -517,18 +525,54 @@ fn parts_install_only_within_ship_range() {
 #[test]
 fn saves_with_impossible_values_are_rejected() {
     type Break = fn(&mut GameState);
-    let cases: [(&str, Break); 7] = [
+    let cases: [(&str, Break); 15] = [
         ("tick", |s| s.tick = u64::MAX),
         ("day", |s| s.day_night.day = u32::MAX),
         ("time of day", |s| s.day_night.elapsed_ticks = DAY_TICKS),
         ("hp", |s| s.player.hp = -5.0),
         ("stamina", |s| s.player.stamina = 1e30),
         ("position", |s| s.player.position.x = 1e38),
-        ("id", |s| s.pickups[0].id = EntityId(1)),
+        ("id", |s| s.pickups[0].id = EntityId(3)),
+        ("duplicate id", |s| s.pickups[0].id = s.enemies[0].id),
+        ("duplicate cell", |s| {
+            let id = s.allocate_id();
+            let copy = s.buildings[0].clone();
+            s.buildings.push(Building { id, ..copy });
+        }),
+        ("building", |s| s.buildings[0].rotation = 4),
+        ("building", |s| s.buildings[0].cell.x = i32::MIN),
+        ("building hp", |s| s.buildings[0].hp = 0.0),
+        ("enemy hp", |s| s.enemies[0].hp = 1e9),
+        ("enemy cooldown", |s| {
+            s.enemies[0].attack_cooldown_ticks = u32::MAX;
+        }),
+        ("player action", |s| {
+            s.player.action = PlayerAction::Attack {
+                ticks_left: u32::MAX,
+            };
+        }),
     ];
     for (expected, break_it) in cases {
         let mut state = new_game();
         state.spawn_pickup(Loot::ShipPart(ShipPart::Sail), Vec3::ZERO);
+        let id = state.allocate_id();
+        state.buildings.push(Building {
+            id,
+            kind: BuildingKind::Fence,
+            cell: GridCell { x: 0, z: 0 },
+            rotation: 0,
+            hp: 1.0,
+        });
+        let id = state.allocate_id();
+        state.enemies.push(Enemy {
+            id,
+            kind: EnemyKind::Crawler,
+            position: Vec3::ZERO,
+            hp: 1.0,
+            target: EnemyTarget::Player,
+            attack_cooldown_ticks: 0,
+        });
+        assert!(save::from_json(&save::to_json(&state).unwrap()).is_ok());
         break_it(&mut state);
         match save::from_json(&save::to_json(&state).unwrap()) {
             Err(save::SaveError::Invalid(what)) => assert_eq!(what, expected),

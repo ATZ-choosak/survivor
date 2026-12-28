@@ -1,10 +1,17 @@
 //! The rules, run in a fixed order once per tick by [`GameState::step`].
 
+mod building;
+mod combat;
+mod crafting;
 mod day_night;
+mod enemies;
 mod loot;
+mod movement;
 mod player;
+mod wave;
 
-use crate::model::{GameEvent, GameState, PlayerInput, RunState};
+use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
+use movement::Surroundings;
 
 /// What the simulation needs to know about the terrain.
 pub trait Ground {
@@ -23,9 +30,42 @@ impl GameState {
         }
         self.tick += 1;
         day_night::step(&mut self.day_night, events);
-        player::step(&mut self.player, input, ground);
+        wave::step(self, ground, events);
+        let around = Surroundings {
+            ground,
+            buildings: &self.buildings,
+        };
+        player::step(&mut self.player, input, &around);
+        combat::swing(self, events);
         if input.interact {
             loot::interact(self, events);
+        }
+        if let Some(command) = input.command
+            && let Err(reason) = self.carry_out(command, ground, events)
+        {
+            events.push(GameEvent::CommandRejected(reason));
+        }
+        enemies::step(self, ground, events);
+        combat::spring_traps(self, events);
+        combat::remove_destroyed(self, events);
+    }
+
+    fn carry_out(
+        &mut self,
+        command: PlayerCommand,
+        ground: &impl Ground,
+        events: &mut Vec<GameEvent>,
+    ) -> Result<(), Rejection> {
+        match command {
+            PlayerCommand::Craft { tool, tier } => {
+                crafting::craft(&mut self.player.inventory, tool, tier, events)
+            }
+            PlayerCommand::Build {
+                kind,
+                cell,
+                rotation,
+            } => building::build(self, kind, cell, rotation, ground, events),
+            PlayerCommand::Repair(id) => building::repair(self, id, events),
         }
     }
 }

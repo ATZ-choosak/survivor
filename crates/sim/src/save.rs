@@ -1,15 +1,18 @@
 //! Versioned JSON saves. File access belongs to the caller.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
 use glam::Vec3;
 
-use crate::{config, model::GameState};
+use crate::{
+    config,
+    model::{GameState, PlayerAction},
+};
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
-pub const SAVE_VERSION: u32 = 1;
+pub const SAVE_VERSION: u32 = 2;
 
 #[derive(Debug)]
 pub enum SaveError {
@@ -77,12 +80,26 @@ pub fn from_json(json: &str) -> Result<GameState, SaveError> {
 fn validate(state: &GameState) -> Result<(), SaveError> {
     const MAX_COUNT: u32 = u32::MAX / 2;
     const MAX_COORDINATE: f32 = 100_000.0;
+    const MAX_CELL: u32 = (MAX_COORDINATE / config::BUILDING_CELL) as u32;
     let in_world = |p: Vec3| p.abs().max_element() <= MAX_COORDINATE;
     let player = &state.player;
     let day_night = &state.day_night;
-    let ids = (state.buildings.iter().map(|b| b.id))
-        .chain(state.pickups.iter().map(|p| p.id))
-        .chain(state.enemies.iter().map(|e| e.id));
+    let ids = || {
+        (state.buildings.iter().map(|b| b.id))
+            .chain(state.pickups.iter().map(|p| p.id))
+            .chain(state.enemies.iter().map(|e| e.id))
+    };
+    let unique_ids: BTreeSet<_> = ids().collect();
+    let unique_cells: BTreeSet<_> = state.buildings.iter().map(|b| b.cell).collect();
+    let action_fits = match player.action {
+        PlayerAction::Free => true,
+        PlayerAction::Attack { ticks_left } => ticks_left <= config::ATTACK_TICKS,
+        PlayerAction::Dodge {
+            ticks_left,
+            direction,
+        } => ticks_left <= config::DODGE_TICKS && direction.length() <= 1.001,
+    };
+    let hp_fits = |hp: f32, max: f32| hp > 0.0 && hp <= max;
     let positions = [player.position, player.velocity, state.shipyard.position]
         .into_iter()
         .chain(state.pickups.iter().map(|p| p.position))
@@ -97,7 +114,31 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             "time of day",
         ),
         (state.next_id <= MAX_COUNT, "next id"),
-        (ids.into_iter().all(|id| id.0 < state.next_id), "id"),
+        (ids().all(|id| id.0 < state.next_id), "id"),
+        (unique_ids.len() == ids().count(), "duplicate id"),
+        (
+            unique_cells.len() == state.buildings.len(),
+            "duplicate cell",
+        ),
+        (
+            state.buildings.iter().all(|b| {
+                b.rotation < 4 && b.cell.x.unsigned_abs().max(b.cell.z.unsigned_abs()) <= MAX_CELL
+            }),
+            "building",
+        ),
+        (
+            (state.buildings.iter()).all(|b| hp_fits(b.hp, b.kind.spec().max_hp)),
+            "building hp",
+        ),
+        (
+            (state.enemies.iter()).all(|e| hp_fits(e.hp, e.kind.spec().max_hp)),
+            "enemy hp",
+        ),
+        (
+            (state.enemies.iter()).all(|e| e.attack_cooldown_ticks <= e.kind.attack_ticks()),
+            "enemy cooldown",
+        ),
+        (action_fits, "player action"),
         (positions.into_iter().all(in_world), "position"),
         ((0.0..=config::PLAYER_MAX_HP).contains(&player.hp), "hp"),
         (

@@ -25,8 +25,10 @@
 mod chunk_mesh;
 mod config;
 mod heightmap;
+mod sites;
 mod spawn;
 
 pub use chunk_mesh::{ChunkMesh, LOD_COUNT, build_chunk_mesh};
 pub use config::{ConfigError, NoiseLayer, SEA_LEVEL, WorldConfig};
 pub use heightmap::Heightmap;
+pub use sites::Sites;

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use rand_chacha::rand_core::Rng;
 use sim::{
     save::{self, SaveError},
@@ -53,7 +53,10 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
     state.tick = 12_345;
     state.run = RunState::Departing { ticks_left: 99 };
     state.player.position = Vec3::new(0.1, -1.0 / 3.0, 1e-7);
-    state.player.action = PlayerAction::Dodge { ticks_left: 5 };
+    state.player.action = PlayerAction::Dodge {
+        ticks_left: 5,
+        direction: Vec2::X,
+    };
     let inventory = &mut state.player.inventory;
     inventory.resources.insert(ResourceKind::Wood, 12);
     inventory.tools.insert(ToolKind::Axe, ToolTier::Stone);

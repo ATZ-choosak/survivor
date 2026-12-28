@@ -1,7 +1,8 @@
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{BossKind, Loot};
+use crate::config::BUILDING_CELL;
 
 /// Identifies one enemy, building or pickup for the lifetime of a save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -44,6 +45,28 @@ pub enum BuildingKind {
 pub struct GridCell {
     pub x: i32,
     pub z: i32,
+}
+
+impl GridCell {
+    /// The cell that contains world `x`, `z`.
+    pub fn containing(x: f32, z: f32) -> Self {
+        Self {
+            x: (x / BUILDING_CELL).floor() as i32,
+            z: (z / BUILDING_CELL).floor() as i32,
+        }
+    }
+
+    /// Middle of the cell as world `(x, z)`.
+    pub fn centre(self) -> Vec2 {
+        (Vec2::new(self.x as f32, self.z as f32) + 0.5) * BUILDING_CELL
+    }
+
+    /// Horizontal distance from world `(x, z)` to the nearest point of the cell; 0 inside it.
+    pub fn distance(self, xz: Vec2) -> f32 {
+        ((xz - self.centre()).abs() - BUILDING_CELL / 2.0)
+            .max(Vec2::ZERO)
+            .length()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

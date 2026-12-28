@@ -5,7 +5,8 @@ use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Boss, BossKind, BossState, Building, Enemy, EntityId, Inventory, Loot, Pickup, Shipyard,
+    Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, GridCell, Inventory, Loot,
+    Pickup, Shipyard, ToolKind, ToolTier,
 };
 use crate::config;
 
@@ -39,11 +40,17 @@ impl DayNightState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PlayerAction {
     Free,
-    Attack { ticks_left: u32 },
-    Dodge { ticks_left: u32 },
+    Attack {
+        ticks_left: u32,
+    },
+    Dodge {
+        ticks_left: u32,
+        /// World `(x, z)` direction, chosen at the start.
+        direction: Vec2,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,9 +67,25 @@ pub struct Player {
     pub inventory: Inventory,
 }
 
+/// A deliberate use of resources, chosen from a menu or a build preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerCommand {
+    Craft {
+        tool: ToolKind,
+        tier: ToolTier,
+    },
+    Build {
+        kind: BuildingKind,
+        cell: GridCell,
+        /// Clockwise quarter turns, 0 to 3.
+        rotation: u8,
+    },
+    Repair(EntityId),
+}
+
 /// Player intent for one tick, already translated from keys and mouse.
 ///
-/// `jump`, `dodge`, `attack` and `interact` are presses: set them for a single tick.
+/// `jump`, `dodge`, `attack`, `interact` and `command` are presses: set them for a single tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayerInput {
     /// Local movement: x is right, y is forward. Length at most 1.
@@ -73,6 +96,7 @@ pub struct PlayerInput {
     pub dodge: bool,
     pub attack: bool,
     pub interact: bool,
+    pub command: Option<PlayerCommand>,
 }
 
 /// Overall progress of a run.

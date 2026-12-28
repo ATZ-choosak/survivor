@@ -1,13 +1,16 @@
 //! Plays a short scripted run without a window: `cargo run -p sim --example scripted_run`.
 
 use glam::{Vec2, Vec3};
-use sim::{config::TICK_HZ, *};
+use sim::{
+    config::{ATTACK_RANGE, TICK_HZ},
+    *,
+};
 
 struct Flat;
 
 impl Ground for Flat {
     fn height_at(&self, _x: f32, _z: f32) -> f32 {
-        0.0
+        1.0
     }
 }
 
@@ -46,9 +49,29 @@ impl Demo {
         });
     }
 
+    /// Faces the nearest enemy and swings when it is close.
+    fn fight(&self) -> PlayerInput {
+        let at = self.state.player.position;
+        let nearest = (self.state.enemies.iter())
+            .map(|enemy| enemy.position - at)
+            .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
+        nearest.map_or_else(PlayerInput::default, |offset| PlayerInput {
+            yaw: (-offset.x).atan2(-offset.z),
+            attack: offset.length() < ATTACK_RANGE,
+            ..PlayerInput::default()
+        })
+    }
+
+    fn order(&mut self, command: PlayerCommand) {
+        self.step(PlayerInput {
+            command: Some(command),
+            ..PlayerInput::default()
+        });
+    }
+
     fn wait_for(&mut self, phase: DayPhase) {
-        while self.state.day_night.phase != phase {
-            self.step(PlayerInput::default());
+        while self.state.day_night.phase != phase && self.state.run == RunState::Surviving {
+            self.step(self.fight());
         }
     }
 
@@ -78,14 +101,21 @@ impl Demo {
 }
 
 fn main() {
-    let ship = Vec3::new(10.0, 0.0, 0.0);
-    let wood = Vec3::new(-20.0, 0.0, -30.0);
-    let part = Vec3::new(-60.0, 0.0, -80.0);
+    let ship = Vec3::new(10.0, 1.0, 0.0);
+    let wood = Vec3::new(-20.0, 1.0, -30.0);
+    let part = Vec3::new(-60.0, 1.0, -80.0);
     let mut state = GameState::new(1, Vec3::ZERO, ship, |_| part);
     state.spawn_pickup(
         Loot::Resource {
             kind: ResourceKind::Wood,
-            amount: 5,
+            amount: 9,
+        },
+        wood,
+    );
+    state.spawn_pickup(
+        Loot::Resource {
+            kind: ResourceKind::Fiber,
+            amount: 3,
         },
         wood,
     );
@@ -98,15 +128,31 @@ fn main() {
     demo.report("start on the beach");
     demo.walk_to(wood, false);
     demo.interact();
-    demo.report("collected wood");
+    demo.interact();
+    demo.report("collected wood and fiber");
     demo.walk_to(part, true);
     demo.interact();
     demo.report("sprinted to the rudder");
     demo.walk_to(ship, false);
     demo.interact();
     demo.report("installed it on the ship");
+    demo.order(PlayerCommand::Craft {
+        tool: ToolKind::Spear,
+        tier: ToolTier::Wood,
+    });
+    let at = demo.state.player.position;
+    let here = GridCell::containing(at.x, at.z);
+    demo.order(PlayerCommand::Build {
+        kind: BuildingKind::Fence,
+        cell: GridCell {
+            x: here.x - 1,
+            ..here
+        },
+        rotation: 0,
+    });
+    demo.report("made a spear and a fence");
     demo.wait_for(DayPhase::Night);
     demo.report("night falls");
     demo.wait_for(DayPhase::Day);
-    demo.report("survived until morning");
+    demo.report("the night is over");
 }
