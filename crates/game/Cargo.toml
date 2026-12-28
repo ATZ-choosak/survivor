@@ -1,0 +1,20 @@
+[package]
+name = "game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "survivor"
+path = "src/main.rs"
+
+[features]
+# Developer tooling, never enabled in shipped builds.
+dev = []
+
+[dependencies]
+bevy.workspace = true
+
+[lints]
+workspace = true
