@@ -134,7 +134,8 @@ fn walk(enemy: &mut Enemy, goal: Vec2, all: &[Enemy], around: &Surroundings<impl
     let direction = (ahead + separation(enemy, all)).clamp_length_max(1.0);
     let wanted = direction * enemy.kind.spec().speed * TICK_SECONDS;
     let motion = around.allowed_motion(enemy.position, wanted);
-    if motion.dot(ahead) < wanted.dot(ahead) * STUCK_PROGRESS {
+    // Being pushed back by the pack is not being stuck.
+    if motion != wanted && motion.dot(ahead) < wanted.dot(ahead) * STUCK_PROGRESS {
         // Stopped by the terrain, let go of a building that cannot be reached.
         enemy.target = around
             .obstacle(enemy.position, wanted)

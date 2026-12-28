@@ -577,6 +577,8 @@ fn the_golem_is_shielded_while_the_sea_covers_its_feet() {
             boss(&mut state, kind).state = BossState::Stagger {
                 ticks_left: BOSS_CRASH_TICKS,
             };
+            boss(&mut state, kind).home.y = 0.0;
+            // Lured uphill, it is still shielded.
             boss(&mut state, kind).position.y = 0.0;
             state.player.position.y = 0.0;
             let events = run_on(&mut state, swing, &shore, ATTACK_TICKS);
@@ -584,6 +586,20 @@ fn the_golem_is_shielded_while_the_sea_covers_its_feet() {
             assert_eq!(hurt(&events, Target::Boss(kind)), [expected]);
         }
     }
+}
+
+#[test]
+fn a_raging_lord_is_faster() {
+    let distance = |share: f32| {
+        let lord = BossKind::IslandLord;
+        // Between its attacks, so that it walks.
+        let mut state = meet(lord, 4.9);
+        boss(&mut state, lord).hp = lord.spec().max_hp * share;
+        boss(&mut state, lord).state = BossState::Chase;
+        idle(&mut state, 4);
+        boss(&mut state, lord).position.distance(HOME)
+    };
+    assert!((distance(0.4) / distance(1.0) - LORD_RAGE_SPEED).abs() < 0.01);
 }
 
 #[test]

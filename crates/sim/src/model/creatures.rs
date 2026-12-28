@@ -104,11 +104,12 @@ impl Boss {
         }
     }
 
-    /// Whether the sea at this level shields it. The golem has to be fought at low tide.
+    /// Whether the sea at this level shields it. The golem has to be fought at low tide, also
+    /// when it has been lured to higher ground.
     pub fn is_shielded(&self, sea: f32) -> bool {
         match self.kind {
             BossKind::WreckWarden | BossKind::IslandLord => false,
-            BossKind::CoralGolem => sea > self.position.y,
+            BossKind::CoralGolem => sea > self.home.y,
         }
     }
 }

@@ -82,21 +82,17 @@ const _: () = assert!(WAVE_MAX * WAVE_SPAWN_TICKS < NIGHT_TICKS);
 /// From this day on, every `BRUTE_EVERY`th enemy is a brute.
 pub const BRUTE_FIRST_DAY: u32 = 2;
 pub const BRUTE_EVERY: u32 = 4;
-/// Every morning, resources wash up or grow back until this many pickups lie around.
-pub const FORAGE_COUNT: usize = 60;
+/// Every morning, each kind of resource is filled up to this many pickups, of this amount each.
+/// Counted by kind, so that wood keeps coming even if nobody collects the rest.
+pub const FORAGE: [(ResourceKind, usize, u32); 4] = [
+    (ResourceKind::Wood, 26, 4),
+    (ResourceKind::Fiber, 16, 3),
+    (ResourceKind::Stone, 9, 4),
+    (ResourceKind::Scrap, 9, 3),
+];
 /// They appear between these distances from the ship.
 pub const FORAGE_MIN_DISTANCE: f32 = 10.0;
 pub const FORAGE_MAX_DISTANCE: f32 = 160.0;
-/// What a place yields, as likely as it is listed.
-pub const FORAGE: [(ResourceKind, u32); 7] = [
-    (ResourceKind::Wood, 4),
-    (ResourceKind::Wood, 4),
-    (ResourceKind::Wood, 4),
-    (ResourceKind::Fiber, 3),
-    (ResourceKind::Fiber, 3),
-    (ResourceKind::Stone, 4),
-    (ResourceKind::Scrap, 3),
-];
 
 /// Enemies appear between these distances from the player, or from a departing ship.
 pub const SPAWN_MIN_DISTANCE: f32 = 25.0;
@@ -134,8 +130,8 @@ pub const DEPARTURE_SPAWN_TICKS: u32 = seconds(6);
 /// During the departure, a crawler goes for the player instead of the ship within this range.
 pub const CRAWLER_DISTRACTION: f32 = 8.0;
 
-/// Damage factor against the coral golem while the sea covers its feet.
-pub const GOLEM_WET_FACTOR: f32 = 0.25;
+/// Damage factor against the coral golem while the sea floods its cave.
+pub const GOLEM_WET_FACTOR: f32 = 0.1;
 /// Below this share of its hit points the island lord rages.
 pub const LORD_RAGE_HP: f32 = 0.5;
 pub const LORD_RAGE_SPEED: f32 = 1.25;

@@ -106,13 +106,13 @@ fn the_last_part_starts_the_countdown_and_the_ship_is_what_they_come_for() {
     // Far from the ship, the player is left alone.
     state.player.position = Vec3::X * 300.0;
     let mut kinds = Vec::new();
-    for _ in 0..60 * TICK_HZ {
+    for _ in 0..30 * TICK_HZ {
         run_on(&mut state, IDLE, &MEADOW, 1);
         for enemy in &state.enemies {
             if !kinds.contains(&enemy.kind) {
                 kinds.push(enemy.kind);
             }
-            assert_ne!(enemy.target, EnemyTarget::Building(EntityId(0)));
+            assert_eq!(enemy.target, EnemyTarget::Ship);
         }
     }
     assert_eq!(kinds.len(), 2);
@@ -144,6 +144,79 @@ fn a_wrecked_ship_ends_the_countdown_until_it_is_repaired() {
     assert_eq!(events, vec![GameEvent::ShipRepaired; blows as usize]);
     let events = run_on(&mut state, INTERACT, &MEADOW, 1);
     assert_eq!(events, [GameEvent::DepartureStarted]);
+}
+
+#[test]
+fn a_departure_replaces_the_wave_and_outlasts_the_dawn() {
+    let mut state = nearly_done();
+    state.start_at(DayPhase::Day, DAY_TICKS - 10);
+    run_on(&mut state, INTERACT, &MEADOW, 1);
+    state.player.position = Vec3::X * 300.0;
+    state.shipyard.hp = SHIP_MAX_HP;
+    let events = run_on(&mut state, IDLE, &MEADOW, 20 * TICK_HZ);
+    assert_eq!(state.day_night.phase, DayPhase::Night);
+    let wave = |e: &GameEvent| matches!(e, GameEvent::WaveStarted { .. });
+    assert!(!events.iter().any(wave));
+    let attackers = (20 * TICK_HZ / DEPARTURE_SPAWN_TICKS) as usize;
+    assert_eq!(state.enemies.len(), attackers);
+
+    state.day_night.elapsed_ticks = NIGHT_TICKS - 1;
+    run_on(&mut state, IDLE, &MEADOW, 1);
+    assert_eq!(state.day_night.phase, DayPhase::Day);
+    assert!(state.enemies.len() >= attackers);
+}
+
+#[test]
+fn a_ship_lost_on_the_last_tick_does_not_leave_and_can_be_repaired_under_attack() {
+    let mut state = nearly_done();
+    run_on(&mut state, INTERACT, &MEADOW, 1);
+    state.player.position = SHIP;
+    state.shipyard.hp = 100.0;
+    let wood = (ResourceKind::Wood, 5);
+    state.player.inventory.resources.extend([wood]);
+    let events = run_on(&mut state, INTERACT, &MEADOW, 1);
+    assert_eq!(events, [GameEvent::ShipRepaired]);
+    assert!(matches!(state.run, RunState::Departing { .. }));
+
+    state.run = RunState::Departing { ticks_left: 1 };
+    state.player.position = SHIP - Vec3::X * 4.0;
+    state.shipyard.hp = 1.0;
+    let id = state.allocate_id();
+    state.enemies.push(Enemy {
+        id,
+        kind: EnemyKind::Brute,
+        position: SHIP + Vec3::X * 4.0,
+        hp: 1.0,
+        target: EnemyTarget::Ship,
+        attack_cooldown_ticks: 0,
+    });
+    let events = run_on(&mut state, IDLE, &MEADOW, 1);
+    assert_eq!(events.last(), Some(&GameEvent::DepartureFailed));
+    assert_eq!(state.run, RunState::Surviving);
+}
+
+#[test]
+fn a_crawler_on_its_way_to_the_ship_turns_on_a_player_close_by() {
+    for (distance, target) in [
+        (CRAWLER_DISTRACTION - 1.0, EnemyTarget::Player),
+        (CRAWLER_DISTRACTION + 1.0, EnemyTarget::Ship),
+    ] {
+        let mut state = nearly_done();
+        run_on(&mut state, INTERACT, &MEADOW, 1);
+        let at = SHIP + Vec3::X * 40.0;
+        state.player.position = at + Vec3::Z * distance;
+        let id = state.allocate_id();
+        state.enemies.push(Enemy {
+            id,
+            kind: EnemyKind::Crawler,
+            position: at,
+            hp: 1.0,
+            target: EnemyTarget::Ship,
+            attack_cooldown_ticks: 0,
+        });
+        run_on(&mut state, IDLE, &MEADOW, 1);
+        assert_eq!(state.enemies[0].target, target);
+    }
 }
 
 #[test]
@@ -209,6 +282,40 @@ fn island(x: f32, z: f32) -> f32 {
 }
 
 #[test]
+fn wood_keeps_coming_even_if_nothing_else_is_collected() {
+    let ground = Land(|_, _| 2.0);
+    let mut state = new_game();
+    state.scatter_resources(&ground);
+    let part = Loot::ShipPart(ShipPart::Sail);
+    state.spawn_pickup(part, SHIP);
+    let is_wood = |p: &Pickup| {
+        matches!(
+            p.loot,
+            Loot::Resource {
+                kind: ResourceKind::Wood,
+                ..
+            }
+        )
+    };
+    let (_, wood, _) = FORAGE[0];
+    for _ in 0..10 {
+        state.pickups.retain(|p| !is_wood(p));
+        // A night of kills whose loot nobody wants.
+        for _ in 0..40 {
+            state.spawn_pickup(EnemyKind::Crawler.drops(), SHIP);
+        }
+        state.scatter_resources(&ground);
+        assert_eq!(state.pickups.iter().filter(|p| is_wood(p)).count(), wood);
+        assert_eq!(state.pickups.len(), forage_count() + 1);
+        assert!(state.pickups.iter().any(|p| p.loot == part));
+    }
+}
+
+fn forage_count() -> usize {
+    FORAGE.iter().map(|&(_, count, _)| count).sum()
+}
+
+#[test]
 fn resources_return_every_morning_on_dry_level_ground_and_never_pile_up() {
     // Sea in the west, a cliff in the east.
     let ground = Land(|x: f32, _z| {
@@ -220,7 +327,7 @@ fn resources_return_every_morning_on_dry_level_ground_and_never_pile_up() {
     });
     let mut state = new_game();
     state.scatter_resources(&ground);
-    assert!(state.pickups.len() > FORAGE_COUNT / 2);
+    assert!(state.pickups.len() > forage_count() / 2);
     for day in 0..3 {
         state.pickups.truncate(day * 20);
         state.day_night = DayNightState {
@@ -229,7 +336,7 @@ fn resources_return_every_morning_on_dry_level_ground_and_never_pile_up() {
             elapsed_ticks: NIGHT_TICKS - 1,
         };
         run_on(&mut state, IDLE, &ground, 1);
-        assert!((FORAGE_COUNT / 2..=FORAGE_COUNT).contains(&state.pickups.len()));
+        assert!((forage_count() / 2..=forage_count()).contains(&state.pickups.len()));
         for pickup in &state.pickups {
             let Vec3 { x, y, z } = pickup.position;
             assert_eq!(y, ground.height_at(x, z));
@@ -372,6 +479,8 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
         BossKind::IslandLord => RUINS,
     });
     state.scatter_resources(&ground);
+    // So late that the run has to last through a night.
+    state.start_at(DayPhase::Day, DAY_TICKS / 10 * 9);
     let mut events = Vec::new();
     let limit = 30 * (DAY_TICKS + NIGHT_TICKS);
     let mut ticks = 0;
@@ -398,6 +507,15 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
         state.bosses
     );
     assert_eq!(beaten, 3);
+    assert!(state.day_night.day >= 2);
+    assert!(events.contains(&GameEvent::WaveStarted { day: 1 }));
+    let departure = (events.iter())
+        .position(|e| *e == GameEvent::DepartureStarted)
+        .unwrap();
+    let kills = (events[departure..].iter())
+        .filter(|e| matches!(e, GameEvent::EnemyDefeated { .. }))
+        .count();
+    assert!(kills >= 10, "only {kills} attackers were beaten");
     assert!(at_ship(&state));
 }
 
