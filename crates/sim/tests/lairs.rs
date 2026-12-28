@@ -424,3 +424,22 @@ fn lairs_survive_saving_and_open_in_old_games() {
     assert_eq!(old.lairs[1].puzzle, Puzzle::Valves { turned: 0 });
     assert_eq!(lair_at(old.bosses[1].position), Some(Zone::TidalCave));
 }
+
+#[test]
+fn there_is_a_way_from_every_corner_to_the_face_of_every_wall() {
+    for zone in Zone::LAIRS {
+        let plan = plan(zone).unwrap();
+        for tile in (0..24).flat_map(|z| (0..24).map(move |x| (x, z))) {
+            if plan.is_solid(tile, OPEN) {
+                continue;
+            }
+            for (dx, dz) in [(-1.1, -1.1), (-1.1, 1.1), (1.1, -1.1), (1.1, 1.1)] {
+                let from = plan.centre(tile) + glam::Vec2::new(dx, dz);
+                for (mark, to) in plan.marks() {
+                    let way = walk(plan, from.extend(0.0).xzy(), to, OPEN);
+                    assert!(way.is_some(), "{zone:?} {tile:?} {mark:?}");
+                }
+            }
+        }
+    }
+}

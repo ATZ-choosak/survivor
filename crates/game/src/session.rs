@@ -653,7 +653,9 @@ mod tests {
                     if !sprint {
                         let distance = (ends[0] - camera.position).with_y(0.0).length();
                         assert!(
-                            (distance - speed * SECONDS as f32).abs() < 0.01,
+                            // Hundreds of metres from the middle of the map, each of the 512 steps is
+                            // rounded to 0.06 mm.
+                            (distance - speed * SECONDS as f32).abs() < 0.03,
                             "{distance}"
                         );
                     }

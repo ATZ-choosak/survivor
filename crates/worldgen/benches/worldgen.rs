@@ -6,7 +6,7 @@ use worldgen::{Heightmap, LOD_COUNT, WorldConfig, build_chunk_mesh};
 
 fn benches(c: &mut Criterion) {
     let config = WorldConfig::default();
-    c.bench_function("generate_heightmap_1025", |b| {
+    c.bench_function("generate_heightmap_2049", |b| {
         b.iter(|| Heightmap::generate(black_box(&config)).unwrap());
     });
 

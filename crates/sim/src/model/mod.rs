@@ -3,6 +3,7 @@
 mod crafting;
 mod creatures;
 mod events;
+mod grid;
 mod items;
 mod lairs;
 mod state;
@@ -12,6 +13,7 @@ mod world;
 pub use crafting::*;
 pub use creatures::*;
 pub use events::*;
+pub use grid::NodeGrid;
 pub use items::*;
 pub use lairs::*;
 pub use state::*;

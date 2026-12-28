@@ -60,6 +60,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 buildings: &state.buildings,
                 ship: state.shipyard.position.xz(),
                 nodes: &state.nodes,
+                grid: &state.grid,
             };
             let pace = building_defense::pace(state, &enemy);
             if pace > 0.0 {

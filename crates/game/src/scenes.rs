@@ -64,10 +64,16 @@ pub enum Scene {
     CoalOre,
     /// The middle of the forest.
     Forest,
+    /// A river in the lowland.
+    River,
+    /// The highest fall on the island.
+    Waterfall,
+    /// Snow on the highest ground.
+    Peak,
 }
 
 impl Scene {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 31] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -96,6 +102,9 @@ impl Scene {
         Self::IronOre,
         Self::CoalOre,
         Self::Forest,
+        Self::River,
+        Self::Waterfall,
+        Self::Peak,
     ];
 
     pub fn name(self) -> &'static str {
@@ -128,6 +137,9 @@ impl Scene {
             Self::IronOre => "iron-ore",
             Self::CoalOre => "coal-ore",
             Self::Forest => "forest",
+            Self::River => "river",
+            Self::Waterfall => "waterfall",
+            Self::Peak => "peak",
         }
     }
 }
@@ -262,6 +274,55 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 state.player.grounded = true;
                 *look = Camera::facing(state.player.position, ground(map, from + Vec2::X * 9.0));
                 look.pitch = 0.02;
+            }
+            Scene::River => {
+                // Of the widest river, a calm stretch above the beach.
+                let calm = (map.rivers().iter())
+                    .flat_map(|river| river.points.windows(25))
+                    .filter(|p| p.iter().all(|p| !p.falls && p.level > 2.5))
+                    .max_by(|a, b| a[0].half_width.total_cmp(&b[0].half_width));
+                let Some(calm) = calm else { return };
+                let (near, far) = (Vec2::from(calm[0].at), Vec2::from(calm[14].at));
+                let aside = (far - near).normalize_or(Vec2::X).perp();
+                stand(
+                    state,
+                    look,
+                    map,
+                    near + aside * (calm[0].half_width + 1.5),
+                    far,
+                );
+                look.pitch = -0.14;
+            }
+            Scene::Waterfall => {
+                let falls = (map.rivers().iter())
+                    .flat_map(|river| river.points.windows(16).filter(|p| p[0].falls))
+                    .filter(|p| p[1..].iter().all(|p| !p.falls));
+                let height = |p: &&[worldgen::RiverPoint]| p[0].level - p[1].level;
+                let Some(fall) = falls.max_by(|a, b| height(a).total_cmp(&height(b))) else {
+                    return;
+                };
+                let foot = Vec2::from(fall[9].at);
+                stand(state, look, map, foot, Vec2::from(fall[1].at));
+                look.pitch = 0.16;
+            }
+            Scene::Peak => {
+                let side = map.samples_per_side();
+                let (top, _) = (map.samples().iter().enumerate())
+                    .max_by(|a, b| a.1.total_cmp(b.1))
+                    .expect("a map has samples");
+                let at = Vec2::new(map.world_coord(top % side), map.world_coord(top / side));
+                // The best view is from somewhere level with room in front.
+                let from = (0..32)
+                    .map(|i| at + Vec2::from_angle(i as f32 * FRAC_PI_8 / 2.0) * 90.0)
+                    .filter(|at| map.river_at(at.x, at.y).is_none())
+                    .filter(|at| map.height_at(at.x, at.y) > config::SNOW_LINE + 12.0)
+                    .max_by(|a, b| {
+                        let up = |at: &Vec2| map.normal_at(at.x, at.y)[1];
+                        up(a).total_cmp(&up(b))
+                    })
+                    .unwrap_or(at);
+                stand(state, look, map, from, at);
+                look.pitch = 0.12;
             }
             Scene::Departure => {
                 state.shipyard.installed.extend(ShipPart::ALL);

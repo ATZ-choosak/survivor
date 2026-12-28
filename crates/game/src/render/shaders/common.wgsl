@@ -18,6 +18,7 @@ struct Globals {
     zenith: vec4<f32>,
     horizon: vec4<f32>,
     glow: vec4<f32>,
+    // w: how far trees are drawn.
     sky_light: vec4<f32>,
     ground_light: vec4<f32>,
     // x: metres between terrain samples, y: half the map size in metres, z: sea level,
@@ -42,7 +43,7 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_maps: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
-// Terrain heights, one texel per sample. Not filterable, so read with textureLoad.
+// Heights of the ground and of the rivers, one texel per sample. Not filterable, so read with textureLoad.
 @group(0) @binding(3) var heights: texture_2d<f32>;
 // Surfaces made by tools/blender/materials.py, one per layer. Neutral colors with roughness in
 // alpha, and the first two parts of the normal.

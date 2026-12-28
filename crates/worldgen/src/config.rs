@@ -65,6 +65,9 @@ pub struct WorldConfig {
     pub mountains: NoiseLayer,
     pub warp: NoiseLayer,
 
+    /// Rivers from the mountains to the sea, if there is room for so many.
+    pub rivers: u8,
+
     /// Highest water level above [`SEA_LEVEL`] that the tide reaches. It does not change the
     /// terrain, only where [`Heightmap::find_spawn_point`](crate::Heightmap::find_spawn_point)
     /// may put the player. Pass the tide amplitude of the game rules.
@@ -75,26 +78,27 @@ impl Default for WorldConfig {
     fn default() -> Self {
         Self {
             seed: 1,
-            cells: 1024,
+            cells: 2048,
             spacing: 1.0,
             chunk_cells: 64,
             seabed_depth: 24.0,
             shore_radius: 0.68,
             beach_slope: 0.05,
             hill_inland_width: 160.0,
-            mountain_inland_width: 300.0,
-            hill_height: 12.0,
-            mountain_height: 100.0,
+            mountain_inland_width: 620.0,
+            hill_height: 15.0,
+            mountain_height: 230.0,
             crest_radius: 6.0,
-            warp_amplitude: 110.0,
+            warp_amplitude: 210.0,
             edge_fade_start: 0.84,
             edge_fade_end: 0.97,
             hills: NoiseLayer::new(170.0, 5),
             mountains: NoiseLayer {
                 gain: 0.4,
-                ..NoiseLayer::new(420.0, 4)
+                ..NoiseLayer::new(640.0, 5)
             },
-            warp: NoiseLayer::new(330.0, 4),
+            warp: NoiseLayer::new(620.0, 5),
+            rivers: 5,
             high_tide: 1.5,
         }
     }

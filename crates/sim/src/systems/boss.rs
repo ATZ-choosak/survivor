@@ -296,6 +296,7 @@ pub(super) fn surroundings<'a, G: Ground>(
         ship: state.shipyard.position.xz(),
         // Bosses break through any undergrowth.
         nodes: &[],
+        grid: &state.grid,
     }
 }
 

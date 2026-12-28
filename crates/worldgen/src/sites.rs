@@ -13,7 +13,12 @@ const ARENA_RADIUS: f32 = 10.0;
 /// Largest height difference between the middle of an arena and its edge.
 const ARENA_RELIEF: f32 = 3.5;
 const MIN_SEPARATION: f32 = 100.0;
-const FOREST_DISTANCE: f32 = 170.0;
+const FOREST_DISTANCE: f32 = 190.0;
+const CAVE_DISTANCE: f32 = 430.0;
+const RUINS_DISTANCE: f32 = 520.0;
+/// Between two of the places that are only there to be explored, and from the sites.
+const PLACE_SEPARATION: f32 = 105.0;
+const PLACE_RADIUS: f32 = 6.0;
 const SHIP_DISTANCE: std::ops::RangeInclusive<f32> = 10.0..=30.0;
 
 /// Where the places of the game lie. All can be reached on foot from `spawn`; `y` is the terrain
@@ -25,9 +30,10 @@ pub struct Sites {
     pub ship: [f32; 3],
     /// The wreck, a moderate walk inland or along the coast.
     pub forest: [f32; 3],
-    /// Around the mean water line on the far side: dry at low tide and flooded at high tide.
+    /// Around the mean water line, a long walk along the coast: dry at low tide and flooded at
+    /// high tide.
     pub cave: [f32; 3],
-    /// The temple ruins, as near to the middle of the island as there is room.
+    /// The temple ruins, in the hills.
     pub ruins: [f32; 3],
 }
 
@@ -43,27 +49,30 @@ impl Heightmap {
         let ship = self.best_site(&reachable, |at| {
             let fits = SHIP_DISTANCE.contains(&distance(at, spawn))
                 && at[1] >= high_water
+                && self.is_arena(at, 5.0)
                 && self.normal_at(at[0], at[2])[1] > 0.97;
             // The lowest place is the nearest to the water.
             fits.then_some(at[1])
         })?;
         let ruins = self.best_site(&reachable, |at| {
-            let fits = at[1] > high_water && apart(at, spawn) && self.is_arena(at);
-            fits.then(|| at[0].hypot(at[2]))
+            let fits = (12.0..60.0).contains(&at[1])
+                && apart(at, spawn)
+                && self.is_arena(at, ARENA_RADIUS);
+            fits.then(|| (distance(at, spawn) - RUINS_DISTANCE).abs())
         })?;
         let cave = self.best_site(&reachable, |at| {
             let fits = (-0.5..=0.2).contains(&(at[1] - SEA_LEVEL))
                 && apart(at, spawn)
                 && apart(at, ruins)
-                && self.is_arena(at);
-            fits.then(|| -distance(at, spawn))
+                && self.is_arena(at, ARENA_RADIUS);
+            fits.then(|| (distance(at, spawn) - CAVE_DISTANCE).abs())
         })?;
         let forest = self.best_site(&reachable, |at| {
             let fits = at[1] > high_water + 1.0
                 && apart(at, spawn)
                 && apart(at, ruins)
                 && apart(at, cave)
-                && self.is_arena(at);
+                && self.is_arena(at, ARENA_RADIUS);
             fits.then(|| (distance(at, spawn) - FOREST_DISTANCE).abs())
         })?;
         Some(Sites {
@@ -73,6 +82,48 @@ impl Heightmap {
             cave,
             ruins,
         })
+    }
+
+    /// Up to `count` places with room for something to explore, spread over the whole island and
+    /// all within reach of the spawn point. The nearest to it come first.
+    ///
+    /// Scans the whole map, so call it at load time only.
+    pub fn find_places(&self, sites: &Sites, count: usize) -> Vec<[f32; 3]> {
+        let side = self.samples_per_side();
+        let reachable = self.reachable_from(sites.spawn);
+        let high_water = SEA_LEVEL + self.config().high_tide;
+        let mut candidates: Vec<(u32, usize)> = (0..side)
+            .step_by(STRIDE)
+            .flat_map(|iz| (0..side).step_by(STRIDE).map(move |ix| iz * side + ix))
+            .filter(|&i| reachable[i] && self.samples()[i] > high_water + 1.0)
+            .map(|i| (scrambled(self.config().seed, i as u32), i))
+            .collect();
+        candidates.sort_unstable();
+        let mut places: Vec<[f32; 3]> = Vec::with_capacity(count);
+        let taken = [
+            sites.spawn,
+            sites.ship,
+            sites.forest,
+            sites.cave,
+            sites.ruins,
+        ];
+        for (_, i) in candidates {
+            if places.len() >= count {
+                break;
+            }
+            let at = [
+                self.world_coord(i % side),
+                self.samples()[i],
+                self.world_coord(i / side),
+            ];
+            let apart =
+                (places.iter().chain(&taken)).all(|&other| distance(at, other) >= PLACE_SEPARATION);
+            if apart && self.is_arena(at, PLACE_RADIUS) {
+                places.push(at);
+            }
+        }
+        places.sort_by(|&a, &b| distance(a, sites.spawn).total_cmp(&distance(b, sites.spawn)));
+        places
     }
 
     /// The reachable place with the lowest score; the first one wins a tie.
@@ -104,15 +155,16 @@ impl Heightmap {
     }
 
     /// Whether there is level, walkable room all around.
-    fn is_arena(&self, [x, y, z]: [f32; 3]) -> bool {
+    fn is_arena(&self, [x, y, z]: [f32; 3], radius: f32) -> bool {
         (0..16).all(|i| {
             let (sin, cos) = (i as f32 * std::f32::consts::TAU / 16.0).sin_cos();
             [0.5, 1.0].into_iter().all(|part| {
-                let r = ARENA_RADIUS * part;
+                let r = radius * part;
                 let (x, z) = (x + cos * r, z + sin * r);
                 (self.height_at(x, z) - y).abs() <= ARENA_RELIEF * part
                     && self.normal_at(x, z)[1] >= min_normal_y(MAX_ROUTE_SLOPE)
                     && self.height_at(x, z) > SEA_LEVEL - MAX_ROUTE_DEPTH
+                    && self.river_at(x, z).is_none()
             })
         })
     }
@@ -146,6 +198,14 @@ impl Heightmap {
         }
         reached
     }
+}
+
+/// Puts places in an order that has nothing to do with where they are.
+fn scrambled(seed: u32, i: u32) -> u32 {
+    let mut v = seed.wrapping_mul(0x9E37_79B9) ^ i;
+    v = (v ^ (v >> 16)).wrapping_mul(0x45D9_F3B3);
+    v = (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D);
+    v ^ (v >> 16)
 }
 
 /// The `y` of a unit normal on ground with this rise over run.

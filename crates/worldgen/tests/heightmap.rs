@@ -41,12 +41,12 @@ fn seeds_give_different_islands() {
 #[test]
 fn dimensions_and_coordinates() {
     let map = &maps()[0];
-    assert_eq!(map.samples_per_side(), 1025);
-    assert_eq!(map.samples().len(), 1025 * 1025);
-    assert_eq!(map.world_coord(0), -512.0);
-    assert_eq!(map.world_coord(512), 0.0);
-    assert_eq!(map.world_coord(1024), 512.0);
-    assert_eq!(map.samples()[3 * 1025 + 7], map.sample(7, 3));
+    assert_eq!(map.samples_per_side(), 2049);
+    assert_eq!(map.samples().len(), 2049 * 2049);
+    assert_eq!(map.world_coord(0), -1024.0);
+    assert_eq!(map.world_coord(1024), 0.0);
+    assert_eq!(map.world_coord(2048), 1024.0);
+    assert_eq!(map.samples()[3 * 2049 + 7], map.sample(7, 3));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn every_height_is_finite_and_in_range() {
     for map in maps() {
         let depth = map.config().seabed_depth;
         for &h in map.samples() {
-            assert!(h.is_finite() && (-depth..200.0).contains(&h), "{h}");
+            assert!(h.is_finite() && (-depth..300.0).contains(&h), "{h}");
         }
     }
 }
@@ -66,9 +66,9 @@ fn border_is_clearly_under_water() {
         for i in 0..map.samples_per_side() {
             for h in [
                 map.sample(i, 0),
-                map.sample(i, 1024),
+                map.sample(i, 2048),
                 map.sample(0, i),
-                map.sample(1024, i),
+                map.sample(2048, i),
             ] {
                 assert_eq!(h, -depth);
             }
@@ -94,10 +94,10 @@ fn land_fraction_and_peak_are_sane() {
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
-        assert!((80.0..=150.0).contains(&peak), "seed {seed}: peak {peak}");
-        let x = map.world_coord(at % 1025);
-        let z = map.world_coord(at / 1025);
-        assert!(x.hypot(z) < 260.0, "seed {seed}: peak at {x},{z}");
+        assert!((170.0..=280.0).contains(&peak), "seed {seed}: peak {peak}");
+        let x = map.world_coord(at % 2049);
+        let z = map.world_coord(at / 2049);
+        assert!(x.hypot(z) < 520.0, "seed {seed}: peak at {x},{z}");
     }
 }
 
@@ -137,8 +137,8 @@ fn one_landmass_dominates() {
 fn beaches_are_gentle() {
     for map in maps() {
         let mut slopes = Vec::new();
-        for iz in 0..1025 {
-            for ix in 0..1025 {
+        for iz in 0..2049 {
+            for ix in 0..2049 {
                 if map.sample(ix, iz).abs() < 1.5 {
                     let [x, y, z] = map.sample_normal(ix, iz);
                     slopes.push(x.hypot(z) / y);
@@ -159,10 +159,10 @@ fn beaches_are_gentle() {
 fn height_at_interpolates_on_the_documented_triangles() {
     for map in maps() {
         // Cells across the island, including the last cell of the map.
-        for (ix, iz) in (0..1024)
+        for (ix, iz) in (0..2048)
             .step_by(37)
-            .flat_map(|x| (0..1024).step_by(41).map(move |z| (x, z)))
-            .chain([(1023, 1023)])
+            .flat_map(|x| (0..2048).step_by(41).map(move |z| (x, z)))
+            .chain([(2047, 2047)])
         {
             let (x, z) = (map.world_coord(ix), map.world_coord(iz));
             let h = |dx, dz| map.sample(ix + dx, iz + dz);
@@ -184,7 +184,7 @@ fn height_at_interpolates_on_the_documented_triangles() {
 fn sampling_outside_the_map_is_clamped() {
     let map = &maps()[1];
     let depth = map.config().seabed_depth;
-    for v in [-1e30, -513.0, 513.0, f32::INFINITY, f32::NEG_INFINITY] {
+    for v in [-1e30, -1025.0, 1025.0, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(map.height_at(v, 0.0), -depth);
         assert_eq!(map.height_at(0.0, v), -depth);
         assert_eq!(map.normal_at(v, v), [0.0, 1.0, 0.0]);
@@ -196,16 +196,16 @@ fn sampling_outside_the_map_is_clamped() {
 #[test]
 fn normals_are_central_differences() {
     for map in maps() {
-        for (ix, iz) in [(512, 512), (400, 600), (650, 480), (1, 1023), (0, 1024)] {
+        for (ix, iz) in [(1024, 1024), (800, 1200), (1300, 960), (1, 2047), (0, 2048)] {
             let n = map.sample_normal(ix, iz);
             let at = map.normal_at(map.world_coord(ix), map.world_coord(iz));
             assert_eq!(n, at);
             let length = n.iter().map(|c| c * c).sum::<f32>().sqrt();
             assert!((length - 1.0).abs() < 1e-5 && n[1] > 0.0);
         }
-        let dx = (map.sample(513, 512) - map.sample(511, 512)) / 2.0;
-        let dz = (map.sample(512, 513) - map.sample(512, 511)) / 2.0;
-        let n = map.sample_normal(512, 512);
+        let dx = (map.sample(1025, 1024) - map.sample(1023, 1024)) / 2.0;
+        let dz = (map.sample(1024, 1025) - map.sample(1024, 1023)) / 2.0;
+        let n = map.sample_normal(1024, 1024);
         assert!((n[0] / n[1] + dx).abs() < 1e-4);
         assert!((n[2] / n[1] + dz).abs() < 1e-4);
     }
@@ -257,18 +257,18 @@ fn fingerprint(map: &Heightmap) -> u64 {
 /// island. Raise `GENERATOR_VERSION` whenever these values change.
 #[test]
 fn golden_output_is_unchanged() {
-    for (seed, expected) in [(1, 0x4030_0a64_2bc1_f88e), (42, 0xda2f_04cd_32c9_73a1)] {
+    for (seed, expected) in [(1, 0x0a9b_83c3_9227_1fa8), (42, 0x6ffe_e7b9_d772_25e0)] {
         let map = maps().iter().find(|m| m.config().seed == seed).unwrap();
         let actual = fingerprint(map);
         assert_eq!(actual, expected, "seed {seed} is now {actual:#018x}");
     }
 }
 
-/// The full island at an eighth of the resolution.
+/// The full island at a sixteenth of the resolution.
 fn coarse(seed: u32) -> WorldConfig {
     WorldConfig {
         cells: 128,
-        spacing: 8.0,
+        spacing: 16.0,
         chunk_cells: 8,
         ..WorldConfig::with_seed(seed)
     }
@@ -420,7 +420,7 @@ fn configs_at_the_limits_give_finite_maps_and_meshes() {
 
 #[test]
 fn island_centre_depends_on_the_seed() {
-    let mut centres: Vec<f32> = maps().iter().map(|m| m.sample(512, 512)).collect();
+    let mut centres: Vec<f32> = maps().iter().map(|m| m.sample(1024, 1024)).collect();
     centres.sort_by(f32::total_cmp);
     assert!(centres.windows(2).all(|w| w[1] - w[0] > 0.1), "{centres:?}");
 }
@@ -433,11 +433,77 @@ fn crests_are_smooth_enough_for_the_grid() {
         let h = |x: usize, z: usize| map.samples()[z * side + x];
         for z in 1..side - 1 {
             for x in 1..side - 1 {
+                let at = (map.world_coord(x), map.world_coord(z));
+                if near_river(map, at) {
+                    continue;
+                }
                 let bend_x = h(x - 1, z) + h(x + 1, z) - 2.0 * h(x, z);
                 let bend_z = h(x, z - 1) + h(x, z + 1) - 2.0 * h(x, z);
                 let bend = bend_x.abs().max(bend_z.abs());
-                assert!(bend < 1.0, "seed {}: {bend} at {x}, {z}", map.config().seed);
+                assert!(bend < 1.3, "seed {}: {bend} at {x}, {z}", map.config().seed);
             }
         }
+    }
+}
+
+/// Whether a river has cut the ground here.
+fn near_river(map: &Heightmap, (x, z): (f32, f32)) -> bool {
+    (map.rivers().iter())
+        .flat_map(|river| &river.points)
+        .any(|p| (p.at[0] - x).abs() < 40.0 && (p.at[1] - z).abs() < 40.0)
+}
+
+#[test]
+fn rivers_run_downhill_between_banks_to_the_sea() {
+    for map in maps() {
+        let seed = map.config().seed;
+        let rivers = map.rivers();
+        assert!(rivers.len() >= 4, "seed {seed}: {} rivers", rivers.len());
+        let falls = (rivers.iter().flat_map(|r| &r.points))
+            .filter(|p| p.falls)
+            .count();
+        assert!(falls >= 8, "seed {seed}: {falls} falls");
+        let mut mouths = 0;
+        for river in rivers {
+            assert!(river.points.windows(2).all(|p| p[1].level <= p[0].level));
+            let last = river.points[river.points.len() - 1];
+            mouths += u32::from(last.level < -1.0);
+            for pair in river.points.windows(2) {
+                let ([x, z], [next_x, next_z]) = (pair[0].at, pair[1].at);
+                assert!((next_x - x).hypot(next_z - z) < 2.5);
+                assert!(
+                    map.height_at(x, z) < pair[0].level + 0.05,
+                    "seed {seed}: dry at {:?}, {} of {}",
+                    pair[0],
+                    map.height_at(x, z),
+                    river.points.len()
+                );
+            }
+        }
+        assert!(mouths >= 3, "seed {seed}: {mouths} mouths");
+        // Water never stands next to lower ground, except where it falls.
+        let falling: Vec<[f32; 2]> = (rivers.iter().flat_map(|r| &r.points))
+            .filter(|p| p.falls)
+            .map(|p| p.at)
+            .collect();
+        let mut wet = 0;
+        let mut spills = 0;
+        for iz in 1..2048 {
+            for ix in 1..2048 {
+                let (x, z) = (map.world_coord(ix), map.world_coord(iz));
+                let Some(level) = map.river_at(x, z) else {
+                    continue;
+                };
+                wet += 1;
+                for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    let open = map.river_at(x + dx, z + dz).is_none()
+                        && map.height_at(x + dx, z + dz) < level - 0.35;
+                    let falls = (falling.iter()).any(|at| (at[0] - x).hypot(at[1] - z) < 14.0);
+                    spills += u32::from(open && !falls && level >= 0.5);
+                }
+            }
+        }
+        assert!(wet > 5_000, "seed {seed}: {wet}"); // At most a trickle where two rivers meet.
+        assert!(spills * 1000 < wet, "seed {seed}: {spills} of {wet} spill");
     }
 }

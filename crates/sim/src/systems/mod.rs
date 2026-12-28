@@ -36,6 +36,11 @@ pub use movement::keel;
 pub trait Ground {
     /// Ground height at world `x`, `z`. Must be finite and continuous.
     fn height_at(&self, x: f32, z: f32) -> f32;
+
+    /// Height of the surface of a river here, if there is one. The sea is not part of this.
+    fn river_at(&self, _x: f32, _z: f32) -> Option<f32> {
+        None
+    }
 }
 
 /// Uniform from 0 to 1.
@@ -65,9 +70,11 @@ impl GameState {
             buildings: &self.buildings,
             ship: self.shipyard.position.xz(),
             nodes: &self.nodes,
+            grid: &self.grid,
         };
         let recovery = self.recovery();
         player::step(&mut self.player, input, recovery, &around);
+        self.player.depth = self.depth_at(self.player.position, ground);
         survival::footsteps(self, input);
         survival::step(self, input, ground, events);
         cave_env::burn_flares(self, ground);

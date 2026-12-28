@@ -83,7 +83,7 @@ fn vs_main(in: TurfVertex, @builtin(instance_index) instance: u32) -> VertexOutp
     let e = globals.grid.x;
     let normal = normalize(vec3<f32>(height - height_at(at + vec2<f32>(e, 0.0)), e, height - height_at(at + vec2<f32>(0.0, e))));
     let ground = ground_at(at, height, normal.y);
-    let grown = ground.green * (1.0 - ground.steep) * (1.0 - 0.94 * ground.bare) * (1.0 - smoothstep(70.0, 86.0, height));
+    let grown = ground.green * (1.0 - ground.steep) * (1.0 - 0.94 * ground.bare) * (1.0 - ground.snow) * (1.0 - smoothstep(-0.55, -0.3, river_depth(at)));
     size *= smoothstep(random.z * 0.75, random.z * 0.75 + 0.25, grown);
     if size <= 0.02 || is_covered(at + 0.3) || is_covered(at - 0.3) || is_covered(at + vec2<f32>(0.3, -0.3)) || is_covered(at + vec2<f32>(-0.3, 0.3)) {
         return out;

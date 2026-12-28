@@ -12,20 +12,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = args.next().map_or(Ok(1), |s| s.parse())?;
 
     let map = Heightmap::generate(&WorldConfig::with_seed(seed))?;
-    let spawn = map.find_spawn_point();
-    write_bmp(&path, &map, spawn)?;
+    let mut marks = Vec::new();
+    if let Some(sites) = map.find_sites() {
+        marks.extend([
+            (sites.spawn, [230, 20, 20]),
+            (sites.forest, [255, 160, 0]),
+            (sites.cave, [255, 0, 255]),
+            (sites.ruins, [160, 0, 255]),
+        ]);
+        let places = map.find_places(&sites, 24);
+        println!("{} places", places.len());
+        marks.extend(places.into_iter().map(|at| (at, [255, 255, 0])));
+    }
+    write_bmp(&path, &map, &marks)?;
+    for river in map.rivers() {
+        let falls: Vec<_> = (river.points.windows(2))
+            .filter(|p| p[0].falls)
+            .map(|p| (p[0].level - p[1].level).round())
+            .collect();
+        println!(
+            "river {} m from {:.0} m, falls {falls:?}",
+            river.points.len() * 2,
+            river.points[0].level
+        );
+    }
 
     let samples = map.samples();
     let land = samples.iter().filter(|&&h| h > SEA_LEVEL).count();
     let peak = samples.iter().copied().fold(f32::MIN, f32::max);
     println!(
-        "seed {seed}: land {:.1}%, peak {peak:.1} m, spawn {spawn:?}",
+        "seed {seed}: land {:.1}%, peak {peak:.1} m",
         100.0 * land as f32 / samples.len() as f32
     );
     Ok(())
 }
 
-fn write_bmp(path: &str, map: &Heightmap, spawn: Option<[f32; 3]>) -> std::io::Result<()> {
+fn write_bmp(path: &str, map: &Heightmap, sites: &[([f32; 3], [u8; 3])]) -> std::io::Result<()> {
     let side = map.samples_per_side();
     let row_bytes = (side * 3).next_multiple_of(4);
     let data_size = row_bytes * side;
@@ -45,7 +67,7 @@ fn write_bmp(path: &str, map: &Heightmap, spawn: Option<[f32; 3]>) -> std::io::R
     // BMP rows run bottom-up, so start at the largest z.
     for iz in (0..side).rev() {
         for ix in 0..side {
-            let [r, g, b] = color(map, ix, iz, spawn);
+            let [r, g, b] = color(map, ix, iz, sites);
             row[ix * 3..ix * 3 + 3].copy_from_slice(&[b, g, r]);
         }
         out.write_all(&row)?;
@@ -53,14 +75,26 @@ fn write_bmp(path: &str, map: &Heightmap, spawn: Option<[f32; 3]>) -> std::io::R
     out.flush()
 }
 
-fn color(map: &Heightmap, ix: usize, iz: usize, spawn: Option<[f32; 3]>) -> [u8; 3] {
-    if let Some([x, _, z]) = spawn {
+fn color(map: &Heightmap, ix: usize, iz: usize, sites: &[([f32; 3], [u8; 3])]) -> [u8; 3] {
+    for &([x, _, z], color) in sites {
         let d = (map.world_coord(ix) - x).hypot(map.world_coord(iz) - z);
-        if d < 7.0 {
-            return [230, 20, 20];
+        if d < 9.0 {
+            return color;
         }
     }
     let height = map.sample(ix, iz);
+    let at = (map.world_coord(ix), map.world_coord(iz));
+    if let Some(level) = map.river_at(at.0, at.1) {
+        let falls = (map.rivers().iter().flat_map(|river| &river.points))
+            .any(|p| p.falls && (p.at[0] - at.0).hypot(p.at[1] - at.1) < 7.0);
+        return if falls {
+            [255, 255, 255]
+        } else if level < 0.2 {
+            [70, 170, 190]
+        } else {
+            [40, 110, 220]
+        };
+    }
     let [nx, ny, nz] = map.sample_normal(ix, iz);
     let base: [f32; 3] = if height <= SEA_LEVEL {
         let depth = (-height / map.config().seabed_depth).clamp(0.0, 1.0);
@@ -71,10 +105,10 @@ fn color(map: &Heightmap, ix: usize, iz: usize, spawn: Option<[f32; 3]>) -> [u8;
         ];
     } else if height < 3.0 {
         [220.0, 204.0, 150.0]
-    } else if ny < 0.8 {
+    } else if ny < 0.74 {
         [125.0, 115.0, 105.0]
-    } else if height > 90.0 {
-        [190.0, 190.0, 185.0]
+    } else if height > 135.0 {
+        [245.0, 245.0, 250.0]
     } else {
         let t = height / 90.0;
         [80.0 + 50.0 * t, 145.0 - 35.0 * t, 60.0 + 20.0 * t]

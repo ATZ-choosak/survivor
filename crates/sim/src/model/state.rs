@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell, Inventory,
-    Lair, Loot, Node, NoteId, Phantom, Pickup, Recipe, Rockfall, Shipyard, Sound, SupplyKind,
-    ToolKind, Vitals,
+    Lair, Loot, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe, Rockfall, Shipyard, Sound,
+    SupplyKind, ToolKind, Vitals,
 };
 use crate::config;
 
@@ -64,6 +64,9 @@ pub struct Player {
     pub grounded: bool,
     pub hp: f32,
     pub stamina: f32,
+    /// How far the feet are below the surface of the sea or of a river; 0 on dry land.
+    #[serde(default)]
+    pub depth: f32,
     /// Time left under water.
     pub breath_ticks: u32,
     pub action: PlayerAction,
@@ -181,6 +184,9 @@ pub struct GameState {
     /// Empty until resources are scattered for the first time.
     #[serde(default)]
     pub nodes: Vec<Node>,
+    /// Of `nodes`; made by [`Self::grow_nodes`].
+    #[serde(skip)]
+    pub(crate) grid: NodeGrid,
     #[serde(default)]
     pub weather: Weather,
     /// In the order of [`super::Zone::LAIRS`]. Empty until [`Self::open_lairs`]; without them, the
@@ -227,6 +233,7 @@ impl GameState {
                 grounded: false,
                 hp: config::PLAYER_MAX_HP,
                 stamina: config::PLAYER_MAX_STAMINA,
+                depth: 0.0,
                 breath_ticks: config::BREATH_TICKS,
                 action: PlayerAction::Free,
                 inventory: Inventory::default(),
@@ -253,6 +260,7 @@ impl GameState {
                 })
                 .into(),
             nodes: Vec::new(),
+            grid: NodeGrid::default(),
             weather: Weather::default(),
             lairs: Vec::new(),
             notes: BTreeSet::new(),

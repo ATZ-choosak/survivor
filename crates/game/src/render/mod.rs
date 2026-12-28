@@ -7,6 +7,7 @@ mod gpu;
 mod lairs;
 mod overlay;
 mod plants;
+mod rivers;
 mod shadow;
 mod sky;
 mod terrain;
@@ -45,6 +46,7 @@ use lairs::Lairs;
 use overlay::Overlay;
 pub use overlay::UiFrame;
 use plants::{MeadowBuffer, Plants};
+use rivers::{RiverPipelines, Rivers};
 use shadow::{CASCADES, Caster, Due, Schedule, ShadowMaps};
 use sky::Sky;
 pub use terrain::TerrainMesh;
@@ -60,6 +62,9 @@ const WAVE_PERIOD: f64 = 512.0;
 /// the edge of the water plane, and in the damp air of the lairs.
 const FOG: f32 = 2600.0;
 const FOG_BELOW: f32 = 44.0;
+
+/// Reads the ground under water. Goes before the shaders that need it.
+const BED: &str = include_str!("shaders/bed.wgsl");
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const CAPTURE_SIZE: [u32; 2] = [1920, 1080];
@@ -252,6 +257,7 @@ pub struct Renderer {
     schedule: Schedule,
     terrain: TerrainPipelines,
     water: Water,
+    rivers: RiverPipelines,
     sky: Sky,
     entities: Entities,
     figures: FigurePipelines,
@@ -269,6 +275,7 @@ pub struct Renderer {
 /// What belongs to one island.
 struct Island {
     terrain: Terrain,
+    rivers: Rivers,
     meadow: MeadowBuffer,
     heights: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
@@ -356,6 +363,7 @@ impl Renderer {
             globals,
             terrain: TerrainPipelines::new(device, &pipelines, &shadows.pipeline_layout),
             water: Water::new(device, &pipelines),
+            rivers: RiverPipelines::new(device, &pipelines),
             sky: Sky::new(device, &pipelines),
             entities: Entities::new(device, &pipelines, &shadows.pipeline_layout),
             figures: FigurePipelines::new(
@@ -407,6 +415,7 @@ impl Renderer {
         let config = map.config();
         self.island = Some(Island {
             terrain: Terrain::new(&self.gpu.device, mesh),
+            rivers: Rivers::new(&self.gpu.device, map.rivers()),
             meadow: MeadowBuffer::new(&self.gpu.device, &self.gpu.queue, &self.plants, meadow),
             bind_group: self.bind_globals(&heights),
             heights,
@@ -636,7 +645,9 @@ impl Renderer {
             zenith: color(light.sky.zenith),
             horizon: color(light.sky.horizon),
             glow: color(light.sky.glow),
-            sky_light: color(light.sky.sky_light),
+            sky_light: (light.sky.sky_light)
+                .extend(plants::plan(self.quality.plants).forest)
+                .to_array(),
             ground_light: color(light.sky.ground_light),
             // The tide moves less than half a millimetre per tick, so it needs no interpolation.
             grid: [
@@ -836,8 +847,10 @@ impl Renderer {
             &plants,
         );
         let stats = island.terrain.draw(&mut pass, &self.terrain, &view, lods);
+        triangles += island.rivers.draw(&mut pass, &self.rivers, &view);
         self.water.draw(&mut pass);
         self.sky.draw(&mut pass);
+        triangles += island.rivers.draw_spray(&mut pass, &self.rivers);
         triangles += self.entities.draw_clear(&mut pass, blocks);
         DrawStats {
             triangles: stats.triangles + triangles,
@@ -909,9 +922,16 @@ fn fragment_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutE
     }
 }
 
-/// Copies the heightmap to the GPU as it is, one texel per sample.
+/// Stands for a dry place in the texture of heights. Must match shaders/ground.wgsl.
+const NO_RIVER: f32 = -1000.0;
+
+/// Copies the heightmap to the GPU as it is, one texel per sample: the height of the ground, and
+/// that of the river over it.
 fn upload_heights(gpu: &Gpu, map: &Heightmap) -> wgpu::TextureView {
     let side = map.samples_per_side() as u32;
+    let texels: Vec<[f32; 2]> = (map.samples().iter().zip(map.river_levels()))
+        .map(|(&height, &river)| [height, river.max(NO_RIVER)])
+        .collect();
     gpu.device
         .create_texture_with_data(
             &gpu.queue,
@@ -921,12 +941,12 @@ fn upload_heights(gpu: &Gpu, map: &Heightmap) -> wgpu::TextureView {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R32Float,
+                format: wgpu::TextureFormat::Rg32Float,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             Default::default(),
-            bytemuck::cast_slice(map.samples()),
+            bytemuck::cast_slice(&texels),
         )
         .create_view(&Default::default())
 }
@@ -937,11 +957,13 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 8] {
+    fn world_shaders() -> [String; 10] {
         [
             terrain::SHADER,
             turf::SHADER,
             &water::shader(),
+            rivers::SHADER,
+            rivers::SPRAY_SHADER,
             include_str!("shaders/sky.wgsl"),
             entities::SHADER,
             plants::SHADER,

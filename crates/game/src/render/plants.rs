@@ -37,7 +37,7 @@ const SPROUT: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Unorm16x4];
 
 /// Room for the trees and rocks of an island, once for the view and once for the shadows.
-const MOST_NODES: usize = 6144;
+const MOST_NODES: usize = 40_000;
 /// Trees further away than this throw shadows of their simple mesh.
 const NEAR_SHADOWS: f32 = 40.0;
 const FAR_SHADOWS: f32 = 170.0;
@@ -132,6 +132,8 @@ pub struct PlantPlan {
     pub trees: [f32; 2],
     /// Single blades of grass are drawn up to here, if at all.
     pub turf: f32,
+    /// No trees are drawn beyond this. The ground takes on their color.
+    pub forest: f32,
 }
 
 pub const fn plan(quality: PlantQuality) -> PlantPlan {
@@ -141,24 +143,28 @@ pub const fn plan(quality: PlantQuality) -> PlantPlan {
             density: 0.70,
             trees: [10.0, 45.0],
             turf: 11.0,
+            forest: 220.0,
         },
         PlantQuality::Some => PlantPlan {
             reach: 40.0,
             density: 0.85,
             trees: [18.0, 70.0],
             turf: 18.0,
+            forest: 320.0,
         },
         PlantQuality::Many => PlantPlan {
             reach: 60.0,
             density: 1.0,
             trees: [30.0, 110.0],
             turf: 30.0,
+            forest: 460.0,
         },
         PlantQuality::Lush => PlantPlan {
             reach: 90.0,
             density: 1.0,
             trees: [50.0, 170.0],
             turf: 45.0,
+            forest: 700.0,
         },
     }
 }
@@ -393,12 +399,20 @@ impl Plants {
         self.casting.iter_mut().flatten().for_each(Vec::clear);
         for (index, node) in nodes.iter().take(MOST_NODES).enumerate() {
             let distance = node.position.distance(camera);
+            if distance > plan.forest {
+                continue;
+            }
             let Some((mut plant, mut sprout)) = flora::standing(node) else {
                 continue;
             };
             if node.stands() {
                 let damage = 1.0 - node.hp / node.kind.max_hp();
                 felling.mark(index, damage, &mut sprout);
+                // Dissolves at the end of its reach.
+                let gone = (distance / plan.forest - 0.86) / 0.14;
+                if gone > 0.0 {
+                    sprout.state[3] = sprout.state[3].max((gone * 60_000.0) as u16);
+                }
             } else {
                 plant = flora::remains(plant);
             }
@@ -540,7 +554,7 @@ mod tests {
         assert_eq!(offset_of!(Sprout, scale), 12);
         assert_eq!(size_of::<Sprout>(), 40);
         // Every mesh of a tree may end up in the buffer: once seen, once casting.
-        const { assert!(MOST_NODES >= 6000) }
+        const { assert!(MOST_NODES >= 36_000) }
     }
 
     #[test]

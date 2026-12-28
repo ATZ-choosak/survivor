@@ -43,7 +43,7 @@ impl GameState {
         let taken = self.buildings.iter().any(|b| b.cell == cell)
             || cell.distance(crate::keel(self.shipyard.position.xz(), cell.centre()))
                 < config::SHIP_HULL
-            || (self.nodes.iter().filter(|node| node.stands()))
+            || (self.nodes_near(cell.centre(), config::NODE_RADIUS + config::BUILDING_CELL))
                 .any(|node| cell.distance(node.position.xz()) < node.kind.radius())
             || spec.solid_height.is_some()
                 && (in_the_way(player)

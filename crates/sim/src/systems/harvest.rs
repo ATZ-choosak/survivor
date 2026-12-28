@@ -6,13 +6,13 @@ use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use super::{Ground, combat, movement::slope, random};
 use crate::{
     config,
-    model::{GameEvent, GameState, Loot, Node, NodeKind},
+    model::{GameEvent, GameState, Loot, Node, NodeGrid, NodeKind},
 };
 
 /// Places tried over the whole map; those in the sea, on cliffs or in clearings stay empty.
-const ATTEMPTS: u32 = 6000;
+const ATTEMPTS: u32 = 120_000;
 /// Half the side of the square that they are spread over.
-const REACH: f32 = 500.0;
+const REACH: f32 = 1000.0;
 const SPACING: f32 = 2.6;
 const ORE_ATTEMPTS: u32 = 1200;
 const ORE_NODES: u32 = 130;
@@ -30,6 +30,14 @@ impl GameState {
         if !(self.nodes.iter()).any(|node| node.kind == NodeKind::IronVein) {
             self.grow_ore(ground);
         }
+        self.grid = NodeGrid::new(&self.nodes);
+    }
+
+    /// The standing nodes whose middle is within `reach`, and a few that are further away.
+    pub fn nodes_near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = &Node> {
+        (self.grid.near(at, reach, self.nodes.len()))
+            .map(|index| &self.nodes[index])
+            .filter(|node| node.stands())
     }
 
     /// Iron and coal come to light where the ground rises, some of it not far from the ship.
@@ -106,6 +114,12 @@ impl GameState {
             let Some(kind) = kind_at(place, steep, choice, salvage) else {
                 continue;
             };
+            let wet = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+                .into_iter()
+                .any(|(dx, dz)| ground.river_at(at.x + dx, at.y + dz).is_some());
+            if wet {
+                continue;
+            }
             let cell = ((at + REACH) / SPACING).as_usizevec2();
             let crowded = (cell.y.saturating_sub(1)..=(cell.y + 1).min(side - 1))
                 .flat_map(|z| {
@@ -144,7 +158,9 @@ impl GameState {
     /// The nearest standing node that a swing towards `facing` would hit.
     pub fn node_ahead(&self, facing: Vec2) -> Option<usize> {
         let at = self.player.position;
-        (self.nodes.iter().enumerate())
+        let furthest = config::HARVEST_REACH + config::NODE_RADIUS;
+        (self.grid.near(at.xz(), furthest, self.nodes.len()))
+            .map(|index| (index, &self.nodes[index]))
             .filter(|(_, node)| node.stands())
             .filter(|(_, node)| {
                 let reach = config::HARVEST_REACH + node.kind.radius();
@@ -167,12 +183,14 @@ fn kind_at(place: Vec3, steep: f32, choice: f32, salvage: bool) -> Option<NodeKi
     }
     let thicket =
         (x * 0.023 + 1.3).sin() * (z * 0.019 - 0.7).cos() + 0.5 * (x * 0.05 + z * 0.04).sin();
-    if choice < 0.10 {
+    if choice < 0.04 {
         return Some(NodeKind::Rock);
     }
-    let dense = thicket > -0.35;
-    let sparse = choice > 0.85;
-    if !(dense || sparse) || y > 70.0 {
+    let dense = thicket > -0.75;
+    let sparse = choice > 0.60;
+    // The forest thins out towards the tree line.
+    let thin = ((config::TREE_LINE - y) / 35.0).clamp(0.0, 1.0);
+    if !(dense || sparse) || (choice * 13.0).fract() >= thin {
         return None;
     }
     // Palms along the shore, broad trees behind them, and a mixed belt between.

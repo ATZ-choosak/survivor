@@ -25,7 +25,8 @@ fn vs_main(
 const SAND = vec3<f32>(0.66, 0.53, 0.335);
 const WET_SAND = vec3<f32>(0.30, 0.225, 0.135);
 const ROCK = vec3<f32>(0.21, 0.19, 0.165);
-const PEAK = vec3<f32>(0.62, 0.64, 0.67);
+const SNOW = vec3<f32>(0.80, 0.84, 0.90);
+const GRAVEL = vec3<f32>(0.155, 0.140, 0.115);
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -38,6 +39,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let rough = ground.rough;
     let green = ground.green;
     let steep = ground.steep;
+    let river = river_depth(at);
 
     // How much of the small detail this pixel can show.
     let near = globals.lamps_used.w * (1.0 - smoothstep(18.0, 42.0, distance));
@@ -105,10 +107,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let blocks = noise3(in.world * vec3<f32>(0.22, 0.30, 0.22) + 5.0);
         let layers = noise3(vec3<f32>(at.x * 0.10, height * 0.95 + blocks * 2.5, at.y * 0.10));
         let cracks = mix(0.5, noise3(in.world * 1.9), far);
-        rock *= 0.35 + 0.75 * smoothstep(0.15, 0.85, layers) + 0.45 * blocks + 0.30 * cracks;
+        // From afar they would look like waves.
+        let shown = mix(0.38, 1.0, 1.0 - smoothstep(120.0, 420.0, distance));
+        let large = noise3(in.world * 0.045 + 21.0);
+        rock *= mix(1.0, 0.35 + 0.75 * smoothstep(0.15, 0.85, layers) + 0.45 * blocks + 0.30 * cracks, shown)
+            * (0.72 + 0.56 * large);
         // Lichen and thin soil on what is less steep.
         rock = mix(rock, vec3<f32>(0.17, 0.175, 0.085), 0.45 * smoothstep(0.45, 0.75, blocks) * smoothstep(0.55, 0.8, normal.y));
-        normal = normalize(normal + vec3<f32>(cracks - 0.5, 0.0, blocks - 0.5) * 0.45 * steep);
+        normal = normalize(normal + vec3<f32>(cracks - 0.5, 0.0, blocks - 0.5) * 0.45 * steep * shown);
     }
     // The tide leaves the sand dark and shiny.
     let level = globals.grid.z;
@@ -116,8 +122,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     sand = mix(sand, WET_SAND, wet);
 
     var albedo = mix(sand, grass, green);
-    albedo = mix(albedo, PEAK, smoothstep(82.0, 96.0, height + rough * 6.0));
+    // From far away, the crowns of the trees that are too far to draw.
+    let canopy = smoothstep(0.55, 0.95, distance / globals.sky_light.w) * green * (1.0 - steep)
+        * (1.0 - smoothstep(TREE_LINE - 25.0, TREE_LINE, height)) * smoothstep(3.0, 6.0, height);
+    if canopy > 0.0 {
+        let crowns = value_noise(at * 0.17) * 0.6 + value_noise(at * 0.41 + 30.0) * 0.4;
+        albedo = mix(albedo, mix(vec3<f32>(0.034, 0.080, 0.020), vec3<f32>(0.115, 0.205, 0.046), crowns), canopy);
+        normal = normalize(normal + vec3<f32>(crowns - 0.5, 0.0, value_noise(at.yx * 0.19 + 11.0) - 0.5) * canopy);
+    }
     albedo = mix(albedo, rock, steep);
+    // Pebbles in the bed of a river, dark where they are wet.
+    let bed = smoothstep(-0.55, -0.15, river) * (1.0 - 0.6 * steep);
+    if bed > 0.0 {
+        let stones = value_noise(at * 4.7) * 0.6 + value_noise(at * 11.0) * 0.4;
+        let gravel = GRAVEL * (0.45 + 1.1 * mix(0.5, stones, 1.0 - smoothstep(20.0, 60.0, distance)));
+        albedo = mix(albedo, gravel * mix(1.0, 0.55, smoothstep(-0.25, -0.05, river)), bed);
+    }
+    // Snow hides everything but the cliffs, and lies on their ledges.
+    let ledges = smoothstep(0.50, 0.78, mix(flat_normal.y, normal.y, 0.35) + (rough - 0.5) * 0.4);
+    let snow = ground.snow * mix(1.0, ledges * 0.75, steep) * (1.0 - bed);
+    if snow > 0.0 {
+        let drifts = 0.92 + 0.16 * value_noise(at * 0.6);
+        albedo = mix(albedo, SNOW * drifts, snow);
+        normal = normalize(mix(normal, flat_normal, 0.75 * snow));
+    }
 
     // Slopes that face away from the light need no shadow, and lookups there are unreliable.
     let facing = max(dot(normal, globals.to_light.xyz), 0.0);
@@ -131,6 +159,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let view = normalize(in.world - globals.camera.xyz);
         let grazing = pow(1.0 - max(-dot(view, in.normal), 0.0), 5.0);
         color += sky_color(reflect(view, normalize(in.normal))) * wet * grazing * 0.6 * (1.0 - green);
+    }
+    if snow > 0.5 && distance < 40.0 {
+        // Single crystals catch the sun.
+        let glitter = smoothstep(0.985, 1.0, hash(floor(at * 45.0) + floor(globals.camera.xz * 1.5)).x);
+        color += globals.light.rgb * (glitter * direct * 0.8 * (1.0 - distance / 40.0));
     }
     return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
 }

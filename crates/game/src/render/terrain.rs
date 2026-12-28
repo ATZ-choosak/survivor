@@ -101,12 +101,56 @@ impl TerrainMesh {
                 top: f32::NEG_INFINITY,
             },
         };
-        for cz in 0..side {
-            for cx in 0..side {
-                mesh.add_chunk(map, cx, cz);
+        // Rows of chunks on every core, then behind each other in the same order as ever.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let rows = side.div_ceil(threads.min(side));
+        let parts: Vec<Self> = std::thread::scope(|scope| {
+            let bands: Vec<_> = (0..side)
+                .step_by(rows as usize)
+                .map(|first| {
+                    let mut part = mesh.empty();
+                    scope.spawn(move || {
+                        for cz in first..(first + rows).min(side) {
+                            for cx in 0..side {
+                                part.add_chunk(map, cx, cz);
+                            }
+                        }
+                        part
+                    })
+                })
+                .collect();
+            (bands.into_iter())
+                .map(|band| band.join().expect("chunks do not panic"))
+                .collect()
+        });
+        mesh.vertices
+            .reserve_exact(parts.iter().map(|part| part.vertices.len()).sum());
+        for part in parts {
+            let first = mesh.vertices.len() as i32;
+            mesh.vertices.extend_from_slice(&part.vertices);
+            mesh.layout.top = mesh.layout.top.max(part.layout.top);
+            (mesh.layout.chunks).extend(part.layout.chunks.into_iter().map(|mut chunk| {
+                chunk.base_vertex = chunk.base_vertex.map(|vertex| vertex + first);
+                chunk
+            }));
+            if mesh.indices.is_empty() {
+                mesh.indices = part.indices;
+                mesh.layout.index_ranges = part.layout.index_ranges;
             }
         }
         mesh
+    }
+
+    fn empty(&self) -> Self {
+        Self {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            layout: Layout {
+                index_ranges: Default::default(),
+                chunks: Vec::new(),
+                ..self.layout
+            },
+        }
     }
 
     fn add_chunk(&mut self, map: &Heightmap, cx: u32, cz: u32) {
@@ -343,7 +387,8 @@ mod tests {
     };
     use worldgen::WorldConfig;
 
-    const TRIANGLE_BUDGET: u32 = 500_000;
+    /// For an island of 2 by 2 km.
+    const TRIANGLE_BUDGET: u32 = 600_000;
 
     fn island(seed: u32) -> (Heightmap, TerrainMesh) {
         let map = Heightmap::generate(&WorldConfig::with_seed(seed)).unwrap();
@@ -511,8 +556,8 @@ mod tests {
         let mut most = [(0, 0); 4];
         for i in 0..400 {
             let (x, z) = (
-                (i % 20) as f32 * 40.0 - 380.0,
-                (i / 20) as f32 * 40.0 - 380.0,
+                (i % 20) as f32 * 80.0 - 760.0,
+                (i / 20) as f32 * 80.0 - 760.0,
             );
             let y = map.height_at(x, z).max(0.0) + if i % 3 == 0 { 40.0 } else { 1.7 };
             let camera = Camera::new(Vec3::new(x, y, z), i as f32 * 0.7, -0.1);
@@ -523,10 +568,10 @@ mod tests {
         }
         println!("most triangles on screen and in shadow maps: {most:?}");
         let limits = [
-            (150_000, 0),
+            (210_000, 0),
             (250_000, 220_000),
             (TRIANGLE_BUDGET, 950_000),
-            (TRIANGLE_BUDGET, 1_300_000),
+            (TRIANGLE_BUDGET, 1_500_000),
         ];
         for (most, limit) in most.into_iter().zip(limits) {
             assert!(

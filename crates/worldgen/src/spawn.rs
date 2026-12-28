@@ -46,7 +46,10 @@ impl Heightmap {
                 if best.is_some_and(|(d, _)| d <= distance) {
                     continue;
                 }
-                if self.is_gentle_around(x, z) && self.is_near_water(x, z) {
+                if self.is_gentle_around(x, z)
+                    && self.is_near_water(x, z)
+                    && self.river_at(x, z).is_none()
+                {
                     best = Some((distance, [x, height, z]));
                 }
             }

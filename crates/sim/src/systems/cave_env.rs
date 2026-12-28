@@ -400,8 +400,28 @@ impl Plan {
             return Some(to);
         }
         let index = |(x, z): (i32, i32)| z as usize * TILES + x as usize;
-        if self.is_solid(goal, doors) || self.is_solid(start, doors) {
-            return None;
+        // The open tile beside a place that is in a wall.
+        let beside = |(x, z): (i32, i32), at: Vec2| {
+            (z - 1..=z + 1)
+                .flat_map(|z| (x - 1..=x + 1).map(move |x| (x, z)))
+                .filter(|tile| !self.is_solid(*tile, doors))
+                .min_by(|&a, &b| {
+                    let distance = |tile| self.centre(tile).distance(at);
+                    distance(a).total_cmp(&distance(b))
+                })
+        };
+        if self.is_solid(start, doors) {
+            // Pushed up against the foot of a wall: first back onto the floor.
+            return beside(start, from).map(|tile| self.centre(tile));
+        }
+        let goal = if self.is_solid(goal, doors) {
+            // Dials and levers are on the face of a wall.
+            beside(goal, to)?
+        } else {
+            goal
+        };
+        if start == goal {
+            return Some(to);
         }
         let mut distance = [FAR; TILES * TILES];
         let mut queue = [(0, 0); TILES * TILES];
@@ -452,6 +472,13 @@ impl<G: Ground> Ground for Depths<'_, G> {
         match lair_index(x) {
             Some(index) => PLANS[index].height_at(Vec2::new(x, z), self.doors[index]),
             None => self.outside.height_at(x, z),
+        }
+    }
+
+    fn river_at(&self, x: f32, z: f32) -> Option<f32> {
+        match lair_index(x) {
+            Some(_) => None,
+            None => self.outside.river_at(x, z),
         }
     }
 }
@@ -531,6 +558,12 @@ impl GameState {
             // Far above the sea.
             Some(Zone::Beach | Zone::Forest | Zone::Ruins) => -50.0,
         }
+    }
+
+    /// How far a place is below the surface of the sea or of a river.
+    pub(super) fn depth_at(&self, position: Vec3, ground: &impl Ground) -> f32 {
+        let river = (ground.river_at(position.x, position.z)).unwrap_or(f32::NEG_INFINITY);
+        (self.sea_at(position).max(river) - position.y).max(0.0)
     }
 
     /// Where a page lies. The height is only right in the lairs.

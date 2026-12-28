@@ -69,6 +69,18 @@ fn every_seed_has_all_sites_apart_and_within_reach() {
             (-tide..tide).contains(&sites.cave[1]),
             "never floods or never dries"
         );
+        let places = map.find_places(&sites, 24);
+        assert!(places.len() >= 20, "seed {seed}: {} places", places.len());
+        assert_eq!(places, map.find_places(&sites, 24));
+        for (i, &at) in places.iter().enumerate() {
+            assert!(at[1] == map.height_at(at[0], at[2]) && at[1] > tide);
+            assert!(
+                places[..i]
+                    .iter()
+                    .chain(&all(&sites))
+                    .all(|&other| distance(at, other) > 100.0)
+            );
+        }
         let zones = [sites.spawn, sites.forest, sites.cave, sites.ruins];
         for (i, &a) in zones.iter().enumerate() {
             for &b in &zones[i + 1..] {

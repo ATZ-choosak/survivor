@@ -24,15 +24,17 @@
 
 /// Raise this whenever the same seed gives a different island, together with the golden test.
 /// Saves hold only the seed, and refuse to load on another version.
-pub const GENERATOR_VERSION: u32 = 1;
+pub const GENERATOR_VERSION: u32 = 2;
 
 mod chunk_mesh;
 mod config;
 mod heightmap;
+mod rivers;
 mod sites;
 mod spawn;
 
 pub use chunk_mesh::{ChunkMesh, LOD_COUNT, build_chunk_mesh};
 pub use config::{ConfigError, NoiseLayer, SEA_LEVEL, WorldConfig};
 pub use heightmap::Heightmap;
+pub use rivers::{River, RiverPoint};
 pub use sites::Sites;

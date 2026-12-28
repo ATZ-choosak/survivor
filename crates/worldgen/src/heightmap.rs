@@ -3,7 +3,10 @@ use std::thread;
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 
-use crate::config::{ConfigError, NoiseLayer, WorldConfig};
+use crate::{
+    config::{ConfigError, NoiseLayer, WorldConfig},
+    rivers::{self, Carved, River},
+};
 
 /// Terrain heights on a square grid, the single source of truth for the terrain shape.
 #[derive(Debug, Clone)]
@@ -11,6 +14,9 @@ pub struct Heightmap {
     config: WorldConfig,
     /// Row-major: `heights[iz * side + ix]`.
     heights: Vec<f32>,
+    rivers: Vec<River>,
+    /// Height of the river water over each sample; negative infinity where there is none.
+    water: Vec<f32>,
 }
 
 impl Heightmap {
@@ -46,9 +52,12 @@ impl Heightmap {
             }
         });
 
+        let Carved { rivers, water } = rivers::carve(config, &mut heights);
         Ok(Self {
             config: config.clone(),
             heights,
+            rivers,
+            water,
         })
     }
 
@@ -64,7 +73,34 @@ impl Heightmap {
                 )
             })
             .collect();
-        Self { config, heights }
+        Self {
+            config,
+            heights,
+            rivers: Vec::new(),
+            water: vec![f32::NEG_INFINITY; side * side],
+        }
+    }
+
+    /// The rivers, each from its spring down to the sea or to the river it joins.
+    pub fn rivers(&self) -> &[River] {
+        &self.rivers
+    }
+
+    /// Height of the river surface over every sample, laid out like [`Self::samples`]. Negative
+    /// infinity where there is none; also given a little way under the banks.
+    pub fn river_levels(&self) -> &[f32] {
+        &self.water
+    }
+
+    /// Height of the river surface at a world position, or `None` on land and in the sea. The
+    /// sea itself is not a river: it is wherever the ground is below its level.
+    pub fn river_at(&self, x: f32, z: f32) -> Option<f32> {
+        let (ix, fx) = self.cell_coord(x);
+        let (iz, fz) = self.cell_coord(z);
+        let at = iz * self.samples_per_side() + ix;
+        let near = usize::from(fx > 0.5) + usize::from(fz > 0.5) * self.samples_per_side();
+        let level = self.water[at + near];
+        (level > self.height_at(x, z)).then_some(level)
     }
 
     pub fn config(&self) -> &WorldConfig {
@@ -303,7 +339,9 @@ impl<'a> IslandShape<'a> {
             let hill = 0.5 + 0.5 * self.hills.get(x, z);
             let ridge = self.mountains.get(x, z).clamp(0.0, 1.0);
             let hill_weight = smoothstep(0.0, c.hill_inland_width, inland);
-            let mountain_weight = smoothstep(0.0, c.mountain_inland_width, inland);
+            // Rises late, which leaves a wide belt of low land around the mountains.
+            let rise = smoothstep(0.0, c.mountain_inland_width, inland);
+            let mountain_weight = rise * rise;
             inland * c.beach_slope
                 + hill_weight * c.hill_height * hill
                 + mountain_weight * c.mountain_height * (0.45 + 0.55 * ridge * ridge)

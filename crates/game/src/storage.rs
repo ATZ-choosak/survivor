@@ -74,13 +74,17 @@ impl Storage {
         })
     }
 
-    /// Starts writing a save on another thread, because the disk can take many frames.
+    /// Starts writing a save on another thread, because a whole forest and the
+    /// disk can take many frames.
     pub fn save_game(&mut self, state: &GameState) -> io::Result<()> {
         self.check(SAVE)?;
         self.finish_logged();
-        let json = save::to_json(state, GENERATOR_VERSION).map_err(io::Error::other)?;
+        let state = state.clone();
         let path = self.folder.join(SAVE);
-        self.writing = Some(thread::spawn(move || write_atomically(&path, &json)));
+        self.writing = Some(thread::spawn(move || {
+            let json = save::to_json(&state, GENERATOR_VERSION).map_err(io::Error::other)?;
+            write_atomically(&path, &json)
+        }));
         Ok(())
     }
 

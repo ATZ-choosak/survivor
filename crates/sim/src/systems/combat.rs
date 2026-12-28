@@ -168,13 +168,13 @@ pub fn suffer(state: &mut GameState, events: &mut Vec<GameEvent>) {
 
 /// Runs down the breath of a player whose head is under water, then their hit points.
 pub fn drown(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    let sea = state.sea_at(state.player.position);
     let player = &mut state.player;
-    if player.silent && sea <= player.position.y + config::MOUTH_HEIGHT {
+    let above = player.depth <= config::MOUTH_HEIGHT;
+    if player.silent && above {
         player.breath_ticks = player.breath_ticks.saturating_sub(1);
         return;
     }
-    if sea <= player.position.y + config::MOUTH_HEIGHT {
+    if above {
         player.breath_ticks =
             (player.breath_ticks + config::BREATH_RECOVERY).min(config::BREATH_TICKS);
         return;

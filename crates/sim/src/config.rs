@@ -434,6 +434,12 @@ impl BuildingKind {
     }
 }
 
+/// The largest radius of any [`NodeKind`].
+pub const NODE_RADIUS: f32 = 1.0;
+/// Trees grow up to this height, and snow lies from here on.
+pub const TREE_LINE: f32 = 92.0;
+pub const SNOW_LINE: f32 = 118.0;
+
 impl NodeKind {
     pub const fn max_hp(self) -> f32 {
         match self {

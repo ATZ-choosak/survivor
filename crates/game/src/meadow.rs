@@ -69,6 +69,39 @@ pub struct Meadow {
 impl Meadow {
     /// Takes many milliseconds, so call it at load time only.
     pub fn grow(map: &Heightmap, ship: Vec3) -> Self {
+        let side = (2.0 * map.config().half_size() / CELL) as u32;
+        // Rows of cells on every core, then behind each other.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let band = side.div_ceil(threads) * side;
+        let parts: Vec<Self> = std::thread::scope(|scope| {
+            let bands: Vec<_> = (0..side * side)
+                .step_by(band as usize)
+                .map(|first| {
+                    let cells = first..(first + band).min(side * side);
+                    scope.spawn(move || Self::grow_cells(map, ship, cells))
+                })
+                .collect();
+            (bands.into_iter())
+                .map(|band| band.join().expect("plants do not panic"))
+                .collect()
+        });
+        let mut meadow = Self {
+            sprouts: Vec::with_capacity(parts.iter().map(|part| part.sprouts.len()).sum()),
+            cells: Vec::new(),
+            ship,
+        };
+        for part in parts {
+            let first = meadow.sprouts.len() as u32;
+            meadow.sprouts.extend_from_slice(&part.sprouts);
+            (meadow.cells).extend(part.cells.into_iter().map(|cell| Cell {
+                ends: cell.ends.map(|end| end + first),
+                ..cell
+            }));
+        }
+        meadow
+    }
+
+    fn grow_cells(map: &Heightmap, ship: Vec3, cells: std::ops::Range<u32>) -> Self {
         let seed = map.config().seed;
         let half = map.config().half_size();
         let side = (2.0 * half / CELL) as u32;
@@ -78,7 +111,7 @@ impl Meadow {
             ..Self::default()
         };
         let mut found: [Vec<Sprout>; KINDS.len()] = Default::default();
-        for cell in 0..side * side {
+        for cell in cells {
             let corner = Vec3::new((cell % side) as f32, 0.0, (cell / side) as f32) * CELL
                 - Vec3::new(half, 0.0, half);
             let middle = corner + Vec3::new(CELL / 2.0, 0.0, CELL / 2.0);
@@ -104,6 +137,9 @@ impl Meadow {
                     map.height_at(x, z + 0.5) - place.y,
                 );
                 let steep = rise.length() * 2.0;
+                if map.river_at(x, z).is_some() {
+                    continue;
+                }
                 let Some((kind, scale)) = kind_at(place, steep, random(3)) else {
                     continue;
                 };
@@ -149,13 +185,13 @@ pub fn thicket(x: f32, z: f32) -> f32 {
 /// Index into [`KINDS`] and size of what grows at a place.
 fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     let Vec3 { x, y, z } = place;
-    if y < 1.75 || y > 85.0 || steep > 0.95 {
+    if y < 1.75 || y > 108.0 || steep > 0.95 {
         return None;
     }
     let patches = (x * 0.31 + (z * 0.17).sin() * 2.0).sin() * (z * 0.27 + 1.0).cos();
     let wild = thicket(x, z) + 0.5 * patches;
     // The first plants on the sand, then grass that thins out towards the peaks.
-    let green = ((y - 2.5) / 1.4).clamp(0.0, 1.0) * ((88.0 - y) / 30.0).clamp(0.0, 1.0);
+    let green = ((y - 2.5) / 1.4).clamp(0.0, 1.0) * ((112.0 - y) / 35.0).clamp(0.0, 1.0);
     if choice < 0.012 {
         return Some((5, 1.0));
     }
@@ -171,10 +207,10 @@ fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     let sunny = ((0.5 - wild) * 1.4).clamp(0.0, 1.0);
     let forest = ((wild + 0.4) * 1.2).clamp(0.0, 1.0);
     match choice {
-        c if c < 0.012 + 0.10 * forest => Some((1, 0.95)),
-        c if c < 0.012 + 0.16 * forest => Some((2, 0.72)),
-        c if c < 0.012 + 0.19 * forest => Some((3, 0.9)),
-        c if c < 0.017 + 0.21 * forest => Some((8, 0.8)),
+        c if c < 0.012 + 0.13 * forest => Some((1, 0.95)),
+        c if c < 0.012 + 0.23 * forest => Some((2, 0.72)),
+        c if c < 0.012 + 0.28 * forest => Some((3, 0.9)),
+        c if c < 0.017 + 0.31 * forest => Some((8, 0.8)),
         c if c > 1.0 - 0.45 * sunny * (beds - 0.25).max(0.0) => Some((7, 1.0)),
         c if c > 1.0 - 0.55 * sunny * (-beds - 0.30).max(0.0) => Some((6, 1.0)),
         c if c < 0.10 + 0.40 * green * (0.5 + 0.5 * patches) => Some((0, 1.1)),
@@ -192,7 +228,7 @@ mod tests {
         let world = Generated::new(1).unwrap().world;
         let meadow = Meadow::grow(&world.map, world.sites.ship);
         assert!(
-            (50_000..600_000).contains(&meadow.sprouts.len()),
+            (100_000..1_000_000).contains(&meadow.sprouts.len()),
             "{}",
             meadow.sprouts.len()
         );

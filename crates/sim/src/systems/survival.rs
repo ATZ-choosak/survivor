@@ -78,7 +78,7 @@ impl Vitals {
 impl GameState {
     /// Change of warmth per second.
     fn chill(&self) -> f32 {
-        let soaked = self.sea_at(self.player.position) > self.player.position.y + 0.9;
+        let soaked = self.player.depth > 0.9;
         let below = self.below().is_some();
         let night = match self.day_night.phase {
             DayPhase::Day => false,
