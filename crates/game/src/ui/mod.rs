@@ -191,6 +191,15 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         match model.screen {
             Screen::Playing => {
                 hud::show(ui, lang, game);
+                if !model.problems.is_empty() {
+                    egui::Area::new(egui::Id::unique("problems"))
+                        .anchor(egui::Align2::LEFT_CENTER, egui::vec2(24.0, 0.0))
+                        .interactable(false)
+                        .show(ui.ctx(), |ui| {
+                            ui.set_max_width(420.0);
+                            problem_list(ui, lang, model.problems);
+                        });
+                }
                 if game.session.is_crafting() {
                     crafting::show(ui, lang, game.session.state(), model.commands);
                 }

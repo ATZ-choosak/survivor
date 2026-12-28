@@ -337,7 +337,7 @@ fn the_first_boss_can_be_beaten_and_its_part_reaches_the_ship() {
         );
         assert!(ticks < 5 * 60 * TICK_HZ, "took too long");
         if ticks % 97 == 0 {
-            let loaded = save::from_json(&save::to_json(&state).unwrap()).unwrap();
+            let loaded = save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap();
             assert_eq!(loaded, state);
         }
     }
@@ -395,7 +395,7 @@ fn impossible_bosses_are_rejected_on_load() {
     for (index, break_it) in breaks.into_iter().enumerate() {
         let mut state = meet(WARDEN, 5.0);
         break_it(boss(&mut state, WARDEN));
-        let result = save::from_json(&save::to_json(&state).unwrap());
+        let result = save::from_json(&save::to_json(&state, 1).unwrap(), 1);
         assert!(
             matches!(result, Err(save::SaveError::Invalid("boss"))),
             "{index}"

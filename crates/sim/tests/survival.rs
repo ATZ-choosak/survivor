@@ -777,7 +777,7 @@ fn odd_requests_leave_a_state_that_can_be_saved() {
         };
         run(&mut state, input, 3);
         assert_eq!(
-            save::from_json(&save::to_json(&state).unwrap()).unwrap(),
+            save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap(),
             state
         );
     }
@@ -902,7 +902,7 @@ fn a_whole_night_is_identical_every_time_even_through_a_save() {
     for tick in 0..=NIGHT_TICKS {
         // Often enough to interrupt swings, bites and spawns.
         if tick % 501 == 0 {
-            resumed = save::from_json(&save::to_json(&resumed).unwrap()).unwrap();
+            resumed = save::from_json(&save::to_json(&resumed, 1).unwrap(), 1).unwrap();
         }
         let input = fight(&resumed);
         resumed.step(&input, &Meadow, &mut resumed_events);
@@ -927,7 +927,7 @@ fn a_later_night_on_hills_with_brutes_and_repairs_is_identical_through_saves() {
         let (mut events, mut brutes) = (Vec::new(), 0);
         for tick in 0..=NIGHT_TICKS {
             if interval.is_some_and(|interval| tick % interval == 0) {
-                state = save::from_json(&save::to_json(&state).unwrap()).unwrap();
+                state = save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap();
             }
             let mut input = fight(&state);
             let fence = state.buildings.iter().find(|b| b.hp < 60.0);

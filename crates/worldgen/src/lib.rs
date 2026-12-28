@@ -22,6 +22,10 @@
 //! This diagonal maps onto itself when `x` and `z` are swapped, but the heights do not: see
 //! [`Heightmap::chunk_heights_xz`] for the axis order a parry3d heightfield expects.
 
+/// Raise this whenever the same seed gives a different island, together with the golden test.
+/// Saves hold only the seed, and refuse to load on another version.
+pub const GENERATOR_VERSION: u32 = 1;
+
 mod chunk_mesh;
 mod config;
 mod heightmap;

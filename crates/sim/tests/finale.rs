@@ -264,7 +264,7 @@ fn impossible_endgames_are_rejected_on_load() {
     for (expected, break_it) in cases {
         let mut state = new_game();
         break_it(&mut state);
-        match save::from_json(&save::to_json(&state).unwrap()) {
+        match save::from_json(&save::to_json(&state, 1).unwrap(), 1) {
             Err(save::SaveError::Invalid(what)) => assert_eq!(what, expected),
             other => panic!("{expected}: {other:?}"),
         }
@@ -490,7 +490,7 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
         ticks += 1;
         // Rarely, because a long run would spend most of its time on this.
         if ticks % 9_973 == 0 {
-            state = save::from_json(&save::to_json(&state).unwrap()).unwrap();
+            state = save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap();
         }
     }
     let beaten = events

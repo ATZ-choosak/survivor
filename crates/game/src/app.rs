@@ -13,7 +13,7 @@ use glam::Vec3;
 use sim::{DayPhase, GameEvent, GameState};
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition},
     event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
@@ -46,6 +46,9 @@ const BACKDROP_HOUR: f32 = 8.0;
 /// When a new game begins. At sunrise itself it is too dark to find anything.
 const FIRST_HOUR: f32 = 7.0;
 
+/// How long the screens after a game ignore their buttons.
+const END_SCREEN_DELAY: Duration = Duration::from_millis(600);
+
 pub struct App {
     options: Options,
     /// When the program started, until the first frame has been shown.
@@ -74,6 +77,8 @@ struct Running {
     settings: Settings,
     /// The settings that are in effect; compared with `settings` after every frame.
     applied: Settings,
+    /// Vsync and fullscreen as stored, in case the command line overrides them for this run.
+    stored_window: (bool, bool),
     auto: AutoQuality,
     /// `None` in test runs, and without a user folder.
     storage: Option<Storage>,
@@ -82,6 +87,7 @@ struct Running {
     problems: Vec<Problem>,
 
     screen: Screen,
+    screen_since: Instant,
     start: Start,
     loader: Option<Loader>,
     world: Option<World>,
@@ -101,6 +107,8 @@ struct Running {
     frame_times: FrameTimes,
     summary: Option<Summary>,
     pacer: Pacer,
+    /// How long the display shows one frame, in milliseconds.
+    refresh_ms: f32,
     /// Since when the frame limit is holding back the next frame.
     waiting_since: Option<Instant>,
 }
@@ -347,6 +355,7 @@ impl Running {
                 }
             }
         }
+        let stored_window = (settings.vsync, settings.fullscreen);
         settings.vsync &= options.vsync;
         settings.fullscreen |= options.fullscreen;
 
@@ -371,17 +380,20 @@ impl Running {
             None => options.seed.unwrap_or(DEFAULT_SEED),
         };
         Ok(Self {
+            refresh_ms: refresh_ms(&window),
             window,
             renderer,
             ui,
             options: options.clone(),
             applied: settings.clone(),
+            stored_window,
             settings,
             auto,
             storage,
             saved,
             problems,
             screen: Screen::Loading(purpose),
+            screen_since: Instant::now(),
             start,
             loader: Some(Loader::start(seed)),
             world: None,
@@ -404,6 +416,14 @@ impl Running {
     fn set_mouse_look(&mut self, on: bool) {
         if on == self.mouse_look {
             return;
+        }
+        if on {
+            // The grab holds the cursor where it is, and clicks must not reach another window.
+            let size = self.window.inner_size();
+            let middle = PhysicalPosition::new(size.width / 2, size.height / 2);
+            if let Err(error) = self.window.set_cursor_position(middle) {
+                log::warn!("cannot move the cursor into the window: {error}");
+            }
         }
         let grabbed = if on {
             self.window
@@ -440,16 +460,29 @@ impl Running {
             session.release_keys();
         }
         // A test run may start in the background, where grabbing the cursor would be rude.
-        let grab = self.mouse_is_for_game() && self.start != Start::Test;
+        let grab = self.mouse_is_for_game() && self.start != Start::Test && self.window.has_focus();
         self.set_mouse_look(grab);
+        self.screen_since = Instant::now();
+        // Whatever happens during the pause, this much is safe.
+        if self.screen == Screen::Paused && before == Screen::Playing && self.start != Start::Test {
+            self.save_game();
+        }
         if matches!(before, Screen::Settings(_)) {
             self.store_settings();
         }
     }
 
     fn store_settings(&mut self) {
+        let mut settings = self.settings.clone();
+        // What the command line asked for is only meant for this run.
+        if !self.options.vsync && !settings.vsync {
+            settings.vsync = self.stored_window.0;
+        }
+        if self.options.fullscreen && settings.fullscreen {
+            settings.fullscreen = self.stored_window.1;
+        }
         if let Some(storage) = &mut self.storage
-            && let Err(error) = storage.save_settings(&self.settings)
+            && let Err(error) = storage.save_settings(&settings)
         {
             log::error!("cannot save the settings: {error}");
             self.report_failed_save(&error);
@@ -479,15 +512,18 @@ impl Running {
         log::info!("saving held up the frame for {:?}", start.elapsed());
     }
 
-    /// Puts the saved game out of the way. `label` becomes part of its new name.
-    fn retire_save(&mut self, label: &str) {
-        self.saved = None;
+    /// Puts the saved game out of the way. `label` becomes part of its new name. Returns whether
+    /// that worked; if not, the save is still where it was.
+    fn retire_save(&mut self, label: &str) -> bool {
         if let Some(storage) = &mut self.storage
             && let Err(error) = storage.retire_game(label)
         {
             log::error!("cannot rename the save: {error}");
             self.report_failed_save(&error);
+            return false;
         }
+        self.saved = None;
+        true
     }
 
     /// Saves what is worth saving before the program ends.
@@ -524,6 +560,11 @@ impl Running {
 
     /// Starts the game that was waiting for its island.
     fn enter_world(&mut self) {
+        // Only now is it certain that there will be a new game to replace the old one.
+        let refused = self.start == Start::New && !self.retire_save("previous");
+        if refused {
+            self.start = Start::Backdrop;
+        }
         let Some(world) = &self.world else {
             return;
         };
@@ -543,7 +584,18 @@ impl Running {
         };
         self.session = Some(session);
         self.feed = Feed::default();
-        self.act(Action::WorldReady);
+        self.act(if refused {
+            Action::WorldFailed
+        } else {
+            Action::WorldReady
+        });
+        if self.start == Start::New {
+            self.save_game();
+        }
+        // The player may have gone elsewhere while the island was made.
+        if !self.window.has_focus() {
+            self.lose_focus();
+        }
         // The time spent loading is not a frame.
         self.last_frame = Instant::now();
     }
@@ -636,9 +688,15 @@ impl Running {
             .take()
             .map_or(Duration::ZERO, |since| now - since);
         self.check_loader()?;
-        if let Some(Err(error)) = self.storage.as_mut().and_then(Storage::poll) {
-            log::error!("cannot save the game: {error}");
-            self.report_failed_save(&error);
+        match self.storage.as_mut().and_then(Storage::poll) {
+            None => {}
+            Some(Ok(())) => self
+                .problems
+                .retain(|problem| !matches!(problem, Problem::SaveFailed(_))),
+            Some(Err(error)) => {
+                log::error!("cannot save the game: {error}");
+                self.report_failed_save(&error);
+            }
         }
         self.advance(elapsed);
 
@@ -720,8 +778,14 @@ impl Running {
         let cost = match self.renderer.gpu_ms() {
             Some(gpu_ms) => FrameCost::Work(gpu_ms.max(cpu_ms)),
             None => {
-                let interval = elapsed.saturating_sub(held_back);
-                FrameCost::Interval(interval.as_secs_f32() * 1000.0)
+                let interval = elapsed.saturating_sub(held_back).as_secs_f32() * 1000.0;
+                // Waiting for a display slower than 60 Hz is not the fault of the quality.
+                let display = if self.settings.vsync {
+                    (self.refresh_ms - 1000.0 / 60.0).max(0.0)
+                } else {
+                    0.0
+                };
+                FrameCost::Interval(interval - display)
             }
         };
         if let Some(level) = self.auto.record(elapsed.as_secs_f32(), cost) {
@@ -792,6 +856,12 @@ impl Running {
         // Taken out for the loop, because carrying out a command borrows the rest.
         let mut commands = mem::take(&mut self.commands);
         let mut go_on = true;
+        // A click meant for an attack must not choose something on the screen that replaced it.
+        let too_soon = matches!(self.screen, Screen::Dead | Screen::Escaped)
+            && self.screen_since.elapsed() < END_SCREEN_DELAY;
+        if too_soon {
+            commands.clear();
+        }
         for command in commands.drain(..) {
             match command {
                 Command::Screen(action) => self.act(action),
@@ -801,10 +871,7 @@ impl Running {
                         self.begin(Start::Saved, seed);
                     }
                 }
-                Command::StartNew(seed) => {
-                    self.begin(Start::New, seed);
-                    self.retire_save("previous");
-                }
+                Command::StartNew(seed) => self.begin(Start::New, seed),
                 Command::RandomSeed => self.seed = random_seed().to_string(),
                 Command::SaveAndLeave => {
                     if self.start != Start::Test {
@@ -880,6 +947,14 @@ impl Running {
     }
 }
 
+/// How long the display of the window shows one frame, in milliseconds.
+fn refresh_ms(window: &Window) -> f32 {
+    let rate = window
+        .current_monitor()
+        .and_then(|monitor| monitor.refresh_rate_millihertz());
+    1_000_000.0 / rate.unwrap_or(60_000).max(1) as f32
+}
+
 /// A seed from the random numbers that hash maps use.
 fn random_seed() -> u32 {
     // Small enough to be typed from memory.
@@ -924,6 +999,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Resized(size) => {
                 running.renderer.resize(size);
+                running.refresh_ms = refresh_ms(&running.window);
                 // Time spent minimized is not a frame.
                 running.last_frame = Instant::now();
                 running.window.request_redraw();

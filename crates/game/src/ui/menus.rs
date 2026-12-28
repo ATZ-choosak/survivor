@@ -96,8 +96,8 @@ pub fn new_game(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         }
         if save.is_some() {
             let warning = lang.pick(
-                "เซฟเดิมจะถูกเก็บไว้ในชื่อ save.previous.json และเล่นต่อจากเมนูไม่ได้",
-                "The current save will be kept as save.previous.json and leave this menu",
+                "เซฟเดิมจะถูกเก็บไว้ในชื่อ save.previous-N.json และเล่นต่อจากเมนูไม่ได้",
+                "The current save will be kept as save.previous-N.json and leave this menu",
             );
             ui.label(RichText::new(warning).small().color(ACCENT));
         }

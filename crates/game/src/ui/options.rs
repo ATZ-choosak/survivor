@@ -92,7 +92,6 @@ fn row(ui: &mut egui::Ui, name: &str, contents: impl FnOnce(&mut egui::Ui)) {
 
 fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
     ui.spacing_mut().item_spacing.y = 4.0;
-    let shown = settings.quality(auto);
     let mut preset = settings.preset;
     row(
         ui,
@@ -101,13 +100,8 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
             choices(ui, &mut preset, Preset::ALL, |p| lang.preset(p));
         },
     );
-    if preset != settings.preset {
-        if preset == Preset::Custom {
-            settings.customize(shown);
-        } else {
-            settings.preset = preset;
-        }
-    }
+    // `Custom` brings back the values that were set by hand before.
+    settings.preset = preset;
     if settings.preset == Preset::Auto {
         row(ui, "", |ui| {
             let text = match lang {
@@ -118,6 +112,7 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
         });
     }
 
+    let shown = settings.quality(auto);
     let mut quality = shown;
     let Quality {
         render_scale,

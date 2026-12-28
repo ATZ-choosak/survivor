@@ -92,7 +92,7 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
         position: Vec3::X,
     });
 
-    let mut loaded = save::from_json(&save::to_json(&state).unwrap()).unwrap();
+    let mut loaded = save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap();
     assert_eq!(loaded, state);
     assert_eq!(loaded.rng.next_u64(), state.rng.next_u64());
     assert_eq!(loaded.allocate_id(), state.allocate_id());
@@ -100,7 +100,22 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
 
 #[test]
 fn other_save_versions_are_rejected_before_reading_the_state() {
-    let result = save::from_json(r#"{"version": 999, "state": "unknown layout"}"#);
+    let json = save::to_json(&new_game(), 2).unwrap();
+    assert!(save::from_json(&json, 2).is_ok());
+    assert!(matches!(
+        save::from_json(&json, 3),
+        Err(save::SaveError::OtherTerrain(2))
+    ));
+    // From before the terrain was recorded.
+    let old = json.replacen("\"terrain\":2,", "", 1);
+    assert_ne!(old, json);
+    assert!(save::from_json(&old, 1).is_ok());
+    assert!(matches!(
+        save::from_json(&old, 2),
+        Err(save::SaveError::OtherTerrain(1))
+    ));
+
+    let result = save::from_json(r#"{"version": 999, "state": "unknown layout"}"#, 1);
     assert!(matches!(result, Err(SaveError::UnsupportedVersion(999))));
 }
 

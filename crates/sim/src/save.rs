@@ -17,6 +17,8 @@ pub const SAVE_VERSION: u32 = 4;
 #[derive(Debug)]
 pub enum SaveError {
     UnsupportedVersion(u32),
+    /// Made for an island whose shape is now different.
+    OtherTerrain(u32),
     Json(serde_json::Error),
     /// Readable, but holding values the rules can never produce.
     Invalid(&'static str),
@@ -31,6 +33,7 @@ impl fmt::Display for SaveError {
                     "save version {v} is not supported (expected {SAVE_VERSION})"
                 )
             }
+            Self::OtherTerrain(v) => write!(f, "the island has changed since terrain version {v}"),
             Self::Json(e) => write!(f, "invalid save data: {e}"),
             Self::Invalid(what) => write!(f, "save data has an impossible {what}"),
         }
@@ -45,35 +48,53 @@ impl From<serde_json::Error> for SaveError {
     }
 }
 
-pub fn to_json(state: &GameState) -> Result<String, SaveError> {
+/// `terrain` is the version of the rules that shape the island. A save holds only its seed, so
+/// it fits no other version.
+pub fn to_json(state: &GameState, terrain: u32) -> Result<String, SaveError> {
     #[derive(Serialize)]
     struct SaveFile<'a> {
         version: u32,
+        terrain: u32,
         state: &'a GameState,
     }
     Ok(serde_json::to_string(&SaveFile {
         version: SAVE_VERSION,
+        terrain,
         state,
     })?)
 }
 
-pub fn from_json(json: &str) -> Result<GameState, SaveError> {
+/// Refuses a save made with another version of the terrain; see [`to_json`].
+pub fn from_json(json: &str, terrain: u32) -> Result<GameState, SaveError> {
     #[derive(Deserialize)]
     struct Header {
         version: u32,
+        /// Missing in saves from before it was recorded, which all have the first terrain.
+        #[serde(default = "first_terrain")]
+        terrain: u32,
     }
     #[derive(Deserialize)]
     struct SaveFile {
         state: GameState,
     }
     // Read the version alone first: an old save may not match today's `GameState`.
-    let Header { version } = serde_json::from_str(json)?;
+    let Header {
+        version,
+        terrain: made_for,
+    } = serde_json::from_str(json)?;
     if version != SAVE_VERSION {
         return Err(SaveError::UnsupportedVersion(version));
+    }
+    if made_for != terrain {
+        return Err(SaveError::OtherTerrain(made_for));
     }
     let SaveFile { state } = serde_json::from_str(json)?;
     validate(&state)?;
     Ok(state)
+}
+
+fn first_terrain() -> u32 {
+    1
 }
 
 fn boss_fits(boss: &Boss) -> bool {

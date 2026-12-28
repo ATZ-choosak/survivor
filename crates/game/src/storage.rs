@@ -11,6 +11,7 @@ use std::{
 };
 
 use sim::{GameState, save};
+use worldgen::GENERATOR_VERSION;
 
 use crate::settings::Settings;
 
@@ -67,19 +68,17 @@ impl Storage {
 
     pub fn load_game(&mut self) -> Loaded<GameState> {
         // Whatever is still being written is newer than the file.
-        if let Err(error) = self.finish() {
-            log::error!("the last save failed: {error}");
-        }
+        self.finish_logged();
         self.load(SAVE, |json| {
-            save::from_json(json).map_err(|e| e.to_string())
+            save::from_json(json, GENERATOR_VERSION).map_err(|e| e.to_string())
         })
     }
 
     /// Starts writing a save on another thread, because the disk can take many frames.
     pub fn save_game(&mut self, state: &GameState) -> io::Result<()> {
         self.check(SAVE)?;
-        self.finish()?;
-        let json = save::to_json(state).map_err(io::Error::other)?;
+        self.finish_logged();
+        let json = save::to_json(state, GENERATOR_VERSION).map_err(io::Error::other)?;
         let path = self.folder.join(SAVE);
         self.writing = Some(thread::spawn(move || write_atomically(&path, &json)));
         Ok(())
@@ -103,16 +102,20 @@ impl Storage {
         }
     }
 
-    /// Puts the current save away under another name, such as `save.finished.json`.
+    /// For when a failure of the last save must not stop what comes next.
+    fn finish_logged(&mut self) {
+        if let Err(error) = self.finish() {
+            log::error!("the last save failed: {error}");
+        }
+    }
+
+    /// Puts the current save away under a free name, such as `save.finished-1.json`.
     pub fn retire_game(&mut self, label: &str) -> io::Result<()> {
         self.check(SAVE)?;
-        self.finish()?;
-        match fs::rename(
-            self.folder.join(SAVE),
-            self.folder.join(format!("save.{label}.json")),
-        ) {
+        self.finish_logged();
+        match move_aside(&self.folder.join(SAVE), label) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
+            result => result.map(drop),
         }
     }
 
@@ -151,7 +154,9 @@ impl Storage {
             Err(reason) => reason,
         };
         log::warn!("{} is unusable: {reason}", path.display());
-        let moved_to = move_aside(&path);
+        let moved_to = move_aside(&path, "broken")
+            .inspect_err(|error| log::error!("cannot move {} aside: {error}", path.display()))
+            .ok();
         if moved_to.is_none() {
             self.locked.push(name);
         }
@@ -161,25 +166,21 @@ impl Storage {
 
 impl Drop for Storage {
     fn drop(&mut self) {
-        if let Err(error) = self.finish() {
-            log::error!("the last save failed: {error}");
-        }
+        self.finish_logged();
     }
 }
 
 /// Renames `save.json` to the first free name of `save.broken-1.json`, `save.broken-2.json`...
-fn move_aside(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
+/// where `label` is "broken". Returns the new name.
+fn move_aside(path: &Path, label: &str) -> io::Result<String> {
+    let stem = (path.file_stem().and_then(|stem| stem.to_str()))
+        .ok_or_else(|| io::Error::other("the file has no name"))?;
     let name = (1..1000)
-        .map(|i| format!("{stem}.broken-{i}.json"))
-        .find(|name| !path.with_file_name(name).exists())?;
-    match fs::rename(path, path.with_file_name(&name)) {
-        Ok(()) => Some(name),
-        Err(error) => {
-            log::error!("cannot move {} aside: {error}", path.display());
-            None
-        }
-    }
+        .map(|i| format!("{stem}.{label}-{i}.json"))
+        .find(|name| !path.with_file_name(name).exists())
+        .ok_or_else(|| io::Error::other("there are too many old files"))?;
+    fs::rename(path, path.with_file_name(&name))?;
+    Ok(name)
 }
 
 /// Replaces a file in one step: after a crash there is either the old or the new content.
@@ -273,11 +274,13 @@ mod tests {
     #[test]
     fn broken_files_are_moved_aside_and_kept() {
         let folder = Folder::new();
-        let old = save::to_json(&game(1)).unwrap().replacen(
-            &format!("\"version\":{}", save::SAVE_VERSION),
-            "\"version\":1",
-            1,
-        );
+        let old = save::to_json(&game(1), GENERATOR_VERSION)
+            .unwrap()
+            .replacen(
+                &format!("\"version\":{}", save::SAVE_VERSION),
+                "\"version\":1",
+                1,
+            );
         let broken: [&[u8]; 4] = [b"", b"{\"version\":", &[0xff, 0xfe, 0], old.as_bytes()];
         for (i, content) in broken.into_iter().enumerate() {
             folder.write(SAVE, content);
@@ -322,9 +325,37 @@ mod tests {
     fn retired_games_are_out_of_the_way() {
         let folder = Folder::new();
         let mut storage = folder.storage();
-        storage.save_game(&game(4)).unwrap();
-        storage.retire_game("finished").unwrap();
-        assert_eq!(storage.load_game(), Loaded::Missing);
-        assert_eq!(folder.files(), ["save.finished.json"]);
+        for day in [4, 5] {
+            storage.save_game(&game(day)).unwrap();
+            storage.retire_game("previous").unwrap();
+            assert_eq!(storage.load_game(), Loaded::Missing);
+        }
+        // No run ever replaces another.
+        assert_eq!(
+            folder.files(),
+            ["save.previous-1.json", "save.previous-2.json"]
+        );
+        for (name, day) in [("save.previous-1.json", 4), ("save.previous-2.json", 5)] {
+            let json = fs::read_to_string(folder.0.join(name)).unwrap();
+            assert_eq!(
+                save::from_json(&json, GENERATOR_VERSION).unwrap(),
+                game(day)
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_save_does_not_stop_the_next_one() {
+        let folder = Folder::new();
+        let mut storage = folder.storage();
+        // The folder cannot be made while a file has its name.
+        fs::write(&folder.0, b"").unwrap();
+        storage.save_game(&game(1)).unwrap();
+        while !storage.writing.as_ref().unwrap().is_finished() {
+            thread::yield_now();
+        }
+        fs::remove_file(&folder.0).unwrap();
+        storage.save_game(&game(2)).unwrap();
+        assert_eq!(storage.load_game(), Loaded::Ready(game(2)));
     }
 }

@@ -254,7 +254,7 @@ fn fingerprint(map: &Heightmap) -> u64 {
 }
 
 /// A failure here means that existing saves, which store only the seed, now load a different
-/// island. Do not update the values without a generator version change that handles that.
+/// island. Raise `GENERATOR_VERSION` whenever these values change.
 #[test]
 fn golden_output_is_unchanged() {
     for (seed, expected) in [(1, 0x4030_0a64_2bc1_f88e), (42, 0xda2f_04cd_32c9_73a1)] {

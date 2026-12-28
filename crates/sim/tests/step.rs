@@ -342,7 +342,7 @@ fn loading_a_save_continues_exactly_like_the_original() {
     for tick in 0..1_000 {
         original.step(&script(tick), &ground, &mut events);
     }
-    let mut loaded = save::from_json(&save::to_json(&original).unwrap()).unwrap();
+    let mut loaded = save::from_json(&save::to_json(&original, 1).unwrap(), 1).unwrap();
     let (mut a, mut b) = (Vec::new(), Vec::new());
     for tick in 1_000..DAY_TICKS + 100 {
         original.step(&script(tick), &ground, &mut a);
@@ -572,9 +572,9 @@ fn saves_with_impossible_values_are_rejected() {
             target: EnemyTarget::Player,
             attack_cooldown_ticks: 0,
         });
-        assert!(save::from_json(&save::to_json(&state).unwrap()).is_ok());
+        assert!(save::from_json(&save::to_json(&state, 1).unwrap(), 1).is_ok());
         break_it(&mut state);
-        match save::from_json(&save::to_json(&state).unwrap()) {
+        match save::from_json(&save::to_json(&state, 1).unwrap(), 1) {
             Err(save::SaveError::Invalid(what)) => assert_eq!(what, expected),
             other => panic!("{expected}: {other:?}"),
         }
