@@ -494,6 +494,16 @@ fn traps_hurt_enemies_wear_out_and_ignore_the_player() {
 }
 
 #[test]
+fn a_game_started_at_nightfall_gets_its_whole_wave() {
+    let mut state = new_game();
+    state.start_at(DayPhase::Night, 0);
+    let events = run(&mut state, IDLE, 1);
+    assert!(events.contains(&GameEvent::WaveStarted { day: 1 }));
+    assert_eq!(state.enemies.len(), 1);
+    assert_eq!(state.tick, u64::from(DAY_TICKS));
+}
+
+#[test]
 fn waves_grow_come_spread_out_and_end_at_dawn() {
     let spawned = |day: u32| {
         let mut state = new_game();

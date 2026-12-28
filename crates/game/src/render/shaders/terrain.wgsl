@@ -16,7 +16,7 @@ fn vs_main(
     let y = sqrt(max(1.0 - dot(normal_xz, normal_xz), 0.0));
 
     var out: VertexOutput;
-    out.clip = globals.view_proj * vec4<f32>(world, 1.0);
+    out.clip = globals.clip_from_world * vec4<f32>(world, 1.0);
     out.world = world;
     out.normal = vec3<f32>(normal_xz.x, y, normal_xz.y);
     return out;
@@ -38,5 +38,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Steep ground is bare rock at any height: from about 32 to 42 degrees.
     albedo = mix(ROCK, albedo, smoothstep(0.74, 0.85, normal.y));
 
-    return vec4<f32>(with_fog(lit(albedo, normal), in.world), 1.0);
+    // Slopes that face away from the light need no shadow, and lookups there are unreliable.
+    let facing = max(dot(normal, globals.to_light.xyz), 0.0);
+    var direct = 0.0;
+    if facing > 0.0 {
+        direct = facing * light_visibility(in.world, normal);
+    }
+    let color = albedo * (globals.light.rgb * direct + ambient(normal));
+    return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
 }

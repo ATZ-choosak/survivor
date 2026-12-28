@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use glam::Vec3;
-use sim::{BossKind, GameEvent, GameState, PlayerInput};
+use sim::{BossKind, GameEvent, GameState, PlayerInput, config::TICK_SECONDS};
 use winit::keyboard::KeyCode;
 use worldgen::{Heightmap, SEA_LEVEL};
 
@@ -12,6 +12,7 @@ use crate::{
     clock::{MAX_FRAME, TickClock},
     collision::Terrain,
     input::Controls,
+    lighting::start_at_hour,
 };
 
 /// Height of the eyes above the feet.
@@ -30,6 +31,7 @@ pub struct Session {
     look: Camera,
     /// Debug camera. While it is set, the player stands still.
     fly: Option<Camera>,
+    seconds: f64,
     /// Reused between frames.
     events: Vec<GameEvent>,
 }
@@ -51,12 +53,25 @@ impl Session {
             controls: Controls::default(),
             look: Camera::facing(spawn, Vec3::ZERO),
             fly,
+            seconds: 0.0,
             events: Vec::new(),
         }
     }
 
     pub fn state(&self) -> &GameState {
         &self.state
+    }
+
+    /// See [`start_at_hour`].
+    pub fn start_at_hour(&mut self, hour: f32) {
+        start_at_hour(&mut self.state, hour);
+        self.seconds = seconds_played(&self.state);
+    }
+
+    /// Time played, running smoothly between ticks and on after the run has ended. Drives
+    /// animation.
+    pub fn seconds(&self) -> f64 {
+        self.seconds
     }
 
     /// See [`Controls::set`].
@@ -94,6 +109,7 @@ impl Session {
                 frame.min(MAX_FRAME).as_secs_f32(),
             );
         }
+        self.seconds += frame.min(MAX_FRAME).as_secs_f64();
         for _ in 0..self.clock.advance(frame) {
             // `sim` measures the heading to the left, the camera to the right.
             let yaw = -self.look.yaw;
@@ -127,6 +143,10 @@ impl Session {
             ..self.look
         }
     }
+}
+
+fn seconds_played(state: &GameState) -> f64 {
+    state.tick as f64 * f64::from(TICK_SECONDS)
 }
 
 /// Where a new game starts. Scans the whole map, so call it at load time only.
@@ -383,6 +403,22 @@ mod tests {
         session.toggle_fly(map);
         session.advance(Duration::from_millis(250), map);
         assert_eq!(session.view(map), eyes);
+    }
+
+    #[test]
+    fn animation_time_never_runs_back_even_after_death() {
+        let map = &ISLANDS[0];
+        let mut session = start(map, 0.0);
+        session.start_at_hour(18.0);
+        let begin = session.seconds();
+        // Nobody survives a night of standing still.
+        for _ in 0..240 * 30 {
+            let before = session.seconds();
+            session.advance(Duration::from_millis(33), map);
+            assert!((session.seconds() - before - 0.033).abs() < 1e-9);
+        }
+        assert_eq!(session.state.run, sim::RunState::Dead);
+        assert!(session.seconds() > begin);
     }
 
     #[test]

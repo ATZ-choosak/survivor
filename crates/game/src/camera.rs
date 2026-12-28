@@ -65,6 +65,30 @@ impl Camera {
         rh::proj::directx::perspective_infinite_reverse(VERTICAL_FOV, aspect, NEAR)
             * rh::view::look_to_mat4(self.position, self.forward(), Vec3::Y)
     }
+
+    /// Vectors `[right, up, forward]` such that `forward + right * x + up * y` points along the
+    /// pixel at clip position `(x, y)`.
+    pub fn rays(&self, aspect: f32) -> [Vec3; 3] {
+        let forward = self.forward();
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let half_height = (VERTICAL_FOV / 2.0).tan();
+        [
+            right * half_height * aspect,
+            right.cross(forward) * half_height,
+            forward,
+        ]
+    }
+}
+
+/// Smallest sphere centred on the view axis that contains the view from the camera up to `reach`
+/// metres ahead. Returns the distance of its centre from the camera, and its radius.
+pub fn view_sphere(aspect: f32, reach: f32) -> (f32, f32) {
+    // Distance of a screen corner from the view axis, per metre ahead.
+    let spread = (VERTICAL_FOV / 2.0).tan() * aspect.hypot(1.0);
+    // Equally far from the camera and the far corners, unless the view is so wide that the far
+    // corners alone decide.
+    let center = (reach * (1.0 + spread * spread) / 2.0).min(reach);
+    (center, (reach - center).hypot(reach * spread))
 }
 
 /// The side and near planes of a view; an infinite projection has no far plane.
@@ -117,6 +141,32 @@ mod tests {
         assert!(at(Vec3::NEG_Z).z > at(Vec3::NEG_Z * 2.0).z);
         let far = at(Vec3::NEG_Z * 1e6).z;
         assert!((0.0..1e-6).contains(&far));
+    }
+
+    #[test]
+    fn rays_point_along_their_pixels() {
+        let camera = Camera::new(Vec3::new(3.0, 40.0, 5.0), 2.2, -0.6);
+        let [right, up, forward] = camera.rays(ASPECT);
+        for (x, y) in [(0.0, 0.0), (1.0, 1.0), (-1.0, 0.3), (0.2, -1.0)] {
+            let at = project(
+                &camera,
+                camera.position + (forward + right * x + up * y) * 7.0,
+            );
+            assert!((at.truncate() - Vec2::new(x, y)).length() < 1e-4, "{at}");
+        }
+    }
+
+    #[test]
+    fn view_sphere_contains_the_view() {
+        for aspect in [0.4, 1.0, ASPECT, 3.5] {
+            let (center, radius) = view_sphere(aspect, 100.0);
+            let camera = Camera::new(Vec3::ZERO, 0.0, 0.0);
+            let [right, up, forward] = camera.rays(aspect);
+            let corner = (forward + right + up) * 100.0;
+            for point in [Vec3::ZERO, forward * 100.0, corner] {
+                assert!(point.distance(forward * center) <= radius * 1.0001);
+            }
+        }
     }
 
     #[test]

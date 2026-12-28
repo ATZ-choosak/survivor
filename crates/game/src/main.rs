@@ -6,6 +6,7 @@ mod cli;
 mod clock;
 mod collision;
 mod input;
+mod lighting;
 mod render;
 mod session;
 mod stats;

@@ -175,6 +175,23 @@ impl GameState {
         }
     }
 
+    /// Moves a new game to a time of its first day or night, with the tide that belongs to it.
+    pub fn start_at(&mut self, phase: DayPhase, elapsed_ticks: u32) {
+        let (phase, elapsed_ticks) = match phase {
+            // The night has to begin in a tick of its own, or its wave would not.
+            DayPhase::Night if elapsed_ticks == 0 => (DayPhase::Day, config::DAY_TICKS - 1),
+            DayPhase::Day | DayPhase::Night => {
+                (phase, elapsed_ticks.min(phase.duration_ticks() - 1))
+            }
+        };
+        self.day_night.phase = phase;
+        self.day_night.elapsed_ticks = elapsed_ticks;
+        self.tick = u64::from(match phase {
+            DayPhase::Day => elapsed_ticks,
+            DayPhase::Night => config::DAY_TICKS + elapsed_ticks,
+        });
+    }
+
     /// Returns an id that this run has never used.
     pub fn allocate_id(&mut self) -> EntityId {
         let id = EntityId(self.next_id);

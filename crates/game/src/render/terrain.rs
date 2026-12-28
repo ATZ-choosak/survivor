@@ -8,7 +8,7 @@ use glam::Vec3;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use worldgen::{Heightmap, LOD_COUNT, build_chunk_mesh};
 
-use super::{DrawStats, PipelineBuilder};
+use super::{DEPTH_FORMAT, DrawStats, Layer, PipelineBuilder};
 use crate::camera::Frustum;
 
 const LODS: usize = LOD_COUNT as usize;
@@ -144,6 +144,7 @@ fn lod_at(distance: f32, chunk_side: f32) -> usize {
 
 pub struct Terrain {
     pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_ranges: [Range<u32>; LODS],
@@ -153,24 +154,33 @@ pub struct Terrain {
 }
 
 impl Terrain {
-    pub fn new(device: &wgpu::Device, pipelines: &PipelineBuilder, mesh: TerrainMesh) -> Self {
+    /// `shadow_layout` is the pipeline layout for drawing into the shadow maps.
+    pub fn new(
+        device: &wgpu::Device,
+        pipelines: &PipelineBuilder,
+        shadow_layout: &wgpu::PipelineLayout,
+        mesh: TerrainMesh,
+    ) -> Self {
+        let buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX_ATTRIBUTES,
+        })];
         let pipeline = pipelines.build(
             device,
             "terrain",
             include_str!("shaders/terrain.wgsl"),
-            &[Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &VERTEX_ATTRIBUTES,
-            })],
+            &buffers,
             wgpu::PrimitiveState {
                 front_face: wgpu::FrontFace::Ccw,
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
+            Layer::Solid,
         );
         Self {
             pipeline,
+            shadow_pipeline: shadow_pipeline(device, shadow_layout, &buffers),
             vertices: device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("terrain vertices"),
                 contents: bytemuck::cast_slice(&mesh.vertices),
@@ -196,6 +206,30 @@ impl Terrain {
         frustum: &Frustum,
     ) -> DrawStats {
         pass.set_pipeline(&self.pipeline);
+        self.draw_chunks(pass, camera, frustum)
+    }
+
+    /// Draws the chunks inside the volume of one shadow map, seen by the main camera or not.
+    /// Expects a pass from [`super::shadow::ShadowMaps::begin`].
+    ///
+    /// LODs still follow from the distance to the main camera: a chunk then casts shadows from
+    /// the same surface that receives them, while another LOD would shadow itself in patches.
+    pub fn draw_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: Vec3,
+        volume: &Frustum,
+    ) -> DrawStats {
+        pass.set_pipeline(&self.shadow_pipeline);
+        self.draw_chunks(pass, camera, volume)
+    }
+
+    fn draw_chunks(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        camera: Vec3,
+        frustum: &Frustum,
+    ) -> DrawStats {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
 
@@ -213,6 +247,42 @@ impl Terrain {
         }
         stats
     }
+}
+
+fn shadow_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::include_wgsl!("shaders/shadow.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("terrain shadow"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers,
+        },
+        primitive: wgpu::PrimitiveState {
+            front_face: wgpu::FrontFace::Ccw,
+            // Only slopes facing away from the light cast shadows. Light that enters a hill also
+            // leaves it, so nothing is missed, and lit slopes cannot shadow themselves.
+            cull_mode: Some(wgpu::Face::Front),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 #[cfg(test)]

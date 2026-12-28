@@ -62,7 +62,11 @@ impl App {
         let running = Running::new(event_loop, &self.options, &self.map)?;
         if let Some(path) = &self.options.capture {
             let view = running.session.view(&self.map);
-            let stats = running.renderer.capture(&view, path)?;
+            let session = &running.session;
+            let stats =
+                running
+                    .renderer
+                    .capture(&view, session.state(), session.seconds(), path)?;
             let [x, y, z] = view.position.to_array();
             log::info!(
                 "saved {}: {stats:?}, camera {:.1} m above ground",
@@ -99,10 +103,14 @@ impl Running {
             map,
             options.vsync,
         ))?;
+        let mut session = Session::new(map, spawn_point(map), options.pose);
+        if let Some(hour) = options.time {
+            session.start_at_hour(hour);
+        }
         Ok(Self {
             window,
             renderer,
-            session: Session::new(map, spawn_point(map), options.pose),
+            session,
             mouse_look: false,
             last_frame: Instant::now(),
             frame_times: FrameTimes::default(),
@@ -138,15 +146,22 @@ impl Running {
         self.last_frame = now;
         self.session.advance(elapsed, map);
 
-        let Some(DrawStats { triangles, chunks }) =
-            self.renderer.render(&self.session.view(map))?
+        let Some(DrawStats {
+            triangles,
+            chunks,
+            shadow_triangles,
+        }) = self.renderer.render(
+            &self.session.view(map),
+            self.session.state(),
+            self.session.seconds(),
+        )?
         else {
             return Ok(false);
         };
         if let Some(times) = self.frame_times.record(elapsed) {
             let line = format!(
                 "{:.0} FPS, {:.2} ms (p95 {:.2}, p99 {:.2}, max {:.2}), {triangles} triangles, \
-                 {chunks} chunks",
+                 {chunks} chunks, {shadow_triangles} in shadow maps",
                 times.fps, times.mean_ms, times.p95_ms, times.p99_ms, times.max_ms,
             );
             let state = self.session.state();
