@@ -24,9 +24,6 @@ fn vs_main(
 
 const SAND = vec3<f32>(0.66, 0.53, 0.335);
 const WET_SAND = vec3<f32>(0.30, 0.225, 0.135);
-const GRASS = vec3<f32>(0.105, 0.185, 0.045);
-const DRY_GRASS = vec3<f32>(0.20, 0.215, 0.07);
-const SOIL = vec3<f32>(0.115, 0.085, 0.05);
 const ROCK = vec3<f32>(0.21, 0.19, 0.165);
 const PEAK = vec3<f32>(0.62, 0.64, 0.67);
 
@@ -37,20 +34,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let at = in.world.xz;
     let distance = distance(in.world, globals.camera.xyz);
 
-    let rough = value_noise(at * 0.35);
-    let wide = value_noise(at * 0.045 + 40.0);
-    // Sand reaches a little above high tide, further where it blew up the slope.
-    let edge = height + (rough - 0.5) * 1.5;
-    let green = smoothstep(2.3, 3.4, edge);
-    let steep = 1.0 - smoothstep(0.74, 0.85, normal.y + (rough - 0.5) * 0.10);
+    let ground = ground_at(at, height, normal.y);
+    let rough = ground.rough;
+    let green = ground.green;
+    let steep = ground.steep;
 
     // How much of the small detail this pixel can show.
     let near = globals.lamps_used.w * (1.0 - smoothstep(18.0, 42.0, distance));
-    var sand = SAND * (0.86 + 0.28 * wide);
-    var grass = mix(GRASS, DRY_GRASS, smoothstep(0.35, 0.75, wide * 0.6 + rough * 0.4));
-    // Dark earth under the trees; the same waves as in `thicket` in meadow.rs.
-    let thicket = sin(at.x * 0.023 + 1.3) * cos(at.y * 0.019 - 0.7) + 0.5 * sin(at.x * 0.05 + at.y * 0.04);
-    grass = mix(grass, SOIL + GRASS * 0.25, 0.65 * smoothstep(0.1, 0.9, thicket + rough * 0.6));
+    var sand = SAND * (0.86 + 0.28 * ground.wide);
+    var grass = ground.grass;
     var rock = ROCK;
     let textured = globals.lamps_used.w * (1.0 - smoothstep(60.0, 110.0, distance));
     let dx = dpdx(in.world);
@@ -67,11 +59,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             bend += (small.normal + large.normal - 2.0 * up) * (1.0 - green);
         }
         if green > 0.0 {
-            let small = detail(GRASS_LAYER, in.world / 1.1, up, dx / 1.1, dy / 1.1, 0.8);
+            let small = detail(GRASS_LAYER, in.world / 1.7, up, dx / 1.7, dy / 1.7, 0.8);
+            // Its pattern would show from afar.
+            let shown = textured * (1.0 - smoothstep(15.0, 45.0, distance));
             let earth = detail(SOIL_LAYER, in.world / 2.3, up, dx / 2.3, dy / 2.3, 0.9);
-            let bare = smoothstep(0.35, 0.95, thicket * 0.7 + rough * 0.8);
-            grass = mix(grass * mix(vec3<f32>(1.0), small.tint, textured), (SOIL + GRASS * 0.12) * mix(vec3<f32>(1.0), earth.tint, textured), bare * 0.8);
-            bend += mix(small.normal - up, earth.normal - up, bare * 0.8) * green;
+            grass = mix(grass * mix(vec3<f32>(1.0), small.tint, shown), (SOIL + GRASS * 0.08) * mix(vec3<f32>(1.0), earth.tint, textured), ground.bare);
+            bend += mix((small.normal - up) * shown, earth.normal - up, ground.bare) * green;
         }
         normal = normalize(normal + bend * textured * (1.0 - steep));
         if steep > 0.0 {
@@ -79,6 +72,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             rock *= mix(vec3<f32>(1.0), cliff.tint, textured);
             normal = normalize(normal + (cliff.normal - flat_normal) * steep * textured);
         }
+    }
+    if globals.lamps_used.w > 0.0 && green > 0.0 {
+        // Clumps of higher and darker grass, which are all that is seen of it from afar.
+        let clumps = value_noise(at * 0.85 + 20.0) * 0.55 + value_noise(at * 0.31 + 60.0) * 0.45;
+        let specks = value_noise(at * 2.6) - 0.5;
+        let seen = smoothstep(12.0, 45.0, distance);
+        let fine = 1.0 - smoothstep(60.0, 180.0, distance);
+        grass *= mix(1.0, 0.50 + 0.75 * smoothstep(0.25, 0.75, clumps) + 0.35 * specks * fine, seen);
     }
     if near > 0.0 {
         // Low dunes, small ripples and footprints of the wind.
@@ -93,15 +94,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let shells = smoothstep(0.965, 0.985, hash(floor(at * 14.0)).x) * smoothstep(0.35, 0.1, length(fract(at * 14.0) - 0.5));
         sand *= mix(1.0, 0.94 + 0.12 * bumps, near);
         sand = mix(sand, vec3<f32>(0.70, 0.62, 0.52), shells * near * 0.7);
-        let tufts = value_noise(at * 9.0) * 0.6 + value_noise(at * 27.0) * 0.4;
-        grass *= mix(1.0, 0.80 + 0.4 * tufts, near);
+        // Between the blades it is dark.
+        let blades = smoothstep(globals.view_forward.w, 0.4 * globals.view_forward.w, distance);
+        grass *= 1.0 - 0.30 * blades * (1.0 - ground.bare);
     }
     if steep > 0.0 && globals.lamps_used.w > 0.0 {
-        // Layers and cracks.
-        let layers = noise3(vec3<f32>(at.x * 0.35, height * 1.6 + rough * 1.5, at.y * 0.35));
-        let cracks = noise3(in.world * 2.3);
-        rock *= 0.55 + 0.6 * layers + 0.35 * cracks;
-        normal = normalize(normal + vec3<f32>(cracks - 0.5, 0.0, layers - 0.5) * 0.45 * steep);
+        // Layers that run through the hill, and big blocks. The small ones would only flicker
+        // far away.
+        let far = 1.0 - smoothstep(40.0, 140.0, distance);
+        let blocks = noise3(in.world * vec3<f32>(0.22, 0.30, 0.22) + 5.0);
+        let layers = noise3(vec3<f32>(at.x * 0.10, height * 0.95 + blocks * 2.5, at.y * 0.10));
+        let cracks = mix(0.5, noise3(in.world * 1.9), far);
+        rock *= 0.35 + 0.75 * smoothstep(0.15, 0.85, layers) + 0.45 * blocks + 0.30 * cracks;
+        // Lichen and thin soil on what is less steep.
+        rock = mix(rock, vec3<f32>(0.17, 0.175, 0.085), 0.45 * smoothstep(0.45, 0.75, blocks) * smoothstep(0.55, 0.8, normal.y));
+        normal = normalize(normal + vec3<f32>(cracks - 0.5, 0.0, blocks - 0.5) * 0.45 * steep);
     }
     // The tide leaves the sand dark and shiny.
     let level = globals.grid.z;

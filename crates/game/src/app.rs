@@ -319,6 +319,7 @@ fn capture(
         state: session.state(),
         seconds,
         shapes: &shapes,
+        ground: map.height_at(camera.position.x, camera.position.z),
         felling: session.felling(),
     };
     let loading = matches!(screen, Some(Screen::Loading(_)));
@@ -766,6 +767,7 @@ impl Running {
                 state,
                 seconds,
                 shapes: &self.shapes,
+                ground: map.height_at(camera.position.x, camera.position.z),
                 felling: session.felling(),
             });
             view = Some(GameView {

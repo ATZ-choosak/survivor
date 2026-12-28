@@ -29,13 +29,16 @@ pub struct Sprout {
 pub const SMALL: [u16; 4] = [0, 0, 0, u16::MAX];
 
 /// The kinds that are spread, in the order they are stored in.
-pub const KINDS: [Plant; 6] = [
+pub const KINDS: [Plant; 9] = [
     Plant::Grass,
     Plant::Fern,
     Plant::BroadLeaf,
     Plant::Bush,
     Plant::Creeper,
     Plant::Pebbles,
+    Plant::Reed,
+    Plant::Flowers,
+    Plant::Hibiscus,
 ];
 /// Side of a cell in metres.
 pub const CELL: f32 = 16.0;
@@ -59,6 +62,8 @@ pub struct Meadow {
     /// part of a range thins it out evenly.
     pub sprouts: Vec<Sprout>,
     pub cells: Vec<Cell>,
+    /// Where the ship lies, which keeps its surroundings free.
+    pub ship: Vec3,
 }
 
 impl Meadow {
@@ -68,7 +73,10 @@ impl Meadow {
         let half = map.config().half_size();
         let side = (2.0 * half / CELL) as u32;
         let steps = (CELL / SPACING) as u32;
-        let mut meadow = Self::default();
+        let mut meadow = Self {
+            ship,
+            ..Self::default()
+        };
         let mut found: [Vec<Sprout>; KINDS.len()] = Default::default();
         for cell in 0..side * side {
             let corner = Vec3::new((cell % side) as f32, 0.0, (cell / side) as f32) * CELL
@@ -158,12 +166,18 @@ fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
             _ => None,
         };
     }
+    // Flowers and tall grass stand together, where no trees take the light.
+    let beds = (x * 0.13 + (z * 0.09).cos() * 2.0).sin() * (z * 0.11 - x * 0.05).sin();
+    let sunny = ((0.5 - wild) * 1.4).clamp(0.0, 1.0);
     let forest = ((wild + 0.4) * 1.2).clamp(0.0, 1.0);
     match choice {
         c if c < 0.012 + 0.10 * forest => Some((1, 0.95)),
         c if c < 0.012 + 0.16 * forest => Some((2, 0.72)),
-        c if c < 0.012 + 0.20 * forest => Some((3, 1.0)),
-        c if c < 0.35 + 0.40 * green * (0.5 + 0.5 * patches) => Some((0, 1.1)),
+        c if c < 0.012 + 0.19 * forest => Some((3, 0.9)),
+        c if c < 0.017 + 0.21 * forest => Some((8, 0.8)),
+        c if c > 1.0 - 0.45 * sunny * (beds - 0.25).max(0.0) => Some((7, 1.0)),
+        c if c > 1.0 - 0.55 * sunny * (-beds - 0.30).max(0.0) => Some((6, 1.0)),
+        c if c < 0.10 + 0.40 * green * (0.5 + 0.5 * patches) => Some((0, 1.1)),
         _ => None,
     }
 }

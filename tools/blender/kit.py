@@ -320,8 +320,17 @@ def hollows(points, faces, normals, rounds=6):
 # ---------------------------------------------------------------- Blender
 
 
+# Set while a window shows the work, which a new file would close.
+LIVE = False
+
+
 def reset():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if LIVE:
+        for kind in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.cameras, bpy.data.lights):
+            for thing in list(kind):
+                kind.remove(thing)
+    else:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     prefs = bpy.context.preferences.addons["cycles"].preferences

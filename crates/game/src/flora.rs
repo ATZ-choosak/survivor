@@ -44,6 +44,11 @@ pub enum Plant {
     BroadLeaf,
     Bush,
     Grass,
+    Reed,
+    Flowers,
+    Hibiscus,
+    /// Single blades, which the ground gives their color.
+    Turf,
     // Up to here in the order of the file.
     Creeper,
     Pebbles,
@@ -51,7 +56,7 @@ pub enum Plant {
 
 impl Plant {
     #[cfg(test)]
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 27] = [
         Self::Palm,
         Self::LeaningPalm,
         Self::Tree,
@@ -73,6 +78,10 @@ impl Plant {
         Self::BroadLeaf,
         Self::Bush,
         Self::Grass,
+        Self::Reed,
+        Self::Flowers,
+        Self::Hibiscus,
+        Self::Turf,
         Self::Creeper,
         Self::Pebbles,
     ];
@@ -100,6 +109,10 @@ impl Plant {
             | Self::BroadLeaf
             | Self::Bush
             | Self::Grass
+            | Self::Reed
+            | Self::Flowers
+            | Self::Hibiscus
+            | Self::Turf
             | Self::Creeper
             | Self::Pebbles => 1.0,
         }
@@ -129,6 +142,10 @@ impl Plant {
             | Self::BroadLeaf
             | Self::Bush
             | Self::Grass
+            | Self::Reed
+            | Self::Flowers
+            | Self::Hibiscus
+            | Self::Turf
             | Self::Creeper
             | Self::Pebbles => 0.0,
         }
@@ -265,6 +282,10 @@ pub fn remains(plant: Plant) -> Plant {
         | Plant::BroadLeaf
         | Plant::Bush
         | Plant::Grass
+        | Plant::Reed
+        | Plant::Flowers
+        | Plant::Hibiscus
+        | Plant::Turf
         | Plant::Creeper
         | Plant::Pebbles => plant,
     }
@@ -289,7 +310,7 @@ mod tests {
         for (plant, details) in Plant::ALL.into_iter().zip(meshes.chunks(DETAILS)) {
             let count = |detail: usize| details[detail].indices.len() / 3;
             assert!(count(0) >= count(1) && count(1) >= count(2), "{plant:?}");
-            assert!(count(0) <= 4500 && count(2) <= 650, "{plant:?}");
+            assert!(count(0) <= 6500 && count(2) <= 650, "{plant:?}");
             for mesh in details {
                 assert!(!mesh.indices.is_empty() && mesh.indices.len().is_multiple_of(3));
                 let end = mesh.vertices.len() as u32;
@@ -301,7 +322,7 @@ mod tests {
                         "{plant:?}"
                     );
                     assert!(Vec3::from(vertex.position).abs().max_element() < 14.0);
-                    assert!((-3.0..=6.0).contains(&vertex.look[2]), "{plant:?}");
+                    assert!((-4.0..=8.0).contains(&vertex.look[2]), "{plant:?}");
                 }
             }
         }

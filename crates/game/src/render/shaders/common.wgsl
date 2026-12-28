@@ -7,6 +7,7 @@ struct Globals {
     // w holds one over the width and the height of the target in pixels.
     view_right: vec4<f32>,
     view_up: vec4<f32>,
+    // w: how far from the camera single blades of grass stand, or 0 without them.
     view_forward: vec4<f32>,
     // Unit vectors. `to_light` points at the sun or the moon, whichever is up.
     to_sun: vec4<f32>,

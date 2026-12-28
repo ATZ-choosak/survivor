@@ -110,54 +110,86 @@ def sand():
     return finish(height, tone, 0.88 - 0.25 * pebble, 1.6, tinted(pebble * 0.6, (0.95, 0.9, 0.9)))
 
 
+def stamp(x, y, angle, long, wide, bend=0.0, tip=0.6):
+    """Lays one leaf or blade over what is there. Returns its texels and, for them, the place
+    along it and across it."""
+    count, rows = int(long * 1.6) + 2, max(int(wide * 1.7), 1)
+    t = np.repeat(np.linspace(0, 1, count), 2 * rows + 1)
+    v = np.tile(np.linspace(-1, 1, 2 * rows + 1), count)
+    edge = np.sin(math.pi * np.clip(t, 0.001, 1) ** tip) ** 0.7
+    way = angle + bend * t
+    x = x + np.cos(way) * long * t - np.sin(angle) * v * edge * wide
+    y = y + np.sin(way) * long * t + np.cos(angle) * v * edge * wide
+    return np.floor(y).astype(int) % SIZE, np.floor(x).astype(int) % SIZE, t, v
+
+
 def grass():
-    height, tone = np.zeros((SIZE, SIZE)), np.full((SIZE, SIZE), 0.22)
-    yellow = np.zeros((SIZE, SIZE))
+    """Short turf. The blades that stand up from it are models."""
+    height, tone, yellow = 0.004 * fbm(10, 10, 9), np.full((SIZE, SIZE), 0.20), np.zeros((SIZE, SIZE))
     rng = np.random.default_rng(8)
-    # Blades, laid over each other from below to above.
-    for layer in range(1500):
+    count = 5200
+    for i in range(count):
+        level = i / count
         x, y = rng.random(2) * SIZE
-        angle, long, wide = rng.uniform(0, 2 * math.pi), rng.uniform(26, 62), rng.uniform(1.6, 3.2)
-        bend = rng.uniform(-0.012, 0.012)
-        count = int(long * 1.5)
-        t = np.linspace(0, 1, count)
-        way = angle + bend * long * t
-        cx, cy = x + np.cumsum(np.cos(way)) * long / count, y + np.cumsum(np.sin(way)) * long / count
-        level = layer / 1500
-        shade, dry = 0.27 + 0.26 * level + rng.uniform(-0.08, 0.08), rng.random() ** 3
-        for side in np.arange(-wide, wide + 0.1, 0.6):
-            keep = np.abs(side) <= wide * (1 - t) ** 0.6
-            ix = np.floor(cx - np.sin(way) * side)[keep].astype(int) % SIZE
-            iy = np.floor(cy + np.cos(way) * side)[keep].astype(int) % SIZE
-            fold = 1 - abs(side) / wide
-            height[iy, ix] = 0.010 * level + 0.004 * fold
-            tone[iy, ix] = (shade * (0.8 + 0.35 * fold)) * (0.65 + 0.5 * t[keep])
-            yellow[iy, ix] = dry
-    return finish(height, tone, np.full_like(tone, 0.72), 1.0, tinted(yellow, (1.5, 1.05, 0.7)))
+        iy, ix, t, v = stamp(x, y, rng.uniform(0, 2 * math.pi), rng.uniform(16, 38), rng.uniform(0.7, 1.5), rng.uniform(-0.7, 0.7), 0.8)
+        fold = 1 - np.abs(v)
+        height[iy, ix] = 0.008 * level + 0.002 * fold
+        tone[iy, ix] = (0.30 + 0.20 * level + rng.uniform(-0.05, 0.05)) * (0.85 + 0.2 * fold) * (0.75 + 0.35 * t)
+        yellow[iy, ix] = rng.random() ** 3
+    tone = tone * (1 + 0.16 * fbm(4, 4, 10, 3))
+    return finish(height, tone, np.full_like(tone, 0.80), 0.8, tinted(yellow, (1.45, 1.06, 0.75)))
 
 
 def soil():
-    a, b, which = cells(18, 18, 21, U + 0.02 * noise(8, 8, 22), W + 0.02 * noise(8, 8, 23))
-    clod = step(0.0, 0.45, b - a)
-    height = 0.010 * clod * (0.4 + which) + 0.007 * fbm(8, 8, 24)
-    leaf_first, leaf_second, leaf = cells(11, 11, 25, U, W)
-    litter = step(0.42, 0.34, leaf_first * (1 + 0.8 * noise(22, 22, 26))) * (leaf > 0.60)
-    height = height + litter * 0.006
-    tone = 0.42 + 0.12 * fbm(9, 9, 27) + 0.10 * which + litter * (0.12 + 0.25 * (leaf - 0.8))
-    return finish(height, tone, 0.95 - 0.2 * litter, 1.5, tinted(litter, (1.35, 1.0, 0.7)))
+    """The floor of a forest: crumbs, twigs and the leaves of last year."""
+    crumbs = fbm(30, 30, 24, 4)
+    first, _, which = cells(46, 46, 21)
+    grit = step(0.42, 0.10, first) * (which > 0.55)
+    height = 0.006 * fbm(5, 5, 22) + 0.003 * crumbs + 0.004 * grit
+    tone = 0.30 + 0.07 * crumbs + 0.10 * grit * which
+    hue = np.ones((SIZE, SIZE, 3)) * np.array([1.12, 0.96, 0.78])
+    rng = np.random.default_rng(25)
+    colors = np.array([(1.35, 0.98, 0.62), (1.45, 0.85, 0.50), (1.15, 1.02, 0.80), (1.05, 1.10, 0.62)])
+    count = 760
+    for i in range(count):
+        x, y = rng.random(2) * SIZE
+        level = i / count
+        if rng.random() < 0.22:
+            iy, ix, t, v = stamp(x, y, rng.uniform(0, 6.3), rng.uniform(30, 95), rng.uniform(0.9, 1.8), rng.uniform(-0.3, 0.3), 1.0)
+            height[iy, ix] = 0.014 + 0.004 * np.sqrt(1 - v * v)
+            tone[iy, ix] = rng.uniform(0.30, 0.50) * (0.8 + 0.3 * (1 - np.abs(v)))
+            hue[iy, ix] = (1.12, 0.98, 0.85)
+            continue
+        long = rng.uniform(24, 52)
+        iy, ix, t, v = stamp(x, y, rng.uniform(0, 6.3), long, long * rng.uniform(0.17, 0.27), rng.uniform(-0.4, 0.4), 0.85)
+        rib = np.exp(-((v / 0.10) ** 2))
+        vein = np.clip(np.sin((t * 8 - np.abs(v) * 1.2) * 2 * math.pi), 0.5, 1) - 0.5
+        height[iy, ix] = 0.006 + 0.006 * level + 0.007 * np.abs(v) ** 2 * rng.uniform(-0.5, 1.2) + 0.002 * rib
+        tone[iy, ix] = (0.26 + 0.20 * level + rng.uniform(-0.06, 0.10)) * (1 - 0.18 * rib - 0.15 * vein) * (1 - 0.25 * (np.abs(v) > 0.86))
+        hue[iy, ix] = colors[rng.integers(0, 4)]
+    return finish(height, tone, np.full_like(tone, 0.90), 1.2, hue)
 
 
 def rock():
-    u, w = U + 0.035 * noise(5, 5, 31), W + 0.035 * noise(5, 5, 32)
-    a, b, which = cells(5, 6, 33, u, w)
-    c, d, _ = cells(13, 13, 34, u, w)
-    crack = step(0.09, 0.0, b - a) + 0.45 * step(0.05, 0.0, d - c)
-    layers = fbm(3, 14, 35)
-    pits = step(0.30, 0.05, cells(40, 40, 36)[0]) * step(0.0, 0.5, noise(6, 6, 37))
-    height = 0.022 * fbm(5, 5, 38, 7) + 0.010 * layers + 0.018 * which - 0.020 * crack - 0.004 * pits
-    tone = 0.5 + 0.14 * fbm(6, 6, 39, 6) + 0.10 * (which - 0.5) + 0.08 * layers - 0.16 * crack
-    lichen = step(0.25, 0.7, fbm(5, 5, 40))
-    return finish(height, tone + 0.10 * lichen, 0.82 + 0.1 * noise(20, 20, 41), 0.9, tinted(lichen * 0.6, (0.98, 1.05, 0.82)))
+    """Weathered granite: broken faces, a few long cracks and grains of different minerals."""
+    u, w = U + 0.02 * noise(4, 4, 31) + 0.006 * noise(17, 17, 32), W + 0.02 * noise(4, 4, 33) + 0.006 * noise(17, 17, 34)
+    # Every face of the broken stone is tilted another way.
+    height = np.zeros_like(U)
+    edge = np.zeros_like(U)
+    for count, depth, seed in ((5, 0.030, 35), (11, 0.013, 36), (24, 0.005, 37)):
+        first, second, which = cells(count, count, seed, u, w)
+        tilt = which * 2 * math.pi * 7
+        height += depth * (0.5 * noise(count, count, seed + 20) + first * np.cos(tilt) * 0.9)
+        edge = np.maximum(edge, step(0.10, 0.0, second - first) * depth / 0.030)
+    grain = noise(170, 170, 43)
+    pits = fbm(24, 24, 49, 4)
+    crack = step(0.016, 0.0, np.abs(noise(2, 3, 39, u, w))) * step(-0.1, 0.25, noise(3, 3, 40))
+    _, _, mineral = cells(120, 120, 44)
+    height += 0.006 * pits + 0.0012 * grain - 0.016 * crack
+    tone = 0.50 + 0.10 * fbm(4, 4, 45) + 0.07 * pits + 0.05 * grain + 0.10 * (mineral > 0.92) - 0.12 * (mineral < 0.09) - 0.20 * crack + 0.07 * edge
+    lichen = step(0.20, 0.70, fbm(5, 5, 46)) * step(0.30, 0.05, np.abs(noise(30, 30, 47)))
+    warm = step(-0.1, 0.8, fbm(2, 2, 48))
+    return finish(height, tone + 0.12 * lichen, 0.84 + 0.06 * grain, 1.0, tinted(lichen * 0.7, (0.98, 1.06, 0.78)) * tinted(warm * 0.6, (1.10, 1.0, 0.88)))
 
 
 def plank():
@@ -176,14 +208,19 @@ def plank():
 
 
 def bark():
-    """Grows along U."""
-    u, w = U + 0.02 * noise(4, 8, 61), W + 0.03 * noise(3, 6, 62)
-    a, b, which = cells(5, 17, 63, u, w)
-    plate = step(0.0, 0.32, b - a)
-    height = 0.030 * plate * (0.6 + 0.5 * which) + 0.008 * fbm(6, 30, 64)
-    tone = 0.30 + 0.22 * plate + 0.10 * (which - 0.5) + 0.12 * fbm(6, 28, 65)
-    moss = step(0.2, 0.7, fbm(4, 4, 66)) * plate
-    return finish(height, tone, np.full_like(tone, 0.92), 0.9, tinted(moss * 0.6, (0.85, 1.12, 0.6)))
+    """Long ridges that part and join again, with furrows in between. Grows along U."""
+    w = W + 0.016 * noise(3, 5, 61) + 0.007 * noise(11, 18, 62) + 0.003 * noise(30, 40, 63)
+    ridge = 1 - np.abs(noise(2, 13, 64, U, w)) * 2.0
+    second = 1 - np.abs(noise(5, 27, 65, U, w)) * 1.8
+    furrow = np.clip(np.maximum(ridge, 0) * 0.55 + np.maximum(second, 0) * 0.45, 0, 1)
+    # The ridges are broken into plates.
+    plates = step(-0.10, 0.12, noise(14, 34, 66, U, w))
+    fibre = noise(26, 150, 69, U, w)
+    crumbs = fbm(40, 90, 70, 3, U, w)
+    height = 0.030 * furrow**1.3 + 0.006 * plates * furrow + 0.0035 * fibre + 0.004 * crumbs
+    tone = 0.12 + 0.36 * furrow + 0.07 * plates * furrow + 0.09 * fibre + 0.10 * crumbs
+    moss = step(0.15, 0.7, fbm(3, 5, 71)) * step(0.35, 0.8, furrow)
+    return finish(height, tone, np.full_like(tone, 0.92), 0.9, tinted(moss * 0.55, (0.86, 1.12, 0.62)))
 
 
 def metal():

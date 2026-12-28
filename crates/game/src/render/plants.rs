@@ -6,7 +6,11 @@ use glam::{Vec3, Vec3Swizzles};
 use sim::{Building, GridCell, Node};
 use wgpu::util::DeviceExt;
 
-use super::{DEPTH_FORMAT, Layer, PipelineBuilder, textures, with_common};
+use super::{
+    DEPTH_FORMAT, Layer, PipelineBuilder, textures,
+    turf::{Covered, Turf},
+    with_common,
+};
 use crate::{
     camera::Frustum,
     felling::Felling,
@@ -126,29 +130,35 @@ pub struct PlantPlan {
     pub density: f32,
     /// Distances at which trees change to the middle and to the far mesh.
     pub trees: [f32; 2],
+    /// Single blades of grass are drawn up to here, if at all.
+    pub turf: f32,
 }
 
 pub const fn plan(quality: PlantQuality) -> PlantPlan {
     match quality {
         PlantQuality::Few => PlantPlan {
             reach: 24.0,
-            density: 0.35,
+            density: 0.70,
             trees: [10.0, 45.0],
+            turf: 11.0,
         },
         PlantQuality::Some => PlantPlan {
             reach: 40.0,
-            density: 0.65,
+            density: 0.85,
             trees: [18.0, 70.0],
+            turf: 18.0,
         },
         PlantQuality::Many => PlantPlan {
             reach: 60.0,
             density: 1.0,
             trees: [30.0, 110.0],
+            turf: 30.0,
         },
         PlantQuality::Lush => PlantPlan {
             reach: 90.0,
             density: 1.0,
             trees: [50.0, 170.0],
+            turf: 45.0,
         },
     }
 }
@@ -159,6 +169,7 @@ const NODE_PLANTS: usize = Plant::OF_NODES;
 pub struct Plants {
     view: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    pub turf: Turf,
     /// Pictures of leaves.
     leaves: wgpu::BindGroup,
     /// One part per plant and level of detail.
@@ -176,11 +187,18 @@ pub struct MeadowBuffer {
     sprouts: wgpu::Buffer,
     /// Where buildings stand and nothing grows.
     covered: Vec<GridCell>,
+    ground: Covered,
 }
 
 impl MeadowBuffer {
-    pub fn new(device: &wgpu::Device, meadow: Meadow) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        plants: &Plants,
+        meadow: Meadow,
+    ) -> Self {
         Self {
+            ground: Covered::new(device, queue, &plants.turf, meadow.ship),
             sprouts: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("meadow"),
                 contents: if meadow.sprouts.is_empty() {
@@ -218,6 +236,7 @@ impl MeadowBuffer {
     fn show(&self, queue: &wgpu::Queue, cell: GridCell, visible: bool) {
         /// Leaves hang over the edge.
         const MARGIN: f32 = 0.35;
+        self.ground.set(queue, cell, !visible);
         let centre = cell.centre();
         for square in &self.meadow.cells {
             let nearest = centre.clamp(square.min.xz(), square.max.xz());
@@ -280,12 +299,13 @@ impl Plants {
                 immediate_size: 0,
             })
         };
+        let vertices = wgpu::VertexBufferLayout {
+            array_stride: size_of::<flora::Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &PLANT,
+        };
         let buffers = [
-            Some(wgpu::VertexBufferLayout {
-                array_stride: size_of::<flora::Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &PLANT,
-            }),
+            Some(vertices.clone()),
             Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<Sprout>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
@@ -308,6 +328,7 @@ impl Plants {
                 primitive,
                 Layer::Solid,
             ),
+            turf: Turf::new(device, pipelines, globals, vertices),
             leaves,
             shadow: device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("plant shadow"),
@@ -414,6 +435,7 @@ impl Plants {
         pass: &mut wgpu::RenderPass<'_>,
         meadow: &MeadowBuffer,
         camera: Vec3,
+        ground: f32,
         view: &Frustum,
         plan: &PlantPlan,
     ) -> u32 {
@@ -450,6 +472,9 @@ impl Plants {
                 triangles += self.library.parts[part].draw(pass, first..first + count);
             }
         }
+        let covered = &meadow.ground;
+        let turf = &self.turf;
+        triangles += turf.draw(pass, &self.library, covered, camera, ground, view, plan);
         triangles
     }
 

@@ -11,6 +11,11 @@ use worldgen::{Heightmap, LOD_COUNT, build_chunk_mesh};
 use super::{DEPTH_FORMAT, DrawStats, Layer, PipelineBuilder};
 use crate::camera::Frustum;
 
+pub const SHADER: &str = concat!(
+    include_str!("shaders/ground.wgsl"),
+    include_str!("shaders/terrain.wgsl")
+);
+
 const LODS: usize = LOD_COUNT as usize;
 
 /// LOD `n` is used up to `LOD_REACH[n]` chunk sides away; the last LOD has no limit. With 64 m
@@ -195,7 +200,7 @@ impl TerrainPipelines {
             main: pipelines.build(
                 device,
                 "terrain",
-                include_str!("shaders/terrain.wgsl"),
+                SHADER,
                 &buffers,
                 wgpu::PrimitiveState {
                     front_face: wgpu::FrontFace::Ccw,

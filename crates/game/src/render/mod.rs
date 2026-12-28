@@ -12,6 +12,7 @@ mod sky;
 mod terrain;
 mod textures;
 mod timer;
+mod turf;
 mod upscale;
 mod water;
 
@@ -131,6 +132,8 @@ pub struct Scene<'a> {
     /// Drives the animation of the water.
     pub seconds: f64,
     pub shapes: &'a Shapes,
+    /// Height of the ground below the camera.
+    pub ground: f32,
     /// What is being done to the trees and rocks.
     pub felling: &'a Felling,
 }
@@ -313,14 +316,17 @@ impl Renderer {
                     2,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 ),
-                fragment_entry(
-                    3,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                ),
+                wgpu::BindGroupLayoutEntry {
+                    visibility: both,
+                    ..fragment_entry(
+                        3,
+                        wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                    )
+                },
                 textures::entry(4),
                 textures::entry(5),
                 fragment_entry(
@@ -401,7 +407,7 @@ impl Renderer {
         let config = map.config();
         self.island = Some(Island {
             terrain: Terrain::new(&self.gpu.device, mesh),
-            meadow: MeadowBuffer::new(&self.gpu.device, meadow),
+            meadow: MeadowBuffer::new(&self.gpu.device, &self.gpu.queue, &self.plants, meadow),
             bind_group: self.bind_globals(&heights),
             heights,
             spacing: config.spacing,
@@ -566,6 +572,7 @@ impl Renderer {
             state,
             seconds,
             shapes,
+            ground: _,
             felling: _,
         } = *scene;
         let color = |c: Vec3| c.extend(1.0).to_array();
@@ -619,7 +626,9 @@ impl Renderer {
                 .to_array(),
             view_right: right.extend(1.0 / width).to_array(),
             view_up: up.extend(1.0 / height).to_array(),
-            view_forward: forward.extend(0.0).to_array(),
+            view_forward: forward
+                .extend(plants::plan(self.quality.plants).turf)
+                .to_array(),
             to_sun: light.to_sun.extend(0.0).to_array(),
             to_light: light.to_light.extend(0.0).to_array(),
             light: color(light.light),
@@ -818,7 +827,14 @@ impl Renderer {
             };
         }
         let meadow = &island.meadow;
-        triangles += (self.plants).draw(&mut pass, meadow, camera.position, &view, &plants);
+        triangles += (self.plants).draw(
+            &mut pass,
+            meadow,
+            camera.position,
+            scene.ground,
+            &view,
+            &plants,
+        );
         let stats = island.terrain.draw(&mut pass, &self.terrain, &view, lods);
         self.water.draw(&mut pass);
         self.sky.draw(&mut pass);
@@ -921,9 +937,10 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 7] {
+    fn world_shaders() -> [String; 8] {
         [
-            include_str!("shaders/terrain.wgsl"),
+            terrain::SHADER,
+            turf::SHADER,
             &water::shader(),
             include_str!("shaders/sky.wgsl"),
             entities::SHADER,

@@ -122,7 +122,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let through = leaf * pow(max(dot(view, to_light), 0.0), 4.0) * 1.3;
     // They are waxy, which shows as pale spots towards the light.
     let glossy = leaf * f32(in.layer >= 0.0) * 0.05 * pow(max(dot(normal, normalize(to_light - view)), 0.0), 18.0);
-    let light = globals.light.rgb * direct * (1.0 + through) + ambient(normal) + lamp_light(in.world, normal);
+    let light = globals.light.rgb * direct * (1.0 + through) + ambient(normal) * (1.0 + 0.45 * leaf) + lamp_light(in.world, normal);
     let lit = color * light + globals.light.rgb * direct * glossy;
     return vec4<f32>(dithered(with_fog(lit, in.world), in.clip.xy), 1.0);
 }

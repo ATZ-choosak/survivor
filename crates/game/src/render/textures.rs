@@ -113,7 +113,7 @@ mod tests {
         let layers = |bytes| header(bytes).unwrap().0[1];
         let materials = include_bytes!("../../assets/materials.tex");
         assert_eq!(layers(materials), Texture::Rope as u32 + 1);
-        assert_eq!(layers(include_bytes!("../../assets/foliage.tex")), 7);
+        assert_eq!(layers(include_bytes!("../../assets/foliage.tex")), 9);
         let skins = layers(include_bytes!("../../assets/skins.tex"));
         assert!(Model::ALL.iter().all(|model| model.skin() < skins));
     }

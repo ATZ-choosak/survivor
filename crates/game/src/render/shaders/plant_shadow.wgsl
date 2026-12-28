@@ -33,7 +33,7 @@ fn fs_main(in: ShadowOutput) {
     if in.below > 0.0 || (in.gone < 1.0 && fract(dot(in.clip.xy, vec2<f32>(0.618, 0.755))) < in.gone) {
         discard;
     }
-    if in.layer >= 0.0 && in.layer < RINGS_LAYER {
+    if in.layer >= 0.0 && in.layer != RINGS_LAYER {
         if textureSampleGrad(leaf_colors, leaf_sampler, in.uv, i32(in.layer), dx, dy).a < 0.5 {
             discard;
         }
