@@ -229,8 +229,8 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
     {
         let text = format!("{:.0} FPS  {:.1} ms", times.fps, times.p95_ms);
         ui.painter().text(
-            ui.max_rect().left_top() + egui::vec2(12.0, 8.0),
-            egui::Align2::LEFT_TOP,
+            ui.max_rect().right_bottom() - egui::vec2(12.0, 8.0),
+            egui::Align2::RIGHT_BOTTOM,
             text,
             FontId::proportional(16.0),
             FAINT,

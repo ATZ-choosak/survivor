@@ -13,6 +13,7 @@ mod movement;
 mod player;
 mod wave;
 
+use glam::Vec3Swizzles;
 use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
 use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
@@ -45,6 +46,7 @@ impl GameState {
         let around = Surroundings {
             ground,
             buildings: &self.buildings,
+            ship: self.shipyard.position.xz(),
         };
         player::step(&mut self.player, input, &around);
         self.player.heal(self.day_night.phase);

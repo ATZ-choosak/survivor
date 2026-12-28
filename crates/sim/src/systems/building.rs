@@ -27,7 +27,7 @@ impl GameState {
         let spec = kind.spec();
         let in_the_way = |at: Vec2| cell.distance(at) < config::BODY_RADIUS;
         let taken = self.buildings.iter().any(|b| b.cell == cell)
-            || in_the_way(self.shipyard.position.xz())
+            || cell.distance(self.shipyard.position.xz()) < config::SHIP_HULL
             || spec.solid_height.is_some()
                 && (in_the_way(player)
                     || self.enemies.iter().any(|e| in_the_way(e.position.xz()))

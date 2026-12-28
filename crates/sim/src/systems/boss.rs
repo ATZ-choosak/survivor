@@ -247,6 +247,7 @@ fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundi
     Surroundings {
         ground,
         buildings: &state.buildings,
+        ship: state.shipyard.position.xz(),
     }
 }
 

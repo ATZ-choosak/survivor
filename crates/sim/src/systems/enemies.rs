@@ -52,6 +52,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
             let around = Surroundings {
                 ground,
                 buildings: &state.buildings,
+                ship: state.shipyard.position.xz(),
             };
             walk(&mut enemy, goal, &state.enemies, &around);
         } else if enemy.attack_cooldown_ticks == 0 {

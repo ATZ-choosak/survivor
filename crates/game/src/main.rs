@@ -1,5 +1,8 @@
 //! Window, input, rendering and collision queries. Game rules live in the `sim` crate.
 
+// Without this, starting the game from the desktop opens a console window beside it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod aim;
 mod app;
 mod auto_quality;
@@ -10,6 +13,7 @@ mod collision;
 mod input;
 mod lighting;
 mod pacing;
+mod pilot;
 mod render;
 mod scenes;
 mod screens;
@@ -25,8 +29,24 @@ use std::{env, error::Error, time::Instant};
 
 use winit::event_loop::EventLoop;
 
+/// Makes messages appear in the terminal that a release build was started from, if any.
+#[cfg(all(windows, not(debug_assertions)))]
+#[allow(unsafe_code)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const PARENT: u32 = u32::MAX;
+    // SAFETY: the signature is that of the Windows API, and the call has no preconditions. It
+    // only fails if there is no console, which is fine. Redirected output stays redirected.
+    unsafe { AttachConsole(PARENT) };
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
+    #[cfg(all(windows, not(debug_assertions)))]
+    attach_console();
     // egui warns about sRGB windows, which it handles and which the world needs.
     let filter = "warn,egui_wgpu::renderer=error,survivor=info";
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).init();

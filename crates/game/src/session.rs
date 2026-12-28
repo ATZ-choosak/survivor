@@ -17,6 +17,7 @@ use crate::{
     collision::Terrain,
     input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
+    pilot::Pilot,
     world::Sites,
 };
 
@@ -41,6 +42,8 @@ pub struct Session {
     build: Option<BuildMode>,
     /// Whether the crafting panel is open.
     crafting: bool,
+    /// Plays instead of the user in a demonstration.
+    pilot: Option<Pilot>,
     /// Waits for the next tick.
     command: Option<PlayerCommand>,
 }
@@ -121,8 +124,14 @@ impl Session {
             events: Vec::new(),
             build: None,
             crafting: false,
+            pilot: None,
             command: None,
         }
+    }
+
+    /// From now on the game plays itself.
+    pub fn play_itself(&mut self) {
+        self.pilot = Some(Pilot::default());
     }
 
     pub fn state(&self) -> &GameState {
@@ -244,6 +253,14 @@ impl Session {
             self.previous.update(&self.state);
             self.state.step(&input, &Terrain(map), &mut self.events);
         }
+        if self.pilot.is_some() {
+            // The view turns smoothly to where the pilot already looks.
+            let goal = Camera::new(Vec3::ZERO, -self.state.player.yaw, -0.12);
+            let share = 1.0 - (-8.0 * frame.as_secs_f32()).exp();
+            let turn = goal.yaw - self.look.yaw;
+            self.look.yaw += turn.sin().atan2(turn.cos()) * share;
+            self.look.pitch += (goal.pitch - self.look.pitch) * share;
+        }
         for event in &self.events {
             match event {
                 GameEvent::Damaged { .. } => log::debug!("{event:?}"),
@@ -261,6 +278,9 @@ impl Session {
                 yaw,
                 ..Default::default()
             };
+        }
+        if let Some(pilot) = &mut self.pilot {
+            return pilot.steer(&self.state, map);
         }
         let repair = self.controls.repair();
         let mut input = self.controls.take_input(yaw);
@@ -340,7 +360,7 @@ mod tests {
     use glam::Vec2;
     use sim::{
         DayPhase, PlayerAction, ResourceKind, RunState,
-        config::{SPRINT_SPEED, WALK_SPEED},
+        config::{BODY_RADIUS, SHIP_HULL, SPRINT_SPEED, WALK_SPEED},
     };
     use worldgen::WorldConfig;
 
@@ -383,15 +403,17 @@ mod tests {
         (0..16).map(|i| i as f32 * std::f32::consts::TAU / 16.0)
     }
 
-    /// Whether a straight walk crosses only dry ground that is neither too steep to climb nor to
+    /// Whether a straight walk misses the ship and crosses only dry ground that is neither too steep to climb nor to
     /// stay on. Read from the terrain alone, so that a wrong result cannot hide a bad walk.
     fn is_open(map: &Heightmap, camera: &Camera, distance: f32) -> bool {
+        let ship = SITES[map.config().seed as usize - 1].ship;
         let direction = camera.forward().with_y(0.0).normalize();
         (0..=(distance * 4.0) as u32).all(|i| {
             let at = camera.position + direction * (i as f32 / 4.0);
             let normal = map.normal_at(at.x, at.z);
             let slope = Vec2::new(normal[0], normal[2]).length() / normal[1];
-            slope < 0.8 && map.height_at(at.x, at.z) > 0.0
+            let clear_of_ship = (at - ship).with_y(0.0).length() > SHIP_HULL + BODY_RADIUS + 0.1;
+            slope < 0.8 && map.height_at(at.x, at.z) > 0.0 && clear_of_ship
         })
     }
 

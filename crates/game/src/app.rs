@@ -187,6 +187,9 @@ fn test_session(world: &World, options: &Options) -> Session {
     if let Some(hour) = options.time {
         session.start_at_hour(hour);
     }
+    if options.demo.is_some() {
+        session.play_itself();
+    }
     if let Some(scene) = options.scene {
         scenes::arrange(&mut session, &world.map, scene);
     }
@@ -634,7 +637,8 @@ impl Running {
             }
             return;
         }
-        session.advance(elapsed, &world.map);
+        let speed = self.options.demo.unwrap_or(1.0);
+        session.advance(elapsed.mul_f32(speed), &world.map);
         self.feed.update(session.events(), elapsed.as_secs_f32());
         let (mut morning, mut died, mut escaped) = (false, false, false);
         for event in session.events() {

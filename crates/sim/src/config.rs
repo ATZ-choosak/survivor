@@ -120,6 +120,8 @@ pub const DROWNING_DAMAGE: f32 = 8.0;
 
 pub const SHIP_MAX_HP: f32 = 600.0;
 pub const SHIP_RADIUS: f32 = 3.0;
+/// Nobody can walk closer to the middle of the ship than this plus their own radius.
+pub const SHIP_HULL: f32 = 1.8;
 /// One interaction with a damaged, complete ship costs this and restores `SHIP_REPAIR`.
 pub const SHIP_REPAIR_COST: Cost = &[(ResourceKind::Wood, 5)];
 pub const SHIP_REPAIR: f32 = 150.0;

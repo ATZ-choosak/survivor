@@ -252,6 +252,10 @@ fn time_and_compass(pen: &Pen, game: &GameView) {
             [pos2(x, strip.top()), pos2(x, strip.bottom())],
             (3.0, color),
         );
+        // In a fight only the way to the ship matters, and the boss needs the space.
+        if engaged(state).is_some() && zone != Zone::Beach {
+            continue;
+        }
         let distance = (site - camera.position).with_y(0.0).length();
         // Each has a line of its own, because markers often meet at an edge.
         let line = match zone {
@@ -427,6 +431,8 @@ fn prompt(pen: &Pen, game: &GameView) {
         if let Err(reason) = ghost.allowed {
             let above = at - vec2(0.0, 48.0);
             let back = Rect::from_center_size(above, vec2(380.0, 34.0));
+            pen.painter.rect_filled(back, 6.0, shade);
+            // The refused building behind it is red as well.
             pen.painter.rect_filled(back, 6.0, shade);
             let reason = lang.rejection(reason);
             pen.text(above, Align2::CENTER_CENTER, reason, 19.0, BAD);

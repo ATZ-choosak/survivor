@@ -25,6 +25,7 @@ files:
   --quality NAME        auto, low, medium, high (default) or ultra
   --scene NAME          set up a situation: enemies, build, build-blocked, pickups, swipe,
                           charge, slam, stagger, departure or drowning
+  --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,
                           craft, pause, dead or escaped";
@@ -68,6 +69,8 @@ pub struct Options {
     pub time: Option<f32>,
     pub quality: Option<Preset>,
     pub scene: Option<Scene>,
+    /// How fast the game plays itself, if it does.
+    pub demo: Option<f32>,
     pub vsync: bool,
     pub fullscreen: bool,
     pub capture: Option<PathBuf>,
@@ -82,6 +85,7 @@ impl Options {
             time: None,
             quality: None,
             scene: None,
+            demo: None,
             vsync: true,
             fullscreen: false,
             capture: None,
@@ -104,6 +108,11 @@ impl Options {
                     let text = value()?;
                     let hour = text.parse().ok().filter(|h| (0.0..=24.0).contains(h));
                     options.time = Some(hour.ok_or(format!("bad time '{text}'\n{USAGE}"))?);
+                }
+                "--demo" => {
+                    let text = value()?;
+                    let speed = text.parse().ok().filter(|s| (1.0..=16.0).contains(s));
+                    options.demo = Some(speed.ok_or(format!("bad speed '{text}'\n{USAGE}"))?);
                 }
                 "--quality" => {
                     let text = value()?;
@@ -141,6 +150,7 @@ impl Options {
             || self.time.is_some()
             || self.quality.is_some()
             || self.scene.is_some()
+            || self.demo.is_some()
             || self.capture.is_some()
     }
 }

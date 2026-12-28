@@ -102,15 +102,24 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
     );
     // `Custom` brings back the values that were set by hand before.
     settings.preset = preset;
-    if settings.preset == Preset::Auto {
-        row(ui, "", |ui| {
-            let text = match lang {
-                Lang::Thai => format!("ตอนนี้ใช้ระดับ “{}” ตามความเร็วเครื่อง", lang.level(auto)),
-                Lang::English => format!("Now {}, to suit this machine", lang.level(auto)),
-            };
-            ui.label(RichText::new(text).small().color(FAINT));
-        });
-    }
+    // Always there, so that nothing moves under the pointer when the preset changes.
+    row(ui, "", |ui| {
+        let text = match (settings.preset, lang) {
+            (Preset::Auto, Lang::Thai) => {
+                format!("ตอนนี้ใช้ระดับ “{}” ตามความเร็วเครื่อง", lang.level(auto))
+            }
+            (Preset::Auto, Lang::English) => {
+                format!("Now {}, to suit this machine", lang.level(auto))
+            }
+            (Preset::Fixed(_) | Preset::Custom, _) => lang
+                .pick(
+                    "เลือก “อัตโนมัติ” เพื่อให้เกมปรับตามเครื่อง",
+                    "Choose Auto to let the game suit this machine",
+                )
+                .to_string(),
+        };
+        ui.label(RichText::new(text).small().color(FAINT));
+    });
 
     let shown = settings.quality(auto);
     let mut quality = shown;

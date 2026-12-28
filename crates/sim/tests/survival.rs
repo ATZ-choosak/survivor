@@ -978,3 +978,29 @@ fn wounds_heal_by_day_but_not_at_night() {
     run(&mut state, IDLE, TICK_HZ);
     assert_eq!(state.player.hp, hp);
 }
+
+#[test]
+fn the_ship_is_solid_but_lets_go_of_whoever_is_inside() {
+    let away = SHIP_HULL + BODY_RADIUS;
+    let forward = PlayerInput {
+        movement: Vec2::Y,
+        ..Default::default()
+    };
+    let ship = |state: &GameState| state.shipyard.position.xz();
+    // Straight at its middle: stopped. Past its side: around it.
+    for (aside, passes) in [(0.0, false), (1.0, true)] {
+        let mut state = new_game();
+        // Yaw 0 walks along -Z.
+        state.player.position = state.shipyard.position + Vec3::new(aside, 0.0, 6.0);
+        for _ in 0..4 * TICK_HZ {
+            run(&mut state, forward, 1);
+            let distance = state.player.position.xz().distance(ship(&state));
+            assert!(distance > away - 0.01, "{distance}");
+        }
+        assert_eq!(state.player.position.z < ship(&state).y, passes, "{aside}");
+    }
+    let mut state = new_game();
+    state.player.position = state.shipyard.position;
+    run(&mut state, forward, TICK_HZ);
+    assert!(state.player.position.xz().distance(ship(&state)) > away);
+}

@@ -1,4 +1,4 @@
-//! What stops a body on foot: steep ground, deep water and solid buildings.
+//! What stops a body on foot: steep ground, deep water, solid buildings and the ship.
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
@@ -13,12 +13,17 @@ const TOP_TOLERANCE: f32 = 1e-3;
 pub struct Surroundings<'a, G> {
     pub ground: &'a G,
     pub buildings: &'a [Building],
+    /// Middle of the ship.
+    pub ship: Vec2,
 }
 
 impl<G: Ground> Surroundings<'_, G> {
     /// `motion`, or as much of it as the terrain and buildings allow.
     pub fn allowed_motion(&self, start: Vec3, motion: Vec2) -> Vec2 {
-        let motion = along_terrain(start, motion, self.ground);
+        let motion = along_terrain(start, self.around_ship(start, motion), self.ground);
+        if self.enters_ship(start, motion) {
+            return Vec2::ZERO;
+        }
         if self.obstacle(start, motion).is_none() {
             return motion;
         }
@@ -27,10 +32,28 @@ impl<G: Ground> Surroundings<'_, G> {
             .into_iter()
             .filter(|&motion| {
                 blocked_by(start, motion, self.ground).is_none()
+                    && !self.enters_ship(start, motion)
                     && self.obstacle(start, motion).is_none()
             })
             .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
             .unwrap_or(Vec2::ZERO)
+    }
+
+    /// `motion` without the part that leads into the ship.
+    fn around_ship(&self, start: Vec3, motion: Vec2) -> Vec2 {
+        if !self.enters_ship(start, motion) {
+            return motion;
+        }
+        let outwards = (start.xz() - self.ship).normalize_or_zero();
+        motion - outwards * motion.dot(outwards).min(0.0)
+    }
+
+    /// Moving away is always possible, so nobody can get stuck inside.
+    fn enters_ship(&self, start: Vec3, motion: Vec2) -> bool {
+        const TOLERANCE: f32 = 1e-4;
+        let from = start.xz().distance(self.ship);
+        let to = (start.xz() + motion).distance(self.ship);
+        to < config::SHIP_HULL + config::BODY_RADIUS && to < from - TOLERANCE
     }
 
     /// The solid building that this motion would push into.
