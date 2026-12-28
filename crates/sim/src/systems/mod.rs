@@ -1,23 +1,31 @@
 //! The rules, run in a fixed order once per tick by [`GameState::step`].
 
 mod boss;
-mod building;
+mod building_defense;
 mod combat;
 mod crafting;
 mod day_night;
 mod departure;
 mod enemies;
 mod forage;
+mod guide;
+mod harvest;
 mod loot;
 mod movement;
 mod player;
 mod wave;
+mod weather;
 
 use glam::Vec3Swizzles;
 use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
 use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
+pub use building_defense::Operation;
+pub use crafting::mend_cost;
+pub use departure::ShipWork;
+pub use guide::Goal;
 use movement::Surroundings;
+pub use movement::keel;
 
 /// What the simulation needs to know about the terrain.
 pub trait Ground {
@@ -47,11 +55,14 @@ impl GameState {
             ground,
             buildings: &self.buildings,
             ship: self.shipyard.position.xz(),
+            nodes: &self.nodes,
         };
-        player::step(&mut self.player, input, &around);
-        self.player.heal(self.day_night.phase);
+        let recovery = self.recovery();
+        player::step(&mut self.player, input, recovery, &around);
+        weather::step(self, events);
+        crafting::burn(self, events);
         combat::drown(self, events);
-        combat::swing(self, events);
+        combat::swing(self, ground, events);
         if input.interact {
             loot::interact(self, events);
         }
@@ -62,7 +73,8 @@ impl GameState {
         }
         enemies::step(self, ground, events);
         boss::step(self, ground, events);
-        combat::spring_traps(self, events);
+        building_defense::step(self, events);
+        combat::suffer(self, events);
         combat::remove_destroyed(self, events);
         departure::step(self, events);
     }
@@ -74,15 +86,18 @@ impl GameState {
         events: &mut Vec<GameEvent>,
     ) -> Result<(), Rejection> {
         match command {
-            PlayerCommand::Craft { tool, tier } => {
-                crafting::craft(&mut self.player.inventory, tool, tier, events)
-            }
+            PlayerCommand::Craft(recipe) => crafting::craft(self, recipe, events),
+            PlayerCommand::Mend(tool) => crafting::mend(self, tool, events),
+            PlayerCommand::Hold(tool) => crafting::hold(self, tool),
+            PlayerCommand::Light(tool) => crafting::light(self, tool),
+            PlayerCommand::Use(kind) => crafting::use_supply(self, kind, events),
+            PlayerCommand::Tend(id) => building_defense::tend(self, id, events),
             PlayerCommand::Build {
                 kind,
                 cell,
                 rotation,
-            } => building::build(self, kind, cell, rotation, ground, events),
-            PlayerCommand::Repair(id) => building::repair(self, id, events),
+            } => building_defense::build(self, kind, cell, rotation, ground, events),
+            PlayerCommand::Repair(id) => building_defense::repair(self, id, events),
         }
     }
 }

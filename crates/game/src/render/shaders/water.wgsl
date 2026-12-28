@@ -76,15 +76,6 @@ fn seabed(world: vec2<f32>) -> Seabed {
     );
 }
 
-fn value_noise(p: vec2<f32>) -> f32 {
-    let cell = floor(p);
-    let f = p - cell;
-    let s = f * f * (3.0 - 2.0 * f);
-    let low = mix(hash(cell).x, hash(cell + vec2<f32>(1.0, 0.0)).x, s.x);
-    let high = mix(hash(cell + vec2<f32>(0.0, 1.0)).x, hash(cell + 1.0).x, s.x);
-    return mix(low, high, s.y);
-}
-
 // `shore` is the distance to dry land and `pixel` the size of a pixel, both in metres.
 fn foam(at: vec2<f32>, shore: f32, pixel: f32) -> f32 {
     let time = globals.camera.w;
@@ -115,11 +106,11 @@ fn foam(at: vec2<f32>, shore: f32, pixel: f32) -> f32 {
     return clamp(max(edge, breakers * 0.8), 0.0, 1.0);
 }
 
-const SHALLOW = vec3<f32>(0.045, 0.25, 0.25);
-const DEEP = vec3<f32>(0.010, 0.075, 0.13);
+const SHALLOW = vec3<f32>(0.060, 0.43, 0.40);
+const DEEP = vec3<f32>(0.012, 0.115, 0.19);
 const FOAM = vec3<f32>(0.72, 0.75, 0.76);
 // Per metre of water that the view passes through.
-const ABSORPTION = 0.50;
+const ABSORPTION = 0.42;
 
 @fragment
 fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
@@ -175,7 +166,7 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     // Light refracts down, so even a grazing view passes through little more than the depth.
     let cos_below = sqrt(1.0 - (1.0 - view.y * view.y) * 0.565);
     let opacity = 1.0 - exp(-ABSORPTION * depth / cos_below);
-    let body = mix(DEEP, SHALLOW, exp(-0.28 * depth)) * daylight;
+    let body = mix(DEEP, SHALLOW, exp(-0.20 * depth)) * daylight;
 
     let area = abs(dx.x * dy.y - dx.y * dy.x);
     let white = foam(at, depth / clamp(ground.slope, 0.02, 1.0), sqrt(area));

@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, movement::slope, random};
+use super::{Ground, departure, movement::slope, random};
 use crate::{
     config,
     model::{DayPhase, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, GridCell, RunState},
@@ -17,7 +17,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
     let day = state.day_night.day;
     // Everything that lives on the island comes for a ship that is about to leave.
     if let RunState::Departing { ticks_left } = state.run {
-        let elapsed = config::DEPARTURE_TICKS - ticks_left;
+        let elapsed = departure::duration(&state.shipyard).saturating_sub(ticks_left);
         let room = state.enemies.len() < config::WAVE_MAX as usize;
         if ticks_left > 0 && elapsed.is_multiple_of(config::DEPARTURE_SPAWN_TICKS) && room {
             let kind = kind(
@@ -61,6 +61,8 @@ fn spawn(state: &mut GameState, kind: EnemyKind, centre: Vec3, ground: &impl Gro
         hp: kind.spec().max_hp,
         target: EnemyTarget::Player,
         attack_cooldown_ticks: 0,
+        venom_ticks: 0,
+        held_ticks: 0,
     });
 }
 

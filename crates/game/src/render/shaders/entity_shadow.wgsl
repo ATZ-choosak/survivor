@@ -8,11 +8,13 @@ struct Caster {
 
 @vertex
 fn vs_main(
-    @builtin(vertex_index) index: u32,
-    @location(0) center: vec4<f32>,
-    @location(1) half_size: vec4<f32>,
-    @location(2) rotation: vec4<f32>,
+    @location(0) position: vec4<f32>,
+    @location(3) center: vec4<f32>,
+    @location(4) half_size: vec4<f32>,
+    @location(5) rotation: vec4<f32>,
 ) -> @builtin(position) vec4<f32> {
-    let world = center.xyz + rotate(rotation, cube_corner(index) * half_size.xyz);
+    let v = position.xyz * half_size.xyz;
+    let t = 2.0 * cross(rotation.xyz, v);
+    let world = center.xyz + v + rotation.w * t + cross(rotation.xyz, t);
     return caster.clip_from_world * vec4<f32>(world, 1.0);
 }

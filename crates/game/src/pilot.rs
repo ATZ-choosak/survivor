@@ -10,14 +10,6 @@ use worldgen::Heightmap;
 
 use crate::collision::Terrain;
 
-/// What it carries before it goes for a boss: enough to repair a wrecked ship as well.
-const WOOD_WANTED: u32 = 25;
-/// The things it builds beside the ship, once each.
-const CAMP: [BuildingKind; 3] = [
-    BuildingKind::Torch,
-    BuildingKind::SpikeTrap,
-    BuildingKind::Fence,
-];
 /// Ticks of walking without getting anywhere before it tries a jump.
 const STUCK_TICKS: u32 = TICK_HZ / 2;
 
@@ -71,15 +63,11 @@ impl Pilot {
             };
         }
         if let Some(enemy) = nearest_enemy(state, at, 12.0) {
-            return strike(state, enemy);
-        }
-        if let Some(command) = chore(state, map) {
             return PlayerInput {
-                command: Some(command),
-                ..facing(state, ship)
+                command: heal(state).or(hold(state, ToolKind::Spear)),
+                ..strike(state, enemy)
             };
         }
-
         let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
         let fighting = state.bosses.iter().find(|boss| {
             let engaged = match boss.state {
@@ -93,7 +81,10 @@ impl Pilot {
         });
         if let Some(boss) = fighting {
             return if dry(boss) {
-                duel(state, boss)
+                PlayerInput {
+                    command: heal(state).or(hold(state, ToolKind::Spear)),
+                    ..duel(state, boss)
+                }
             } else {
                 PlayerInput {
                     sprint: true,
@@ -102,8 +93,21 @@ impl Pilot {
             };
         }
 
-        if let Some(pickup) = wanted_pickup(state) {
-            return if pickup.position.distance(at) < PICKUP_RANGE - 0.5 {
+        let goal = state.goal();
+        let shortage = state.shortage(goal);
+        let reachable = |place: Vec3| !self.route.is_hopeless(place);
+        let distance = |place: Vec3| place.distance(at);
+        let pickup = (state.pickups.iter())
+            .filter(|pickup| match pickup.loot {
+                Loot::ShipPart(_) => true,
+                Loot::Resource { kind, .. } => {
+                    shortage.contains_key(&kind) || distance(pickup.position) < PICKUP_RANGE
+                }
+            })
+            .filter(|pickup| reachable(pickup.position))
+            .min_by(|a, b| distance(a.position).total_cmp(&distance(b.position)));
+        if let Some(pickup) = pickup {
+            return if distance(pickup.position) < PICKUP_RANGE - 0.5 {
                 PlayerInput {
                     interact: true,
                     ..facing(state, pickup.position)
@@ -112,25 +116,114 @@ impl Pilot {
                 self.walk(state, map, pickup.position)
             };
         }
-        if !state.player.inventory.ship_parts.is_empty() || state.shipyard.is_complete() {
-            return if at.distance(ship) < SHIP_RANGE - 1.0 {
+        let node = (state.nodes.iter())
+            .filter(|node| node.stands() && reachable(node.position))
+            .filter(|node| {
+                let useful = |c: &(ResourceKind, u32)| shortage.contains_key(&c.0);
+                node.kind.yields().iter().any(useful)
+            })
+            .min_by(|a, b| distance(a.position).total_cmp(&distance(b.position)));
+        if let Some(node) = node {
+            let reach = node.kind.radius() + HARVEST_REACH - 0.4;
+            let step = if distance(node.position) < reach {
                 PlayerInput {
-                    interact: true,
-                    ..facing(state, ship)
+                    attack: true,
+                    ..facing(state, node.position)
                 }
             } else {
-                self.walk(state, map, ship)
+                self.walk(state, map, node.position)
+            };
+            return PlayerInput {
+                command: hold(state, ToolKind::Axe),
+                ..step
             };
         }
 
-        match next_boss(state) {
-            // Gets there early and waits for the tide at a distance.
-            Some(boss) if !dry(boss) && at.distance(boss.home) < BOSS_SIGHT + 16.0 => {
-                facing(state, boss.position)
+        let ready = shortage.is_empty();
+        match goal {
+            Goal::Build(_) | Goal::Craft(_) | Goal::Rekindle if ready => {
+                self.work(state, map, goal)
             }
-            Some(boss) => self.walk(state, map, boss.position),
-            None if at.distance(ship) > 12.0 => self.walk(state, map, ship),
-            None => facing(state, ship),
+            Goal::RepairShip | Goal::BuildSlipway | Goal::InstallParts | Goal::Depart if ready => {
+                if at.distance(ship) < SHIP_RANGE - 1.0 {
+                    PlayerInput {
+                        interact: true,
+                        ..facing(state, ship)
+                    }
+                } else {
+                    self.walk(state, map, ship)
+                }
+            }
+            Goal::Build(_)
+            | Goal::Craft(_)
+            | Goal::Rekindle
+            | Goal::RepairShip
+            | Goal::BuildSlipway
+            | Goal::InstallParts
+            | Goal::Depart
+            | Goal::HoldOut
+            | Goal::Defeat(_) => match next_boss(state) {
+                // Gets there early and waits for the tide at a distance.
+                Some(boss) if !dry(boss) && at.distance(boss.home) < BOSS_SIGHT + 16.0 => {
+                    facing(state, boss.position)
+                }
+                Some(boss) => self.walk(state, map, boss.position),
+                None if at.distance(ship) > 14.0 => self.walk(state, map, camp(state)),
+                None => PlayerInput {
+                    command: heal(state),
+                    ..facing(state, ship)
+                },
+            },
+        }
+    }
+
+    /// Builds or crafts in the camp beside the ship.
+    fn work(&mut self, state: &GameState, map: &Heightmap, goal: Goal) -> PlayerInput {
+        let at = state.player.position;
+        let fire = (state.buildings.iter()).find(|b| b.kind == BuildingKind::Campfire);
+        let workplace = match goal {
+            Goal::Craft(recipe) => {
+                let station = recipe.spec().map(|spec| spec.station);
+                (state.buildings.iter()).find(|b| b.kind.station() == station)
+            }
+            Goal::Rekindle => fire,
+            _ => None,
+        };
+        let place = workplace.map_or(camp(state), |building| {
+            let centre = building.cell.centre();
+            Vec3::new(centre.x, at.y, centre.y)
+        });
+        if at.xz().distance(place.xz()) > 3.0 {
+            return self.walk(state, map, place);
+        }
+        let command = match goal {
+            Goal::Craft(recipe) => Some(PlayerCommand::Craft(recipe)),
+            Goal::Rekindle => fire.map(|fire| PlayerCommand::Tend(fire.id)),
+            Goal::Build(kind) => {
+                let here = GridCell::containing(at.x, at.z);
+                (-2..=2)
+                    .flat_map(|z| (-2..=2).map(move |x| (x, z)))
+                    .filter(|&(x, z)| x != 0 || z != 0)
+                    .map(|(x, z)| GridCell {
+                        x: here.x + x,
+                        z: here.z + z,
+                    })
+                    .find(|cell| state.can_build(kind, *cell, &Terrain(map)).is_ok())
+                    .map(|cell| PlayerCommand::Build {
+                        kind,
+                        cell,
+                        rotation: 0,
+                    })
+            }
+            _ => None,
+        };
+        match command {
+            Some(command) => PlayerInput {
+                command: Some(command),
+                ..facing(state, place)
+            },
+            // No room here; there is some on the way to the ship.
+            None => self.walk(state, map, state.shipyard.position),
         }
     }
 
@@ -145,12 +238,39 @@ impl Pilot {
                 distance(a).total_cmp(&distance(b))
             });
         match intruder {
-            Some(enemy) if enemy.position.distance(at) < 3.0 => strike(state, enemy),
+            Some(enemy) if enemy.position.distance(at) < 3.0 => PlayerInput {
+                command: heal(state).or(hold(state, ToolKind::Spear)),
+                ..strike(state, enemy)
+            },
             Some(enemy) => self.walk(state, map, enemy.position),
             None if at.distance(ship) > 6.0 => self.walk(state, map, ship),
             None => facing(state, at + (at - ship)),
         }
     }
+}
+
+/// Where it works: beside the ship, a little inland.
+fn camp(state: &GameState) -> Vec3 {
+    let ship = state.shipyard.position;
+    ship + (-ship).with_y(0.0).normalize_or(Vec3::X) * 9.0
+}
+
+/// Takes a tool into the hand, if it is not there yet.
+fn hold(state: &GameState, tool: ToolKind) -> Option<PlayerCommand> {
+    let player = &state.player;
+    let can = player.inventory.tools.contains_key(&tool) && player.action == PlayerAction::Free;
+    (can && player.weapon() != Some(tool)).then_some(PlayerCommand::Hold(tool))
+}
+
+/// Uses what heals, once it is needed.
+fn heal(state: &GameState) -> Option<PlayerCommand> {
+    if state.player.hp > 60.0 {
+        return None;
+    }
+    [SupplyKind::Bandage, SupplyKind::Meal]
+        .into_iter()
+        .find(|kind| state.player.inventory.supply(*kind) > 0)
+        .map(PlayerCommand::Use)
 }
 
 /// The boss to go for at this time of day, if any.
@@ -240,63 +360,7 @@ fn duel(state: &GameState, boss: &Boss) -> PlayerInput {
     }
 }
 
-/// Something to craft or build here and now.
-fn chore(state: &GameState, map: &Heightmap) -> Option<PlayerCommand> {
-    let inventory = &state.player.inventory;
-    if !inventory.tools.contains_key(&ToolKind::Spear) {
-        return (inventory.can_afford(ToolTier::Metal.cost())).then_some(PlayerCommand::Craft {
-            tool: ToolKind::Spear,
-            tier: ToolTier::Metal,
-        });
-    }
-    let at = state.player.position;
-    let far = at.distance(state.shipyard.position);
-    if !(SHIP_RADIUS..15.0).contains(&far) {
-        return None;
-    }
-    let kind = (CAMP.into_iter()).find(|kind| {
-        !state
-            .buildings
-            .iter()
-            .any(|building| building.kind == *kind)
-    })?;
-    // Beside it, on the side away from the ship, where it does not get in the way.
-    let out = (at - state.shipyard.position).normalize_or(Vec3::X) * 3.0;
-    let place = at + out;
-    let cell = GridCell::containing(place.x, place.z);
-    (state.can_build(kind, cell, &Terrain(map)).is_ok()).then_some(PlayerCommand::Build {
-        kind,
-        cell,
-        rotation: 0,
-    })
-}
-
-fn wanted_pickup(state: &GameState) -> Option<&Pickup> {
-    let at = state.player.position;
-    let inventory = &state.player.inventory;
-    let armed = inventory.tools.contains_key(&ToolKind::Spear);
-    let camp_ready = state.buildings.len() >= CAMP.len();
-    let is_part = |pickup: &Pickup| matches!(pickup.loot, Loot::ShipPart(_));
-    let is_wanted = |pickup: &&Pickup| match pickup.loot {
-        Loot::ShipPart(_) => true,
-        Loot::Resource { kind, .. } => {
-            let owned = inventory.resources.get(&kind).copied().unwrap_or(0);
-            match kind {
-                ResourceKind::Wood => owned < WOOD_WANTED,
-                ResourceKind::Fiber | ResourceKind::Scrap if armed => !camp_ready && owned < 2,
-                ResourceKind::Fiber | ResourceKind::Scrap => owned < 12,
-                ResourceKind::Stone => false,
-            }
-        }
-    };
-    (state.pickups.iter()).filter(is_wanted).min_by(|a, b| {
-        let key = |p: &Pickup| (!is_part(p), p.position.distance(at));
-        let ((a_other, a_far), (b_other, b_far)) = (key(a), key(b));
-        a_other.cmp(&b_other).then(a_far.total_cmp(&b_far))
-    })
-}
-
-/// The way to a goal around cliffs, deep water and the ship.
+/// The way to a goal around cliffs, deep water, trees, buildings and the ship.
 #[derive(Default)]
 struct Route {
     goal: Vec3,
@@ -306,6 +370,10 @@ struct Route {
     points: Vec<Vec2>,
     /// Places that looked walkable but were not.
     avoided: Vec<Vec2>,
+    /// Goals that no way leads to.
+    hopeless: Vec<Vec2>,
+    /// Which samples something stands on; reused as well.
+    blocked: Vec<bool>,
     /// Reused between searches; one entry per sample of the map.
     cost: Vec<f32>,
     from: Vec<u32>,
@@ -326,6 +394,7 @@ impl Route {
         if (lost || moved) && self.rest_ticks == 0 {
             self.goal = goal;
             self.rest_ticks = TICK_HZ / 2;
+            self.mark_blocked(state, map, goal.xz());
             self.search(map, state.shipyard.position.xz(), at, goal.xz());
         }
         // The way was found to where the goal was then.
@@ -338,6 +407,48 @@ impl Route {
         self.points
             .last()
             .map_or(goal, |point| Vec3::new(point.x, goal.y, point.y))
+    }
+
+    fn is_hopeless(&self, place: Vec3) -> bool {
+        (self.hopeless.iter()).any(|other| other.distance(place.xz()) < 0.5)
+    }
+
+    /// Marks the samples of the map where a tree, a rock or a building is in the way.
+    fn mark_blocked(&mut self, state: &GameState, map: &Heightmap, goal: Vec2) {
+        let side = map.samples_per_side();
+        let half = map.config().half_size();
+        let spacing = 2.0 * half / (side - 1) as f32;
+        self.blocked.clear();
+        self.blocked.resize(side * side, false);
+        let blocked = &mut self.blocked;
+        let mut mark = |middle: Vec2, reach: f32, inside: &dyn Fn(Vec2) -> bool| {
+            // The goal itself may be a tree.
+            if middle.distance(goal) < 0.5 {
+                return;
+            }
+            let cell = |v: f32| ((v + half) / spacing).clamp(0.0, (side - 1) as f32);
+            let low = middle - reach;
+            let high = middle + reach;
+            for z in cell(low.y).ceil() as usize..=cell(high.y).floor() as usize {
+                for x in cell(low.x).ceil() as usize..=cell(high.x).floor() as usize {
+                    if inside(Vec2::new(x as f32, z as f32) * spacing - half) {
+                        blocked[z * side + x] = true;
+                    }
+                }
+            }
+        };
+        for node in state.nodes.iter().filter(|node| node.stands()) {
+            let middle = node.position.xz();
+            let reach = node.kind.radius() + BODY_RADIUS;
+            mark(middle, reach, &|at| at.distance(middle) < reach);
+        }
+        for building in &state.buildings {
+            if building.kind.spec().solid_height.is_some() {
+                let reach = BUILDING_CELL / 2.0 + BODY_RADIUS;
+                let inside = |at: Vec2| building.cell.distance(at) < BODY_RADIUS;
+                mark(building.cell.centre(), reach, &inside);
+            }
+        }
     }
 
     /// Finds another way, because the next point cannot be reached.
@@ -370,7 +481,7 @@ impl Route {
         let place = |i: usize| Vec2::new((i % side) as f32, (i / side) as f32) * spacing - half;
         let (first, last) = (index(start), index(goal));
 
-        let in_hull = |at: Vec2| at.distance(ship) < SHIP_HULL + BODY_RADIUS;
+        let in_hull = |at: Vec2| at.distance(keel(ship, at)) < SHIP_HULL + BODY_RADIUS;
         let to_ship = in_hull(goal);
 
         self.points.clear();
@@ -411,7 +522,7 @@ impl Route {
                 // A way to the ship itself ends at its side.
                 let in_ship = !to_ship && in_hull(place(n));
                 let avoided = self.avoided.iter().any(|a| a.distance(place(n)) < 1.5);
-                if (!walkable || in_ship || avoided) && n != last {
+                if (!walkable || in_ship || avoided || self.blocked[n]) && n != last {
                     continue;
                 }
                 let factor = if height < 0.0 {
@@ -431,7 +542,8 @@ impl Route {
         }
         if !done {
             // The whole island was searched, so do not hurry to do that again.
-            self.rest_ticks = 10 * TICK_HZ;
+            self.rest_ticks = 2 * TICK_HZ;
+            self.hopeless.push(goal);
             return;
         }
         self.points.push(goal);
@@ -475,8 +587,8 @@ mod tests {
             let count =
                 |wanted: fn(&GameEvent) -> bool| events.iter().filter(|e| wanted(e)).count();
             assert_eq!(count(|e| matches!(e, GameEvent::BossDefeated(_))), 3);
-            // What the enemies tear down is built again.
             assert!(count(|e| matches!(e, GameEvent::BuildingPlaced { .. })) >= 3);
+            assert!(count(|e| matches!(e, GameEvent::Crafted(_))) >= 5);
             assert!(count(|e| matches!(e, GameEvent::EnemyDefeated { .. })) > 10);
         }
     }
@@ -491,13 +603,13 @@ mod tests {
                     for seed in (first..=18).step_by(6) {
                         let (state, _) = play(seed);
                         println!(
-                            "seed {seed}: {:?} on day {} with {:.0} HP, ship {:.0}, at {:.0}, {:?}",
+                            "seed {seed}: {:?} on day {} with {:.0} HP, ship {:.0}, at {:.0}, next {:?}",
                             state.run,
                             state.day_night.day,
                             state.player.hp,
                             state.shipyard.hp,
                             state.player.position,
-                            state.bosses.iter().map(|b| b.hp as i32).collect::<Vec<_>>(),
+                            state.goal(),
                         );
                     }
                 });

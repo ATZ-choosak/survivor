@@ -51,12 +51,7 @@ fn new_game() -> GameState {
 
 fn rich_game() -> GameState {
     let mut state = new_game();
-    for kind in [
-        ResourceKind::Wood,
-        ResourceKind::Stone,
-        ResourceKind::Fiber,
-        ResourceKind::Scrap,
-    ] {
+    for kind in ResourceKind::ALL {
         state.player.inventory.resources.insert(kind, 1_000);
     }
     state
@@ -86,11 +81,48 @@ fn build(kind: BuildingKind, cell: GridCell) -> PlayerCommand {
     }
 }
 
+/// Runs `action` with every station out of the way but close enough, and every part installed.
+fn with_stations<T>(state: &mut GameState, action: impl FnOnce(&mut GameState) -> T) -> T {
+    const FIRST: u32 = 1_000_000;
+    let here = GridCell::containing(state.player.position.x, state.player.position.z);
+    let kinds = [
+        BuildingKind::Campfire,
+        BuildingKind::Bench,
+        BuildingKind::Forge,
+        BuildingKind::CartographyTable,
+    ];
+    for (i, kind) in kinds.into_iter().enumerate() {
+        state.buildings.push(Building {
+            id: EntityId(FIRST + i as u32),
+            kind,
+            cell: GridCell {
+                x: here.x + i as i32 - 2,
+                z: here.z + 1,
+            },
+            rotation: 0,
+            hp: kind.spec().max_hp,
+            condition: Condition::Active { ticks_left: 60 },
+        });
+    }
+    let installed = std::mem::replace(
+        &mut state.shipyard.installed,
+        ShipPart::ALL.into_iter().collect(),
+    );
+    let result = action(state);
+    state.shipyard.installed = installed;
+    state.buildings.retain(|b| b.id.0 < FIRST);
+    result
+}
+
 fn place(state: &mut GameState, kind: BuildingKind, cell: GridCell) -> EntityId {
-    match order(state, build(kind, cell))[..] {
+    let build = |state: &mut GameState| match order(state, build(kind, cell))[..] {
         [GameEvent::BuildingPlaced { id, .. }] => id,
         ref other => panic!("not built: {other:?}"),
+    };
+    if kind.spec().station.is_none() {
+        return build(state);
     }
+    with_stations(state, build)
 }
 
 fn add_enemy(state: &mut GameState, kind: EnemyKind, position: Vec3) -> EntityId {
@@ -102,6 +134,8 @@ fn add_enemy(state: &mut GameState, kind: EnemyKind, position: Vec3) -> EntityId
         hp: kind.spec().max_hp,
         target: EnemyTarget::Player,
         attack_cooldown_ticks: 0,
+        venom_ticks: 0,
+        held_ticks: 0,
     });
     id
 }
@@ -116,17 +150,17 @@ fn wood(state: &GameState) -> u32 {
 
 #[test]
 fn crafting_pays_the_exact_cost_once_and_only_upgrades() {
-    let craft = |tier| PlayerCommand::Craft {
-        tool: ToolKind::Spear,
-        tier,
-    };
+    let recipe = |tier| Recipe::Tool(ToolKind::Spear, tier);
+    let craft = |tier| PlayerCommand::Craft(recipe(tier));
+    let order = |state: &mut GameState, command| with_stations(state, |s| order(s, command));
+    let cost = |tier| recipe(tier).spec().unwrap().cost;
     for tier in ToolTier::ALL {
         let mut state = new_game();
-        for &(kind, amount) in tier.cost() {
+        for &(kind, amount) in cost(tier) {
             state.player.inventory.resources.insert(kind, amount);
         }
         // One unit short of any single resource buys nothing and takes nothing.
-        for &(kind, _) in tier.cost() {
+        for &(kind, _) in cost(tier) {
             let mut short = state.clone();
             *short.player.inventory.resources.get_mut(&kind).unwrap() -= 1;
             let before = short.player.inventory.clone();
@@ -350,8 +384,10 @@ fn killed_enemies_drop_loot_and_disappear() {
     let kind = EnemyKind::Crawler;
     assert!(events.contains(&GameEvent::EnemyDefeated { id, kind }));
     assert!(state.enemies.is_empty());
-    assert_eq!(state.pickups.len(), 1);
-    assert_eq!(state.pickups[0].loot, kind.drops());
+    let loot: Vec<_> = state.pickups.iter().map(|p| p.loot).collect();
+    let (part, amount) = kind.remains(id.0);
+    let remains = Loot::Resource { kind: part, amount };
+    assert_eq!(loot, [kind.drops(), remains]);
 }
 
 #[test]
@@ -624,6 +660,7 @@ fn nothing_appears_inside_a_building() {
                 cell: GridCell { x, z },
                 rotation: 0,
                 hp: BuildingKind::Fence.spec().max_hp,
+                condition: Condition::Ready,
             });
         }
     }
@@ -671,6 +708,7 @@ fn a_torch_on_a_cliff_neither_gets_bitten_nor_holds_a_brute() {
         cell: GridCell { x: 2, z: 0 },
         rotation: 0,
         hp: 1.0,
+        condition: Condition::Ready,
     });
     add_enemy(&mut state, EnemyKind::Brute, Vec3::new(3.5, 1.0, 1.0));
     step_on(&mut state, IDLE, &cliff, 10 * TICK_HZ);
@@ -863,13 +901,8 @@ fn fight(state: &GameState) -> PlayerInput {
 
 fn prepared_for_night() -> GameState {
     let mut state = rich_game();
-    order(
-        &mut state,
-        PlayerCommand::Craft {
-            tool: ToolKind::Spear,
-            tier: ToolTier::Wood,
-        },
-    );
+    let spear = (ToolKind::Spear, ToolTier::Wood);
+    state.player.inventory.tools.extend([spear]);
     fence_in(&mut state);
     state.day_night.elapsed_ticks = DAY_TICKS - 1;
     state
@@ -987,17 +1020,18 @@ fn the_ship_is_solid_but_lets_go_of_whoever_is_inside() {
         ..Default::default()
     };
     let ship = |state: &GameState| state.shipyard.position.xz();
-    // Straight at its middle: stopped. Past its side: around it.
-    for (aside, passes) in [(0.0, false), (1.0, true)] {
+    // Around it, even from straight ahead.
+    for aside in [0.0, 1.0] {
         let mut state = new_game();
         // Yaw 0 walks along -Z.
         state.player.position = state.shipyard.position + Vec3::new(aside, 0.0, 6.0);
         for _ in 0..4 * TICK_HZ {
             run(&mut state, forward, 1);
-            let distance = state.player.position.xz().distance(ship(&state));
+            let at = state.player.position.xz();
+            let distance = at.distance(keel(ship(&state), at));
             assert!(distance > away - 0.01, "{distance}");
         }
-        assert_eq!(state.player.position.z < ship(&state).y, passes, "{aside}");
+        assert!(state.player.position.z < ship(&state).y, "{aside}");
     }
     let mut state = new_game();
     state.player.position = state.shipyard.position;

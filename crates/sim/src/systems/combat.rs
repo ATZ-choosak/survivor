@@ -2,27 +2,38 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
+use super::{Ground, harvest};
 use crate::{
     config,
     model::{
-        Boss, BossState, Building, BuildingKind, Enemy, GameEvent, GameState, GridCell, Loot,
-        Player, PlayerAction, RunState, Shipyard, Target, ToolKind,
+        Boss, BossState, Building, Enemy, GameEvent, GameState, Loot, Player, PlayerAction,
+        Rejection, RunState, ShipUpgrade, Shipyard, SupplyKind, Target, ToolKind, ToolTier,
     },
 };
 
-/// Lands the player's swing on every enemy and boss in front, on the one tick when it connects.
-pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    let player = &state.player;
+/// Lands the player's swing or bolt, on the one tick when it connects.
+pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent>) {
     let connects = PlayerAction::Attack {
         ticks_left: config::ATTACK_HIT_TICKS_LEFT,
     };
-    if player.action != connects {
+    if state.player.action != connects {
         return;
     }
-    let damage = (player.inventory.tools.get(&ToolKind::Spear))
-        .map_or(config::BARE_HANDS_DAMAGE, |tier| tier.spear_damage());
-    let (sin, cos) = player.yaw.sin_cos();
+    let (sin, cos) = state.player.yaw.sin_cos();
     let facing = Vec2::new(-sin, -cos);
+    let weapon = state.player.weapon();
+    if weapon == Some(ToolKind::Crossbow) {
+        shoot(state, facing, ground, events);
+        return;
+    }
+    let player = &state.player;
+    let inventory = &player.inventory;
+    let tier = weapon.and_then(|tool| Some((tool, *inventory.tools.get(&tool)?)));
+    let sharpness = weapon.map_or(1.0, |tool| inventory.sharpness(tool));
+    let damage = tier.map_or(config::BARE_HANDS_DAMAGE, |(tool, tier)| {
+        (tool.damage(tier) * sharpness).max(config::BARE_HANDS_DAMAGE)
+    });
+    let mut connected = false;
     for enemy in &mut state.enemies {
         if in_arc(
             player.position,
@@ -31,9 +42,11 @@ pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
             config::ATTACK_RANGE,
         ) {
             hurt_enemy(enemy, damage, events);
+            connected = true;
         }
     }
     let sea = state.tide_level();
+    let player = &state.player;
     for boss in &mut state.bosses {
         let reach = config::ATTACK_RANGE + config::BOSS_RADIUS;
         if in_arc(player.position, facing, boss.position, reach) {
@@ -42,7 +55,112 @@ pub fn swing(state: &mut GameState, events: &mut Vec<GameEvent>) {
             } else {
                 1.0
             };
-            hurt_boss(boss, damage * factor, events);
+            connected |= hurt_boss(boss, damage * factor, events);
+        }
+    }
+    if !connected && let Some(index) = state.node_ahead(facing) {
+        let kind = state.nodes[index].kind;
+        let damage = tier.map_or(config::BLUNT_HARVEST, |(tool, tier)| {
+            tool.harvest(tier, kind) * sharpness
+        });
+        harvest::strike(state, index, damage, events);
+        connected = true;
+    }
+    if connected && let Some(tool) = weapon {
+        wear(state, tool, events);
+    }
+}
+
+fn wear(state: &mut GameState, tool: ToolKind, events: &mut Vec<GameEvent>) {
+    let inventory = &mut state.player.inventory;
+    let before = inventory.condition(tool);
+    inventory.wear_out(tool, 1);
+    if before.is_some_and(|c| c > 0.0) && inventory.condition(tool) == Some(0.0) {
+        events.push(GameEvent::ToolBroke(tool));
+    }
+}
+
+/// Sends a bolt along `facing`, which hits the first creature near its line that no hill hides.
+/// The best bolts go first.
+fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut Vec<GameEvent>) {
+    let supplies = &mut state.player.inventory.supplies;
+    let ammunition = [SupplyKind::VenomBolt, SupplyKind::Bolt]
+        .into_iter()
+        .find(|kind| supplies.get(kind).is_some_and(|left| *left > 0));
+    let Some(ammunition) = ammunition else {
+        events.push(GameEvent::CommandRejected(Rejection::NoAmmunition));
+        return;
+    };
+    supplies.entry(ammunition).and_modify(|left| *left -= 1);
+    let from = state.player.position;
+    let sharpness = state.player.inventory.sharpness(ToolKind::Crossbow);
+    let damage = ToolKind::Crossbow.damage(ToolTier::Metal) * sharpness;
+    let venom = ammunition == SupplyKind::VenomBolt;
+    let ahead = |at: Vec3, radius: f32| {
+        let offset = (at - from).xz();
+        let along = offset.dot(facing);
+        let aside = offset.perp_dot(facing).abs();
+        let hit = (0.0..=config::CROSSBOW_RANGE).contains(&along)
+            && aside <= config::BOLT_RADIUS + radius
+            && is_in_sight(from, at, ground);
+        hit.then_some(along)
+    };
+    let enemy = (state.enemies.iter().enumerate())
+        .filter(|(_, enemy)| enemy.hp > 0.0)
+        .filter_map(|(i, enemy)| Some((i, ahead(enemy.position, 0.0)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let boss = (state.bosses.iter().enumerate())
+        .filter(|(_, boss)| boss.state != BossState::Defeated)
+        .filter_map(|(i, boss)| Some((i, ahead(boss.position, config::BOSS_RADIUS)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let sea = state.tide_level();
+    match (enemy, boss) {
+        (Some((index, near)), other) if other.is_none_or(|(_, far)| near <= far) => {
+            let enemy = &mut state.enemies[index];
+            if venom {
+                enemy.venom_ticks = config::VENOM_TICKS;
+            }
+            hurt_enemy(enemy, damage, events);
+        }
+        (_, Some((index, _))) => {
+            let boss = &mut state.bosses[index];
+            let shield = if boss.is_shielded(sea) {
+                config::GOLEM_WET_FACTOR
+            } else {
+                1.0
+            };
+            let poison = if venom {
+                config::VENOM_BOSS_FACTOR
+            } else {
+                1.0
+            };
+            hurt_boss(boss, damage * shield * poison, events);
+        }
+        (Some(_) | None, None) => {}
+    }
+    wear(state, ToolKind::Crossbow, events);
+}
+
+/// Whether no ground rises above the line between the chests of two creatures.
+fn is_in_sight(from: Vec3, to: Vec3, ground: &impl Ground) -> bool {
+    const CHEST: f32 = 1.2;
+    let steps = from.distance(to).ceil().max(1.0) as u32;
+    (1..steps).all(|i| {
+        let at = (from + Vec3::Y * CHEST).lerp(to + Vec3::Y * CHEST, i as f32 / steps as f32);
+        ground.height_at(at.x, at.z) < at.y
+    })
+}
+
+/// Venom and steel traps wear off, and venom hurts until then.
+pub fn suffer(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let second = state.tick.is_multiple_of(config::TICK_HZ.into());
+    for enemy in &mut state.enemies {
+        enemy.held_ticks = enemy.held_ticks.saturating_sub(1);
+        if enemy.venom_ticks > 0 {
+            enemy.venom_ticks -= 1;
+            if second && enemy.hp > 0.0 {
+                hurt_enemy(enemy, config::VENOM_DAMAGE, events);
+            }
         }
     }
 }
@@ -64,6 +182,11 @@ pub fn drown(state: &mut GameState, events: &mut Vec<GameEvent>) {
 }
 
 pub fn hurt_ship(ship: &mut Shipyard, amount: f32, events: &mut Vec<GameEvent>) {
+    let amount = if ship.upgrades.contains(&ShipUpgrade::Plating) {
+        amount * config::PLATING_FACTOR
+    } else {
+        amount
+    };
     ship.hp = (ship.hp - amount).max(0.0);
     events.push(GameEvent::Damaged {
         target: Target::Ship,
@@ -85,36 +208,14 @@ pub fn within_melee(a: Vec3, b: Vec3, reach: f32) -> bool {
     a.xz().distance_squared(b.xz()) <= reach * reach && (a.y - b.y).abs() <= config::MELEE_HEIGHT
 }
 
-/// Hurts enemies that stand on spike traps, which wears the traps.
-pub fn spring_traps(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    if !state
-        .tick
-        .is_multiple_of(config::TRAP_INTERVAL_TICKS.into())
-    {
-        return;
-    }
-    for building in &mut state.buildings {
-        match building.kind {
-            BuildingKind::SpikeTrap => {}
-            BuildingKind::Fence | BuildingKind::Torch => continue,
-        }
-        for enemy in &mut state.enemies {
-            let cell = GridCell::containing(enemy.position.x, enemy.position.z);
-            if cell == building.cell && building.hp > 0.0 && enemy.hp > 0.0 {
-                hurt_enemy(enemy, config::TRAP_DAMAGE, events);
-                hurt_building(building, config::TRAP_WEAR, events);
-            }
-        }
-    }
-}
-
 pub fn hurt_player(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
     if !player.is_dodging() {
         wound(player, amount, events);
     }
 }
 
-fn wound(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
+/// Damage that dodging does not help against.
+pub fn wound(player: &mut Player, amount: f32, events: &mut Vec<GameEvent>) {
     player.hp = (player.hp - amount).max(0.0);
     events.push(GameEvent::Damaged {
         target: Target::Player,
@@ -130,7 +231,7 @@ pub fn hurt_building(building: &mut Building, amount: f32, events: &mut Vec<Game
     });
 }
 
-fn hurt_enemy(enemy: &mut Enemy, amount: f32, events: &mut Vec<GameEvent>) {
+pub fn hurt_enemy(enemy: &mut Enemy, amount: f32, events: &mut Vec<GameEvent>) {
     enemy.hp -= amount;
     events.push(GameEvent::Damaged {
         target: Target::Enemy(enemy.id),
@@ -138,9 +239,10 @@ fn hurt_enemy(enemy: &mut Enemy, amount: f32, events: &mut Vec<GameEvent>) {
     });
 }
 
-fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) {
+/// Returns whether there was still something to hurt.
+fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) -> bool {
     let amount = match boss.state {
-        BossState::Defeated => return,
+        BossState::Defeated => return false,
         BossState::Stagger { .. } => amount * config::STAGGER_BONUS,
         BossState::Patrol { .. } => {
             boss.state = BossState::Chase;
@@ -153,6 +255,7 @@ fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) {
         target: Target::Boss(boss.kind),
         amount,
     });
+    true
 }
 
 /// Takes the dead and the destroyed out of the world. Runs last, so everything in a saved state
@@ -164,6 +267,9 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         } = state.enemies.remove(index);
         events.push(GameEvent::EnemyDefeated { id, kind });
         state.spawn_pickup(kind.drops(), position);
+        let (kind, amount) = kind.remains(id.0);
+        let beside = position + Vec3::new(0.5, 0.0, 0.3);
+        state.spawn_pickup(Loot::Resource { kind, amount }, beside);
     }
     for index in 0..state.bosses.len() {
         let boss = &mut state.bosses[index];
@@ -175,6 +281,9 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         let (kind, position) = (boss.kind, boss.position);
         events.push(GameEvent::BossDefeated(kind));
         state.spawn_pickup(Loot::ShipPart(kind.drops()), position);
+        let (kind, amount) = kind.remains();
+        let beside = position + Vec3::new(1.0, 0.0, 0.6);
+        state.spawn_pickup(Loot::Resource { kind, amount }, beside);
     }
     state.buildings.retain(|building| {
         let stands = building.hp > 0.0;

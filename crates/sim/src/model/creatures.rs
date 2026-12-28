@@ -25,6 +25,12 @@ pub struct Enemy {
     pub hp: f32,
     pub target: EnemyTarget,
     pub attack_cooldown_ticks: u32,
+    /// Poisoned for this long.
+    #[serde(default)]
+    pub venom_ticks: u32,
+    /// Stuck in a steel trap for this long.
+    #[serde(default)]
+    pub held_ticks: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

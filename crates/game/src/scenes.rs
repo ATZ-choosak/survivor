@@ -4,8 +4,9 @@ use std::f32::consts::FRAC_PI_8;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    BossAttack, BossKind, BossState, Building, BuildingKind, Enemy, EnemyKind, EnemyTarget,
-    GameState, GridCell, Loot, ResourceKind, RunState, ShipPart, ToolKind, ToolTier, config,
+    BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy, EnemyKind,
+    EnemyTarget, GameState, Gear, GridCell, Loot, ResourceKind, RunState, ShipPart, SupplyKind,
+    ToolKind, ToolTier, config,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
@@ -30,10 +31,14 @@ pub enum Scene {
     Departure,
     /// Up to the neck in water.
     Drowning,
+    /// The beach on the first day, beside the ship.
+    Beach,
+    /// All workplaces and everything else that a camp can have.
+    Workshop,
 }
 
 impl Scene {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -44,6 +49,8 @@ impl Scene {
         Self::Stagger,
         Self::Departure,
         Self::Drowning,
+        Self::Beach,
+        Self::Workshop,
     ];
 
     pub fn name(self) -> &'static str {
@@ -58,6 +65,8 @@ impl Scene {
             Self::Stagger => "stagger",
             Self::Departure => "departure",
             Self::Drowning => "drowning",
+            Self::Beach => "beach",
+            Self::Workshop => "workshop",
         }
     }
 }
@@ -67,6 +76,17 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
         supplies(state);
         match scene {
             Scene::Enemies => camp(state, look, map),
+            Scene::Beach => {
+                let ship = state.shipyard.position.xz();
+                let from = Vec2::from_angle(1.0).rotate((-ship).normalize_or(Vec2::X));
+                stand(state, look, map, ship + from * 9.0, ship);
+                look.pitch = 0.0;
+                look.yaw -= 0.12;
+                state.player.held = Some(ToolKind::Axe);
+                state.player.light = None;
+                state.player.inventory.resources.clear();
+            }
+            Scene::Workshop => workshop(state, look, map),
             Scene::Build | Scene::BuildBlocked => {
                 let facing = near_ship(state, look, map);
                 look.pitch = -0.42;
@@ -80,18 +100,13 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 let facing = near_ship(state, look, map);
                 let side = Vec2::new(-facing.y, facing.x);
                 look.pitch = -0.25;
-                let loots = [
-                    ResourceKind::Wood,
-                    ResourceKind::Stone,
-                    ResourceKind::Fiber,
-                    ResourceKind::Scrap,
-                ]
-                .map(|kind| Loot::Resource { kind, amount: 1 })
-                .into_iter()
-                .chain([Loot::ShipPart(ShipPart::Sail)]);
+                let loots = (ResourceKind::ALL.into_iter())
+                    .map(|kind| Loot::Resource { kind, amount: 1 })
+                    .chain([Loot::ShipPart(ShipPart::Sail)]);
                 for (i, loot) in loots.enumerate() {
-                    let across = side * ((i as f32 - 2.0) * 1.2);
-                    let at = state.player.position.xz() + facing * 3.4 + across;
+                    let across = side * ((i % 8) as f32 - 3.5) * 0.9;
+                    let ahead = facing * (3.0 + 1.3 * (i / 8) as f32);
+                    let at = state.player.position.xz() + ahead + across;
                     state.spawn_pickup(loot, ground(map, at));
                 }
             }
@@ -148,11 +163,28 @@ fn supplies(state: &mut GameState) {
         (ResourceKind::Stone, 9),
         (ResourceKind::Fiber, 14),
         (ResourceKind::Scrap, 6),
+        (ResourceKind::Rope, 5),
+        (ResourceKind::Canvas, 3),
+        (ResourceKind::Resin, 4),
+        (ResourceKind::Plank, 8),
+        (ResourceKind::Iron, 2),
+        (ResourceKind::Nails, 7),
+        (ResourceKind::PhosphorGland, 2),
     ] {
         inventory.resources.insert(kind, amount);
     }
-    inventory.tools.insert(ToolKind::Spear, ToolTier::Stone);
-    inventory.tools.insert(ToolKind::Hammer, ToolTier::Wood);
+    for (tool, tier) in [
+        (ToolKind::Axe, ToolTier::Stone),
+        (ToolKind::Spear, ToolTier::Metal),
+        (ToolKind::Hammer, ToolTier::Metal),
+        (ToolKind::Torch, ToolTier::Wood),
+    ] {
+        inventory.tools.insert(tool, tier);
+    }
+    inventory.supplies.insert(SupplyKind::Meal, 3);
+    inventory.supplies.insert(SupplyKind::Bandage, 2);
+    inventory.gear.insert(Gear::Compass);
+    state.player.held = Some(ToolKind::Spear);
 }
 
 fn ground(map: &Heightmap, at: Vec2) -> Vec3 {
@@ -171,6 +203,10 @@ fn stand(state: &mut GameState, look: &mut Camera, map: &Heightmap, at: Vec2, to
     state.player.position = ground(map, at);
     state.player.grounded = true;
     *look = Camera::facing(state.player.position, ground(map, towards));
+    // Nothing in the way of the view.
+    let middle = (at + towards) / 2.0;
+    let radius = at.distance(towards) / 2.0 + 3.0;
+    (state.nodes).retain(|node| node.position.xz().distance(middle) > radius);
 }
 
 /// Puts the player in front of a boss, which turns to the side so that its marks show.
@@ -206,36 +242,58 @@ fn boss(
 fn add_building(state: &mut GameState, kind: BuildingKind, at: Vec2) {
     let cell = GridCell::containing(at.x, at.y);
     let id = state.allocate_id();
+    // Walls stand across the way to the player.
+    let way = (at - state.player.position.xz()).abs();
     state.buildings.push(Building {
         id,
         kind,
         cell,
-        rotation: (id.0 % 2) as u8,
+        rotation: u8::from(way.x > way.y),
         hp: kind.spec().max_hp,
+        condition: match kind {
+            BuildingKind::Campfire | BuildingKind::Generator => Condition::Active {
+                ticks_left: config::seconds(200),
+            },
+            _ => Condition::Ready,
+        },
     });
 }
 
+/// A ring of palisades around a fire in the middle of the night, like the picture that the look
+/// of the game follows.
 fn camp(state: &mut GameState, look: &mut Camera, map: &Heightmap) {
-    let facing = near_ship(state, look, map);
+    let facing = -near_ship(state, look, map);
+    let ship = state.shipyard.position.xz();
+    // The player looks inland over the camp.
+    stand(state, look, map, ship + facing * 7.0, ship + facing * 30.0);
+    look.pitch = -0.10;
     let side = Vec2::new(-facing.y, facing.x);
-    look.pitch = -0.12;
     let player = state.player.position.xz();
     for (kind, ahead, across) in [
-        (BuildingKind::Fence, 5.0, -3.0),
-        (BuildingKind::Fence, 5.0, -1.0),
-        (BuildingKind::Torch, 5.0, 3.2),
-        (BuildingKind::Torch, 6.5, -5.0),
-        (BuildingKind::SpikeTrap, 7.0, 1.0),
+        (BuildingKind::Campfire, 5.0, -1.5),
+        (BuildingKind::Fence, 9.0, -7.0),
+        (BuildingKind::Fence, 10.0, -5.0),
+        (BuildingKind::Fence, 11.0, -3.0),
+        (BuildingKind::Fence, 11.0, 3.0),
+        (BuildingKind::Fence, 10.0, 5.0),
+        (BuildingKind::Fence, 8.0, 7.0),
+        (BuildingKind::ThornFence, 12.0, -1.0),
+        (BuildingKind::ThornFence, 12.0, 1.0),
+        (BuildingKind::Torch, 9.0, -2.6),
+        (BuildingKind::Torch, 8.5, 4.4),
+        (BuildingKind::SpikeTrap, 14.5, 0.0),
     ] {
         add_building(state, kind, player + facing * ahead + side * across);
     }
     for (i, (kind, ahead, across)) in [
-        (EnemyKind::Crawler, 4.0, 1.4),
-        (EnemyKind::Crawler, 7.0, -2.4),
-        (EnemyKind::Brute, 8.0, 3.4),
-        (EnemyKind::Crawler, 9.5, 0.4),
-        (EnemyKind::Brute, 10.0, -4.0),
-        (EnemyKind::Crawler, 13.0, 5.0),
+        (EnemyKind::Crawler, 7.0, 1.2),
+        (EnemyKind::Crawler, 15.0, -3.4),
+        (EnemyKind::Brute, 15.0, 3.0),
+        (EnemyKind::Crawler, 17.0, 0.4),
+        (EnemyKind::Brute, 18.0, -6.0),
+        (EnemyKind::Crawler, 19.0, 6.0),
+        (EnemyKind::Crawler, 16.0, -9.0),
+        (EnemyKind::Crawler, 20.0, 9.0),
     ]
     .into_iter()
     .enumerate()
@@ -248,8 +306,24 @@ fn camp(state: &mut GameState, look: &mut Camera, map: &Heightmap) {
             hp: kind.spec().max_hp,
             target: EnemyTarget::Player,
             attack_cooldown_ticks: if i == 0 { 60 } else { 0 },
+            venom_ticks: 0,
+            held_ticks: 0,
         });
     }
-    state.player.hp = 62.0;
-    state.player.stamina = 45.0;
+    state.shipyard.installed.insert(ShipPart::Rudder);
+    state.player.light = Some(ToolKind::Torch);
+    state.player.hp = 82.0;
+    state.player.stamina = 75.0;
+}
+
+fn workshop(state: &mut GameState, look: &mut Camera, map: &Heightmap) {
+    let facing = near_ship(state, look, map);
+    let side = Vec2::new(-facing.y, facing.x);
+    look.pitch = -0.24;
+    let player = state.player.position.xz();
+    for (i, kind) in BuildingKind::ALL.into_iter().enumerate() {
+        let across = side * ((i % 6) as f32 - 2.5) * 2.6;
+        let ahead = facing * (4.0 + 3.0 * (i / 6) as f32);
+        add_building(state, kind, player + ahead + across);
+    }
 }

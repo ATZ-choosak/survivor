@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Cost, SHIP_MAX_HP};
+use super::{Gear, ShipUpgrade, SupplyKind};
+use crate::config::{Cost, SHIP_FOUND_HP};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ResourceKind {
@@ -12,6 +13,38 @@ pub enum ResourceKind {
     Fiber,
     /// Metal salvaged from wrecks.
     Scrap,
+    Rope,
+    Canvas,
+    /// Sap of the trees in the forest. Burns well.
+    Resin,
+    Coconut,
+    Bone,
+    VenomGland,
+    PhosphorGland,
+    Plank,
+    Iron,
+    Nails,
+    Pulley,
+}
+
+impl ResourceKind {
+    pub const ALL: [Self; 15] = [
+        Self::Wood,
+        Self::Stone,
+        Self::Fiber,
+        Self::Scrap,
+        Self::Rope,
+        Self::Canvas,
+        Self::Resin,
+        Self::Coconut,
+        Self::Bone,
+        Self::VenomGland,
+        Self::PhosphorGland,
+        Self::Plank,
+        Self::Iron,
+        Self::Nails,
+        Self::Pulley,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -20,6 +53,32 @@ pub enum ToolKind {
     Pickaxe,
     Spear,
     Hammer,
+    /// Shoots bolts instead of swinging.
+    Crossbow,
+    /// Carried in the other hand. Burns down while it is lit.
+    Torch,
+    /// Its cold light slows the creatures of the night.
+    PhosphorTorch,
+}
+
+impl ToolKind {
+    pub const ALL: [Self; 7] = [
+        Self::Axe,
+        Self::Pickaxe,
+        Self::Spear,
+        Self::Hammer,
+        Self::Crossbow,
+        Self::Torch,
+        Self::PhosphorTorch,
+    ];
+
+    /// Whether it is carried in the left hand, next to a weapon.
+    pub const fn is_light(self) -> bool {
+        match self {
+            Self::Torch | Self::PhosphorTorch => true,
+            Self::Axe | Self::Pickaxe | Self::Spear | Self::Hammer | Self::Crossbow => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -59,11 +118,54 @@ pub enum Loot {
 pub struct Inventory {
     pub resources: BTreeMap<ResourceKind, u32>,
     pub tools: BTreeMap<ToolKind, ToolTier>,
+    /// How much each tool has been used: hits, or lit ticks for torches. Missing means new.
+    #[serde(default)]
+    pub wear: BTreeMap<ToolKind, u32>,
+    #[serde(default)]
+    pub supplies: BTreeMap<SupplyKind, u32>,
+    #[serde(default)]
+    pub gear: BTreeSet<Gear>,
     /// Parts carried but not yet installed on the ship.
     pub ship_parts: BTreeSet<ShipPart>,
 }
 
 impl Inventory {
+    pub fn count(&self, kind: ResourceKind) -> u32 {
+        self.resources.get(&kind).copied().unwrap_or(0)
+    }
+
+    pub fn supply(&self, kind: SupplyKind) -> u32 {
+        self.supplies.get(&kind).copied().unwrap_or(0)
+    }
+
+    /// Condition of an owned tool, from 1 for new down to 0 for broken.
+    pub fn condition(&self, tool: ToolKind) -> Option<f32> {
+        let tier = *self.tools.get(&tool)?;
+        let used = self.wear.get(&tool).copied().unwrap_or(0);
+        Some(1.0 - (used as f32 / tool.max_uses(tier) as f32).min(1.0))
+    }
+
+    /// How well an owned tool still works: chipped edges and rust cost up to half, and a
+    /// broken one is little better than bare hands.
+    pub fn sharpness(&self, tool: ToolKind) -> f32 {
+        match self.condition(tool) {
+            Some(condition) if condition > 0.0 => 0.5 + 0.5 * (condition * 2.0).min(1.0),
+            Some(_) | None => 0.25,
+        }
+    }
+
+    pub(crate) fn wear_out(&mut self, tool: ToolKind, uses: u32) {
+        if let Some(tier) = self.tools.get(&tool) {
+            let worn = self.wear.entry(tool).or_default();
+            *worn = worn.saturating_add(uses).min(tool.max_uses(*tier));
+        }
+    }
+
+    pub(crate) fn add(&mut self, kind: ResourceKind, amount: u32) {
+        let owned = self.resources.entry(kind).or_default();
+        *owned = owned.saturating_add(amount);
+    }
+
     pub fn can_afford(&self, cost: Cost) -> bool {
         cost.iter()
             .all(|(kind, amount)| self.resources.get(kind).copied().unwrap_or(0) >= *amount)
@@ -89,14 +191,21 @@ pub struct Shipyard {
     pub position: Vec3,
     pub hp: f32,
     pub installed: BTreeSet<ShipPart>,
+    /// Whether the scaffold stands that parts are installed from.
+    #[serde(default)]
+    pub slipway: bool,
+    #[serde(default)]
+    pub upgrades: BTreeSet<ShipUpgrade>,
 }
 
 impl Shipyard {
     pub fn new(position: Vec3) -> Self {
         Self {
             position,
-            hp: SHIP_MAX_HP,
+            hp: SHIP_FOUND_HP,
             installed: BTreeSet::new(),
+            slipway: false,
+            upgrades: BTreeSet::new(),
         }
     }
 

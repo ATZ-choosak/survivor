@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, GridCell, Inventory, Loot,
-    Pickup, Shipyard, ToolKind, ToolTier,
+    Node, Pickup, Recipe, Shipyard, SupplyKind, ToolKind,
 };
 use crate::config;
 
@@ -67,9 +67,36 @@ pub struct Player {
     pub breath_ticks: u32,
     pub action: PlayerAction,
     pub inventory: Inventory,
+    /// The tool in the right hand. `None` stands for the spear, or bare hands without one.
+    #[serde(default)]
+    pub held: Option<ToolKind>,
+    /// The burning torch in the left hand.
+    #[serde(default)]
+    pub light: Option<ToolKind>,
+}
+
+/// Rain that burns, between times without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Weather {
+    Clear { ticks_left: u32 },
+    AcidRain { ticks_left: u32 },
+}
+
+impl Default for Weather {
+    fn default() -> Self {
+        Self::Clear {
+            ticks_left: config::FIRST_STORM_TICKS,
+        }
+    }
 }
 
 impl Player {
+    /// The tool that an attack uses.
+    pub fn weapon(&self) -> Option<ToolKind> {
+        let owned = |tool: &ToolKind| self.inventory.tools.contains_key(tool);
+        (self.held.filter(owned)).or(Some(ToolKind::Spear).filter(owned))
+    }
+
     pub fn is_dodging(&self) -> bool {
         matches!(self.action, PlayerAction::Dodge { .. })
     }
@@ -78,10 +105,17 @@ impl Player {
 /// A deliberate use of resources, chosen from a menu or a build preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayerCommand {
-    Craft {
-        tool: ToolKind,
-        tier: ToolTier,
-    },
+    Craft(Recipe),
+    /// Makes a worn tool as good as new.
+    Mend(ToolKind),
+    /// Takes a tool into the right hand.
+    Hold(ToolKind),
+    /// Lights this torch, or puts it out.
+    Light(ToolKind),
+    /// Eats or applies one.
+    Use(SupplyKind),
+    /// Arms a trap, or lights or fuels a fire.
+    Tend(EntityId),
     Build {
         kind: BuildingKind,
         cell: GridCell,
@@ -134,6 +168,11 @@ pub struct GameState {
     pub pickups: Vec<Pickup>,
     pub enemies: Vec<Enemy>,
     pub bosses: Vec<Boss>,
+    /// Empty until resources are scattered for the first time.
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub weather: Weather,
     pub(crate) next_id: u32,
 }
 
@@ -165,6 +204,8 @@ impl GameState {
                 breath_ticks: config::BREATH_TICKS,
                 action: PlayerAction::Free,
                 inventory: Inventory::default(),
+                held: None,
+                light: None,
             },
             shipyard: Shipyard::new(ship_position),
             buildings: Vec::new(),
@@ -183,6 +224,8 @@ impl GameState {
                     }
                 })
                 .into(),
+            nodes: Vec::new(),
+            weather: Weather::default(),
             next_id: 0,
         }
     }

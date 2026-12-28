@@ -2,6 +2,7 @@
 
 mod crafting;
 mod hud;
+mod icons;
 mod menus;
 mod options;
 mod text;
@@ -10,6 +11,7 @@ use egui::{Color32, FontFamily, FontId, RichText, TextStyle};
 use winit::{event::WindowEvent, window::Window};
 
 use crate::{
+    aim,
     camera::Camera,
     render::UiFrame,
     screens::{Action, Origin, Screen},
@@ -42,7 +44,12 @@ pub enum Command {
     RandomSeed,
     SaveAndLeave,
     Quit,
-    Craft(sim::ToolKind, sim::ToolTier),
+    Craft(sim::Recipe),
+    Mend(sim::ToolKind),
+    /// Shows what this station makes.
+    ShowStation(sim::Station),
+    /// Shows the details of this recipe.
+    Choose(sim::Recipe),
     CloseCrafting,
 }
 
@@ -88,6 +95,8 @@ pub struct GameView<'a> {
     pub ghost: Option<&'a Ghost>,
     /// The building under the crosshair.
     pub aimed_building: Option<&'a sim::Building>,
+    /// What the use key would do.
+    pub action: Option<aim::Action>,
     pub feed: &'a Feed,
 }
 
@@ -200,8 +209,10 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
                             problem_list(ui, lang, model.problems);
                         });
                 }
-                if game.session.is_crafting() {
-                    crafting::show(ui, lang, game.session.state(), model.commands);
+                if let Some(station) = game.session.crafting() {
+                    let chosen = game.session.chosen();
+                    let state = game.session.state();
+                    crafting::show(ui, lang, state, station, chosen, model.commands);
                 }
             }
             // The game stays visible behind these.

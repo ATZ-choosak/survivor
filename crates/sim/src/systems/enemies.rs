@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, combat, movement::Surroundings};
+use super::{Ground, building_defense, combat, movement::Surroundings};
 use crate::{
     config::{self, TICK_SECONDS},
     model::{
@@ -53,8 +53,12 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 ground,
                 buildings: &state.buildings,
                 ship: state.shipyard.position.xz(),
+                nodes: &state.nodes,
             };
-            walk(&mut enemy, goal, &state.enemies, &around);
+            let pace = building_defense::pace(state, &enemy);
+            if pace > 0.0 {
+                walk(&mut enemy, goal, pace, &state.enemies, &around);
+            }
         } else if enemy.attack_cooldown_ticks == 0 {
             let damage = enemy.kind.spec().damage;
             enemy.attack_cooldown_ticks = enemy.kind.attack_ticks();
@@ -63,6 +67,9 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 EnemyTarget::Building(id) => {
                     if let Some(building) = state.buildings.iter_mut().find(|b| b.id == id) {
                         combat::hurt_building(building, damage, events);
+                        if building.kind == BuildingKind::ThornFence {
+                            combat::hurt_enemy(&mut enemy, config::THORN_DAMAGE, events);
+                        }
                     }
                     // Look again: the player may have come out in the meantime.
                     enemy.target = EnemyTarget::Player;
@@ -80,7 +87,7 @@ fn find(buildings: &[Building], id: crate::model::EntityId) -> Option<&Building>
 
 /// Keeps to a standing building once chosen; otherwise crawlers hunt the player, and brutes
 /// prefer to smash the nearest building in sight. During the departure, the ship is what they
-/// come for. Nobody sees a spike trap coming.
+/// come for. Nobody sees a trap coming.
 fn choose_target(
     enemy: &Enemy,
     player: Vec3,
@@ -92,6 +99,16 @@ fn choose_target(
             return enemy.target;
         }
         EnemyTarget::Building(_) | EnemyTarget::Player | EnemyTarget::Ship => {}
+    }
+    // Bait first: nothing smells better.
+    let at = enemy.position.xz();
+    let bait = (buildings.iter())
+        .filter(|b| b.kind == BuildingKind::Bait && b.hp > 0.0)
+        .map(|b| (b.id, b.cell.distance(at)))
+        .filter(|&(_, distance)| distance <= config::BAIT_RANGE)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((id, _)) = bait {
+        return EnemyTarget::Building(id);
     }
     let prey = if departing {
         EnemyTarget::Ship
@@ -110,7 +127,6 @@ fn choose_target(
             if combat::within_melee(enemy.position, player, config::BRUTE_PLAYER_RANGE) {
                 return EnemyTarget::Player;
             }
-            let at = enemy.position.xz();
             buildings
                 .iter()
                 .filter(|building| building.hp > 0.0 && is_worth_smashing(building.kind))
@@ -124,16 +140,39 @@ fn choose_target(
 
 fn is_worth_smashing(kind: BuildingKind) -> bool {
     match kind {
-        BuildingKind::Fence | BuildingKind::Torch => true,
-        BuildingKind::SpikeTrap => false,
+        BuildingKind::Fence
+        | BuildingKind::ThornFence
+        | BuildingKind::Torch
+        | BuildingKind::Campfire
+        | BuildingKind::Tent
+        | BuildingKind::Hammock
+        | BuildingKind::Generator
+        | BuildingKind::Spotlight
+        | BuildingKind::Bait => true,
+        // Workplaces are only smashed when they stand in the way: losing a forge every night
+        // would undo a whole day.
+        BuildingKind::Bench
+        | BuildingKind::Forge
+        | BuildingKind::CartographyTable
+        | BuildingKind::SpikeTrap
+        | BuildingKind::Tripwire
+        | BuildingKind::SteelTrap
+        | BuildingKind::PitchMoat
+        | BuildingKind::NoiseAlarm => false,
     }
 }
 
-fn walk(enemy: &mut Enemy, goal: Vec2, all: &[Enemy], around: &Surroundings<impl Ground>) {
+fn walk(
+    enemy: &mut Enemy,
+    goal: Vec2,
+    pace: f32,
+    all: &[Enemy],
+    around: &Surroundings<impl Ground>,
+) {
     let at = enemy.position.xz();
     let ahead = (goal - at).normalize_or_zero();
     let direction = (ahead + separation(enemy, all)).clamp_length_max(1.0);
-    let wanted = direction * enemy.kind.spec().speed * TICK_SECONDS;
+    let wanted = direction * enemy.kind.spec().speed * pace * TICK_SECONDS;
     let motion = around.allowed_motion(enemy.position, wanted);
     // Being pushed back by the pack is not being stuck.
     if motion != wanted && motion.dot(ahead) < wanted.dot(ahead) * STUCK_PROGRESS {

@@ -108,7 +108,7 @@ fn main() {
     state.spawn_pickup(
         Loot::Resource {
             kind: ResourceKind::Wood,
-            amount: 9,
+            amount: 13,
         },
         wood,
     );
@@ -119,6 +119,14 @@ fn main() {
         },
         wood,
     );
+    state.spawn_pickup(
+        Loot::Resource {
+            kind: ResourceKind::Stone,
+            amount: 2,
+        },
+        wood,
+    );
+    state.shipyard.slipway = true;
     state.spawn_pickup(Loot::ShipPart(ShipPart::Rudder), part);
     let mut demo = Demo {
         state,
@@ -127,21 +135,28 @@ fn main() {
 
     demo.report("start on the beach");
     demo.walk_to(wood, false);
-    demo.interact();
-    demo.interact();
-    demo.report("collected wood and fiber");
+    for _ in 0..3 {
+        demo.interact();
+    }
+    demo.report("collected wood, fiber and stone");
     demo.walk_to(part, true);
     demo.interact();
     demo.report("sprinted to the rudder");
     demo.walk_to(ship, false);
     demo.interact();
     demo.report("installed it on the ship");
-    demo.order(PlayerCommand::Craft {
-        tool: ToolKind::Spear,
-        tier: ToolTier::Wood,
-    });
     let at = demo.state.player.position;
     let here = GridCell::containing(at.x, at.z);
+    demo.order(PlayerCommand::Build {
+        kind: BuildingKind::Campfire,
+        cell: GridCell {
+            z: here.z - 1,
+            ..here
+        },
+        rotation: 0,
+    });
+    let spear = Recipe::Tool(ToolKind::Spear, ToolTier::Wood);
+    demo.order(PlayerCommand::Craft(spear));
     demo.order(PlayerCommand::Build {
         kind: BuildingKind::Fence,
         cell: GridCell {
@@ -150,7 +165,7 @@ fn main() {
         },
         rotation: 0,
     });
-    demo.report("made a spear and a fence");
+    demo.report("made a fire, a spear and a fence");
     demo.wait_for(DayPhase::Night);
     demo.report("night falls");
     demo.wait_for(DayPhase::Day);

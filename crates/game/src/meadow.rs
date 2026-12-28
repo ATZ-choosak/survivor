@@ -1,0 +1,196 @@
+//! Small plants that only decorate, spread over the island at load time. Plain data, no GPU.
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+use worldgen::Heightmap;
+
+use crate::models::{Plant, chance};
+
+/// One plant; also the instance format, which must match shaders/plant.wgsl.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Sprout {
+    pub place: Vec3,
+    pub scale: f32,
+    /// Cosine and sine of its direction.
+    pub turn: [f32; 2],
+    /// Factor on the color.
+    pub tint: f32,
+    /// How far it leans over, as a slope. Something that shakes swings back and forth.
+    pub lean: f32,
+}
+
+/// The kinds that are spread, in the order they are stored in.
+pub const KINDS: [Plant; 6] = [
+    Plant::Grass,
+    Plant::Fern,
+    Plant::BroadLeaf,
+    Plant::Bush,
+    Plant::Creeper,
+    Plant::Pebbles,
+];
+/// Side of a cell in metres.
+pub const CELL: f32 = 16.0;
+/// Average distance between two places where something may grow.
+const SPACING: f32 = 1.25;
+/// Kept free around the ship.
+const SHIPYARD: f32 = 7.0;
+
+/// Everything that grows in one square.
+#[derive(Debug, Clone)]
+pub struct Cell {
+    pub min: Vec3,
+    pub max: Vec3,
+    /// The first of its plants, then the end of each kind.
+    pub ends: [u32; KINDS.len() + 1],
+}
+
+#[derive(Debug, Default)]
+pub struct Meadow {
+    /// By cell, then by kind, and in random order within a kind, so that drawing only the first
+    /// part of a range thins it out evenly.
+    pub sprouts: Vec<Sprout>,
+    pub cells: Vec<Cell>,
+}
+
+impl Meadow {
+    /// Takes many milliseconds, so call it at load time only.
+    pub fn grow(map: &Heightmap, ship: Vec3) -> Self {
+        let seed = map.config().seed;
+        let half = map.config().half_size();
+        let side = (2.0 * half / CELL) as u32;
+        let steps = (CELL / SPACING) as u32;
+        let mut meadow = Self::default();
+        let mut found: [Vec<Sprout>; KINDS.len()] = Default::default();
+        for cell in 0..side * side {
+            let corner = Vec3::new((cell % side) as f32, 0.0, (cell / side) as f32) * CELL
+                - Vec3::new(half, 0.0, half);
+            let middle = corner + Vec3::new(CELL / 2.0, 0.0, CELL / 2.0);
+            // The sea bed has nothing to show.
+            if map.height_at(middle.x, middle.z) < -4.0 {
+                continue;
+            }
+            for i in 0..steps * steps {
+                // Goes through the places in a scattered order.
+                let i = (i * 37) % (steps * steps);
+                let id = cell.wrapping_mul(steps * steps).wrapping_add(i);
+                let random = |k: u32| chance(seed.wrapping_add(k), id);
+                let spacing = CELL / steps as f32;
+                let x = corner.x + ((i % steps) as f32 + random(1)) * spacing;
+                let z = corner.z + ((i / steps) as f32 + random(2)) * spacing;
+                let place = Vec3::new(x, map.height_at(x, z), z);
+                if place.distance(ship) < SHIPYARD {
+                    continue;
+                }
+                let rise = Vec3::new(
+                    map.height_at(x + 0.5, z) - place.y,
+                    0.0,
+                    map.height_at(x, z + 0.5) - place.y,
+                );
+                let steep = rise.length() * 2.0;
+                let Some((kind, scale)) = kind_at(place, steep, random(3)) else {
+                    continue;
+                };
+                let (sin, cos) = (random(4) * std::f32::consts::TAU).sin_cos();
+                found[kind].push(Sprout {
+                    place: place - Vec3::Y * (0.02 + 0.10 * steep * scale),
+                    scale: scale * (0.7 + 0.6 * random(5)),
+                    turn: [cos, sin],
+                    tint: 0.75 + 0.5 * random(6),
+                    lean: 0.0,
+                });
+            }
+            let first = meadow.sprouts.len() as u32;
+            let mut ends = [first; KINDS.len() + 1];
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for (kind, sprouts) in found.iter_mut().enumerate() {
+                for sprout in sprouts.iter() {
+                    low = low.min(sprout.place.y);
+                    high = high.max(sprout.place.y);
+                }
+                meadow.sprouts.append(sprouts);
+                ends[kind + 1] = meadow.sprouts.len() as u32;
+            }
+            if ends[KINDS.len()] > first {
+                meadow.cells.push(Cell {
+                    min: corner.with_y(low - 0.5),
+                    max: (corner + Vec3::new(CELL, 0.0, CELL)).with_y(high + 2.5),
+                    ends,
+                });
+            }
+        }
+        meadow
+    }
+}
+
+/// How thick the forest is, from about -1.5 to 1.5. The same waves decide in `sim` where trees
+/// stand, so that ferns grow under them.
+pub fn thicket(x: f32, z: f32) -> f32 {
+    (x * 0.023 + 1.3).sin() * (z * 0.019 - 0.7).cos() + 0.5 * (x * 0.05 + z * 0.04).sin()
+}
+
+/// Index into [`KINDS`] and size of what grows at a place.
+fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
+    let Vec3 { x, y, z } = place;
+    if y < 1.75 || y > 85.0 || steep > 0.95 {
+        return None;
+    }
+    let patches = (x * 0.31 + (z * 0.17).sin() * 2.0).sin() * (z * 0.27 + 1.0).cos();
+    let wild = thicket(x, z) + 0.5 * patches;
+    // The first plants on the sand, then grass that thins out towards the peaks.
+    let green = ((y - 2.5) / 1.4).clamp(0.0, 1.0) * ((88.0 - y) / 30.0).clamp(0.0, 1.0);
+    if choice < 0.012 {
+        return Some((5, 1.0));
+    }
+    if green < 0.5 {
+        return match choice {
+            c if c < 0.03 + 0.10 * green && patches > 0.1 => Some((4, 1.0)),
+            c if c > 0.97 - 0.30 * green => Some((0, 0.9)),
+            _ => None,
+        };
+    }
+    let forest = ((wild + 0.4) * 1.2).clamp(0.0, 1.0);
+    match choice {
+        c if c < 0.012 + 0.10 * forest => Some((1, 0.95)),
+        c if c < 0.012 + 0.16 * forest => Some((2, 0.72)),
+        c if c < 0.012 + 0.20 * forest => Some((3, 1.0)),
+        c if c < 0.35 + 0.40 * green * (0.5 + 0.5 * patches) => Some((0, 1.1)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::Generated;
+
+    #[test]
+    fn plants_grow_on_dry_land_inside_their_cells() {
+        let world = Generated::new(1).unwrap().world;
+        let meadow = Meadow::grow(&world.map, world.sites.ship);
+        assert!(
+            (50_000..600_000).contains(&meadow.sprouts.len()),
+            "{}",
+            meadow.sprouts.len()
+        );
+        let mut next = 0;
+        for cell in &meadow.cells {
+            assert_eq!(cell.ends[0], next);
+            assert!(cell.ends.is_sorted());
+            next = cell.ends[KINDS.len()];
+            for sprout in &meadow.sprouts[cell.ends[0] as usize..next as usize] {
+                assert!(sprout.place.cmpge(cell.min).all() && sprout.place.cmple(cell.max).all());
+                assert!(sprout.place.y > 1.4 && sprout.scale > 0.0);
+            }
+        }
+        assert_eq!(next as usize, meadow.sprouts.len());
+        for kind in 0..KINDS.len() {
+            let count: u32 = (meadow.cells.iter())
+                .map(|cell| cell.ends[kind + 1] - cell.ends[kind])
+                .sum();
+            assert!(count > 100, "{:?}: {count}", KINDS[kind]);
+        }
+        let again = Meadow::grow(&world.map, world.sites.ship);
+        assert_eq!(again.sprouts, meadow.sprouts);
+    }
+}

@@ -1,35 +1,39 @@
 //! Draws the blocks of [`crate::shapes`] with one instance buffer that is made once.
 
-use super::{DEPTH_FORMAT, Layer, PipelineBuilder};
-use crate::shapes::{Block, CAPACITY, Shapes};
+use super::{
+    DEPTH_FORMAT, Layer, PipelineBuilder,
+    plants::{Library, vertex_layout},
+};
+use crate::{
+    models::Shape,
+    shapes::{Block, CAPACITY, Shapes},
+};
 
 const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
-const CUBE_VERTICES: u32 = 36;
+    wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4];
+const SHAPES: usize = Shape::ALL.len();
 
-pub const SHADER: &str = concat!(
-    include_str!("shaders/cube.wgsl"),
-    include_str!("shaders/entity.wgsl")
-);
-pub const SHADOW_SHADER: &str = concat!(
-    include_str!("shaders/cube.wgsl"),
-    include_str!("shaders/entity_shadow.wgsl")
-);
+pub const SHADER: &str = include_str!("shaders/entity.wgsl");
+pub const SHADOW_SHADER: &str = include_str!("shaders/entity_shadow.wgsl");
 
 pub struct Entities {
     solid: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
-    /// Casters first, then marks, then clear blocks.
+    /// One part per shape.
+    library: Library,
+    /// Casters first, then marks, then clear blocks, each sorted by shape.
     instances: wgpu::Buffer,
+    /// Reused for sorting.
+    sorted: Vec<Block>,
 }
 
-/// Where the parts of the buffer end in this frame.
+/// Where the shapes of each group start in this frame, with the end of the last one.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Counts {
-    casters: u32,
-    solid: u32,
-    all: u32,
+    casters: [u32; SHAPES + 1],
+    marks: [u32; SHAPES + 1],
+    clear: [u32; SHAPES + 1],
 }
 
 impl Entities {
@@ -38,11 +42,14 @@ impl Entities {
         pipelines: &PipelineBuilder,
         shadow_layout: &wgpu::PipelineLayout,
     ) -> Self {
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<Block>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRIBUTES,
-        })];
+        let buffers = [
+            Some(vertex_layout()),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<Block>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &ATTRIBUTES,
+            }),
+        ];
         let primitive = wgpu::PrimitiveState {
             cull_mode: Some(wgpu::Face::Back),
             ..Default::default()
@@ -94,66 +101,85 @@ impl Entities {
                 multiview_mask: None,
                 cache: None,
             }),
+            library: Library::new(device, "shapes", Shape::ALL.into_iter().map(Shape::mesh)),
             instances: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("entities"),
                 size: (CAPACITY * size_of::<Block>()) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            sorted: Vec::with_capacity(CAPACITY),
         }
     }
 
     /// Puts the blocks of this frame into the buffer.
-    pub fn upload(&self, queue: &wgpu::Queue, shapes: &Shapes) -> Counts {
-        let mut end = 0;
-        let mut write = |blocks: &[Block]| {
-            // `Shapes` never collects more, but too many must not become a crash.
-            let count = blocks.len().min(CAPACITY - end);
-            let offset = (end * size_of::<Block>()) as u64;
-            queue.write_buffer(
-                &self.instances,
-                offset,
-                bytemuck::cast_slice(&blocks[..count]),
-            );
-            end += count;
-            end as u32
+    pub fn upload(&mut self, queue: &wgpu::Queue, shapes: &Shapes) -> Counts {
+        self.sorted.clear();
+        let counts = Counts {
+            casters: sort(&shapes.casters, &mut self.sorted),
+            marks: sort(&shapes.marks, &mut self.sorted),
+            clear: sort(&shapes.clear, &mut self.sorted),
         };
-        Counts {
-            casters: write(&shapes.casters),
-            solid: write(&shapes.marks),
-            all: write(&shapes.clear),
-        }
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.sorted));
+        counts
     }
 
     /// Expects a pass from [`super::shadow::ShadowMaps::begin`]. Returns the triangles drawn.
     pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, counts: Counts) -> u32 {
-        self.draw_range(pass, &self.shadow, 0..counts.casters)
+        self.draw_groups(pass, &self.shadow, &[counts.casters])
     }
 
     /// Expects the globals bind group to be set, like the next one.
     pub fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, counts: Counts) -> u32 {
-        self.draw_range(pass, &self.solid, 0..counts.solid)
+        self.draw_groups(pass, &self.solid, &[counts.marks, counts.casters])
     }
 
     /// Draw this last.
     pub fn draw_clear(&self, pass: &mut wgpu::RenderPass<'_>, counts: Counts) -> u32 {
-        self.draw_range(pass, &self.clear, counts.solid..counts.all)
+        self.draw_groups(pass, &self.clear, &[counts.clear])
     }
 
-    fn draw_range(
+    fn draw_groups(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: &wgpu::RenderPipeline,
-        blocks: std::ops::Range<u32>,
+        groups: &[[u32; SHAPES + 1]],
     ) -> u32 {
-        if blocks.is_empty() {
+        if groups.iter().all(|starts| starts[0] == starts[SHAPES]) {
             return 0;
         }
         pass.set_pipeline(pipeline);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..CUBE_VERTICES, blocks.clone());
-        blocks.len() as u32 * CUBE_VERTICES / 3
+        self.library.bind(pass);
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        let mut triangles = 0;
+        for starts in groups {
+            for (shape, part) in self.library.parts.iter().enumerate() {
+                triangles += part.draw(pass, starts[shape]..starts[shape + 1]);
+            }
+        }
+        triangles
     }
+}
+
+/// Appends `blocks` by shape, as far as they fit. Returns where each shape starts.
+fn sort(blocks: &[Block], sorted: &mut Vec<Block>) -> [u32; SHAPES + 1] {
+    let first = sorted.len();
+    // `Shapes` never collects more, but too many must not become a crash.
+    let blocks = &blocks[..blocks.len().min(CAPACITY - first)];
+    let mut starts = [first as u32; SHAPES + 1];
+    for block in blocks {
+        for start in &mut starts[block.shape() + 1..] {
+            *start += 1;
+        }
+    }
+    sorted.extend_from_slice(blocks);
+    let mut next = starts;
+    for block in blocks {
+        let slot = &mut next[block.shape()];
+        sorted[*slot as usize] = *block;
+        *slot += 1;
+    }
+    starts
 }
 
 #[cfg(test)]
@@ -174,5 +200,26 @@ mod tests {
         assert_eq!(offsets, fields);
         assert_eq!(offset_of!(Block, glow), 12);
         assert_eq!(offset_of!(Block, alpha), 28);
+    }
+
+    #[test]
+    fn blocks_are_sorted_by_shape_and_none_is_lost() {
+        let shapes = [3, 0, 8, 0, 3, 5].map(|shape| {
+            let mut block: Block = bytemuck::Zeroable::zeroed();
+            block.alpha = shape as f32;
+            block.set_shape(Shape::ALL[shape]);
+            block
+        });
+        let mut sorted = vec![shapes[0]];
+        let starts = sort(&shapes, &mut sorted);
+        assert_eq!((starts[0], starts[SHAPES], sorted.len()), (1, 7, 7));
+        for shape in 0..SHAPES {
+            for block in &sorted[starts[shape] as usize..starts[shape + 1] as usize] {
+                assert_eq!(block.alpha, shape as f32);
+            }
+        }
+        let many = vec![shapes[0]; CAPACITY + 5];
+        sort(&many, &mut sorted);
+        assert_eq!(sorted.len(), CAPACITY);
     }
 }

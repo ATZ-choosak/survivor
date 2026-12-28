@@ -1,35 +1,97 @@
-//! The end of a run: repairing the complete ship, holding it, and leaving.
+//! Work on the ship, and the end of a run: holding it, and leaving.
 
 use glam::Vec3Swizzles;
 
 use crate::{
     config,
-    model::{GameEvent, GameState, Rejection, RunState},
+    model::{GameEvent, GameState, Rejection, RunState, ShipUpgrade, Shipyard},
 };
 
-/// Repairs the complete ship, or starts the countdown if it is whole.
-pub fn prepare(state: &mut GameState, events: &mut Vec<GameEvent>) {
-    let ship = &mut state.shipyard;
-    if !ship.is_complete() {
-        return;
-    }
-    if ship.hp < config::SHIP_MAX_HP {
-        if state.player.inventory.pay(config::SHIP_REPAIR_COST) {
-            ship.hp = (ship.hp + config::SHIP_REPAIR).min(config::SHIP_MAX_HP);
-            events.push(GameEvent::ShipRepaired);
-        } else {
-            events.push(GameEvent::CommandRejected(Rejection::NotEnoughResources));
+/// What the next piece of work on the ship is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShipWork {
+    InstallParts,
+    Repair,
+    BuildSlipway,
+    Depart,
+}
+
+impl GameState {
+    /// What interacting with the ship does now. `None` if parts are missing or it is leaving.
+    pub fn ship_work(&self) -> Option<ShipWork> {
+        let ship = &self.shipyard;
+        if ship.slipway && !self.player.inventory.ship_parts.is_empty() {
+            return Some(ShipWork::InstallParts);
         }
-        return;
+        if ship.hp < config::SHIP_MAX_HP {
+            return Some(ShipWork::Repair);
+        }
+        if !ship.slipway {
+            return Some(ShipWork::BuildSlipway);
+        }
+        match self.run {
+            RunState::Surviving if ship.is_complete() => Some(ShipWork::Depart),
+            RunState::Surviving
+            | RunState::Departing { .. }
+            | RunState::Escaped
+            | RunState::Dead => None,
+        }
     }
-    match state.run {
-        RunState::Surviving => {
+}
+
+/// How long the countdown of this ship takes.
+pub fn duration(ship: &Shipyard) -> u32 {
+    if ship.upgrades.contains(&ShipUpgrade::Windlass) {
+        config::WINDLASS_DEPARTURE_TICKS
+    } else {
+        config::DEPARTURE_TICKS
+    }
+}
+
+pub fn work_on_ship(state: &mut GameState, events: &mut Vec<GameEvent>) {
+    let Some(work) = state.ship_work() else {
+        return;
+    };
+    let ship = &mut state.shipyard;
+    let inventory = &mut state.player.inventory;
+    let paid = match work {
+        ShipWork::InstallParts => {
+            while let Some(part) = inventory.ship_parts.pop_first() {
+                ship.installed.insert(part);
+                events.push(GameEvent::ShipPartInstalled(part));
+            }
+            true
+        }
+        ShipWork::Repair => {
+            let paid = inventory.pay(config::SHIP_REPAIR_COST);
+            if paid {
+                ship.hp = (ship.hp + config::SHIP_REPAIR).min(config::SHIP_MAX_HP);
+                events.push(GameEvent::ShipRepaired);
+            }
+            paid
+        }
+        ShipWork::BuildSlipway => {
+            let paid = inventory.pay(config::SLIPWAY_COST);
+            if paid {
+                ship.slipway = true;
+                events.push(GameEvent::SlipwayBuilt);
+            }
+            paid
+        }
+        ShipWork::Depart => {
             state.run = RunState::Departing {
-                ticks_left: config::DEPARTURE_TICKS,
+                ticks_left: duration(ship),
             };
             events.push(GameEvent::DepartureStarted);
+            true
         }
-        RunState::Departing { .. } | RunState::Escaped | RunState::Dead => {}
+    };
+    // The last part is what everybody waited for.
+    if work == ShipWork::InstallParts && state.ship_work() == Some(ShipWork::Depart) {
+        work_on_ship(state, events);
+    }
+    if !paid {
+        events.push(GameEvent::CommandRejected(Rejection::NotEnoughResources));
     }
 }
 

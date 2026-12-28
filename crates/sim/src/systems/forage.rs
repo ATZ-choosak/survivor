@@ -12,7 +12,10 @@ use crate::{
 
 pub fn step(state: &mut GameState, ground: &impl Ground) {
     match state.day_night.phase {
-        DayPhase::Day if state.day_night.elapsed_ticks == 0 => state.scatter_resources(ground),
+        DayPhase::Day if state.day_night.elapsed_ticks == 0 => {
+            state.scatter_resources(ground);
+            state.regrow_nodes();
+        }
         DayPhase::Day | DayPhase::Night => {}
     }
 }
@@ -21,6 +24,7 @@ impl GameState {
     /// Brings the resources around the ship to their usual numbers. Happens every morning by
     /// itself; call it once for a new game.
     pub fn scatter_resources(&mut self, ground: &impl Ground) {
+        self.grow_nodes(ground);
         for (kind, count, amount) in config::FORAGE {
             let is_kind = |loot: Loot| matches!(loot, Loot::Resource { kind: k, .. } if k == kind);
             let present = self.pickups.iter().filter(|p| is_kind(p.loot)).count();

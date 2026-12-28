@@ -9,7 +9,7 @@ use glam::Vec3;
 use sim::{BossKind, Zone};
 use worldgen::{Heightmap, SEA_LEVEL, WorldConfig};
 
-use crate::render::TerrainMesh;
+use crate::{meadow::Meadow, render::TerrainMesh};
 
 pub struct World {
     pub map: Heightmap,
@@ -80,6 +80,7 @@ impl Sites {
 pub struct Generated {
     pub world: World,
     pub mesh: TerrainMesh,
+    pub meadow: Meadow,
 }
 
 impl Generated {
@@ -94,15 +95,20 @@ impl Generated {
         let generated = start.elapsed().as_millis();
         let sites = Sites::find(&map);
         let placed = start.elapsed().as_millis();
-        let mesh = TerrainMesh::build(&map);
+        let (mesh, meadow) = thread::scope(|scope| {
+            let meadow = scope.spawn(|| Meadow::grow(&map, sites.ship));
+            let mesh = TerrainMesh::build(&map);
+            (mesh, meadow.join().expect("plants do not panic"))
+        });
         log::info!(
-            "island {seed}: terrain {generated} ms, sites {} ms, mesh {} ms",
+            "island {seed}: terrain {generated} ms, sites {} ms, mesh and plants {} ms",
             placed - generated,
             start.elapsed().as_millis() - placed,
         );
         Ok(Self {
             world: World { map, sites },
             mesh,
+            meadow,
         })
     }
 }

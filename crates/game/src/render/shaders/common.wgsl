@@ -24,10 +24,17 @@ struct Globals {
     shadow_from_world: array<mat4x4<f32>, 3>,
     // xyz: metres per texel of each cascade, w: distance at which shadows end.
     shadow_size: vec4<f32>,
-    // Number of cascades in use, waves on the water, 1 for the full water, torches in use.
+    // Number of cascades in use, waves on the water, 1 for the full water, share of the sky
+    // that clouds cover.
     quality: vec4<f32>,
+    // Lamps and shades in use, reach of small plants in metres, 1 for detailed surfaces.
+    lamps_used: vec4<f32>,
     // World position in xyz, brightness in w.
-    torches: array<vec4<f32>, 8>,
+    lamps: array<vec4<f32>, 8>,
+    // Linear RGB, and the distance that the light reaches.
+    lamp_colors: array<vec4<f32>, 8>,
+    // Creatures that stand in the light of the lamps: middle and radius.
+    shades: array<vec4<f32>, 12>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -122,26 +129,89 @@ fn light_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     return 1.0;
 }
 
-const TORCH_REACH = 11.0;
-const TORCH_COLOR = vec3<f32>(1.0, 0.45, 0.14);
-
-fn torch_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    var sum = 0.0;
-    for (var i = 0; i < i32(globals.quality.w); i++) {
-        let offset = globals.torches[i].xyz - world;
-        let distance2 = dot(offset, offset);
-        // Fades to nothing at its reach instead of ending there.
-        let window = max(1.0 - distance2 / (TORCH_REACH * TORCH_REACH), 0.0);
-        let facing = max(dot(normal, offset) / sqrt(distance2), 0.0) * 0.8 + 0.2;
-        sum += globals.torches[i].w * facing * window * window * 3.0 / (distance2 + 1.5);
+// Share of the light that gets from a lamp past the creatures around it.
+fn lamp_visibility(world: vec3<f32>, to_lamp: vec3<f32>) -> f32 {
+    // Creatures are twice as tall as they are wide, which this makes round.
+    let squeeze = vec3<f32>(1.0, 0.5, 1.0);
+    let ray = to_lamp * squeeze;
+    let length2 = dot(ray, ray);
+    var visible = 1.0;
+    for (var i = 0; i < i32(globals.lamps_used.y); i++) {
+        let shade = globals.shades[i];
+        let offset = (shade.xyz - world) * squeeze;
+        // Nobody stands in their own light.
+        if dot(offset, offset) < shade.w * shade.w * 2.2 {
+            continue;
+        }
+        let along = dot(offset, ray) / length2;
+        if along > 0.0 && along < 0.97 {
+            let miss = distance(offset, ray * along);
+            // Softer the further the shadow falls.
+            visible *= smoothstep(shade.w * 0.55, shade.w * (1.0 + 0.5 * along), miss);
+        }
     }
-    return TORCH_COLOR * sum;
+    return visible;
+}
+
+fn lamp_light(world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < i32(globals.lamps_used.x); i++) {
+        let offset = globals.lamps[i].xyz - world;
+        let distance2 = dot(offset, offset);
+        let reach = globals.lamp_colors[i].w;
+        // Fades to nothing at its reach instead of ending there.
+        let window = max(1.0 - distance2 / (reach * reach), 0.0);
+        if window <= 0.0 {
+            continue;
+        }
+        let facing = max(dot(normal, offset) / sqrt(distance2 + 0.01), 0.0) * 0.85 + 0.15;
+        let strength = globals.lamps[i].w * facing * window * window * 3.6 / (distance2 * 0.55 + 1.5);
+        sum += globals.lamp_colors[i].rgb * (strength * lamp_visibility(world, offset));
+    }
+    return sum;
+}
+
+// Whole numbers, because neighbours must get exactly the same value for the corner they share.
+// With floats the compiler may round `(cell + 1) * k` differently, which leaves seams.
+fn scramble(seed: u32) -> u32 {
+    let v = seed * 747796405u + 2891336453u;
+    let w = ((v >> ((v >> 28u) + 4u)) ^ v) * 277803737u;
+    return (w >> 22u) ^ w;
 }
 
 fn hash(p: vec2<f32>) -> vec3<f32> {
-    var v = fract(vec3<f32>(p.xyx) * vec3<f32>(0.1031, 0.1030, 0.0973));
-    v += dot(v, v.yxz + 33.33);
-    return fract((v.xxy + v.yzz) * v.zyx);
+    let cell = vec2<u32>(vec2<i32>(floor(p)));
+    let bits = scramble((cell.x * 73856093u) ^ (cell.y * 19349663u));
+    return vec3<f32>(vec3<u32>(bits, bits >> 10u, bits >> 20u) & vec3<u32>(1023u)) / 1023.0;
+}
+
+fn value_noise(p: vec2<f32>) -> f32 {
+    let cell = floor(p);
+    let f = p - cell;
+    let s = f * f * (3.0 - 2.0 * f);
+    let low = mix(hash(cell).x, hash(cell + vec2<f32>(1.0, 0.0)).x, s.x);
+    let high = mix(hash(cell + vec2<f32>(0.0, 1.0)).x, hash(cell + 1.0).x, s.x);
+    return mix(low, high, s.y);
+}
+
+fn hash3(p: vec3<f32>) -> f32 {
+    let cell = vec3<u32>(vec3<i32>(floor(p)));
+    let bits = scramble((cell.x * 73856093u) ^ (cell.y * 19349663u) ^ (cell.z * 83492791u));
+    return f32(bits >> 8u) / 16777215.0;
+}
+
+fn noise3(p: vec3<f32>) -> f32 {
+    let cell = floor(p);
+    let f = p - cell;
+    let s = f * f * (3.0 - 2.0 * f);
+    let e = vec2<f32>(0.0, 1.0);
+    let near = mix(
+        mix(hash3(cell), hash3(cell + e.yxx), s.x),
+        mix(hash3(cell + e.xyx), hash3(cell + e.yyx), s.x), s.y);
+    let far = mix(
+        mix(hash3(cell + e.xxy), hash3(cell + e.yxy), s.x),
+        mix(hash3(cell + e.xyy), hash3(cell + e.yyy), s.x), s.y);
+    return mix(near, far, s.z);
 }
 
 // Adds noise of one step of the 8-bit target, which turns bands in smooth gradients into grain

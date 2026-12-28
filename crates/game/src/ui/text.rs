@@ -2,9 +2,11 @@
 
 use std::{env, fs, path::PathBuf, sync::Arc};
 
+use crate::settings::{PlantQuality, SurfaceQuality};
 use egui::{FontData, FontDefinitions, FontFamily};
 use sim::{
-    BossKind, BuildingKind, DayPhase, GameEvent, Loot, Rejection, ResourceKind, ShipPart, ToolKind,
+    BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Loot, NodeKind, Operation, Recipe,
+    Rejection, ResourceKind, ShipPart, ShipUpgrade, ShipWork, Station, SupplyKind, ToolKind,
     ToolTier, Zone,
 };
 
@@ -60,6 +62,17 @@ impl Lang {
             ResourceKind::Stone => self.pick("หิน", "Stone"),
             ResourceKind::Fiber => self.pick("เส้นใย", "Fiber"),
             ResourceKind::Scrap => self.pick("เศษเหล็ก", "Scrap"),
+            ResourceKind::Rope => self.pick("เชือก", "Rope"),
+            ResourceKind::Canvas => self.pick("ผ้าใบ", "Canvas"),
+            ResourceKind::Resin => self.pick("ยางไม้", "Resin"),
+            ResourceKind::Coconut => self.pick("มะพร้าว", "Coconut"),
+            ResourceKind::Bone => self.pick("กระดูก", "Bone"),
+            ResourceKind::VenomGland => self.pick("ต่อมพิษ", "Venom gland"),
+            ResourceKind::PhosphorGland => self.pick("ต่อมเรืองแสง", "Phosphor gland"),
+            ResourceKind::Plank => self.pick("ไม้กระดาน", "Plank"),
+            ResourceKind::Iron => self.pick("เหล็กแท่ง", "Iron"),
+            ResourceKind::Nails => self.pick("ตะปู", "Nails"),
+            ResourceKind::Pulley => self.pick("รอก", "Pulley"),
         }
     }
 
@@ -67,7 +80,21 @@ impl Lang {
         match kind {
             BuildingKind::Fence => self.pick("รั้ว", "Fence"),
             BuildingKind::SpikeTrap => self.pick("กับดักหนาม", "Spike trap"),
-            BuildingKind::Torch => self.pick("คบไฟ", "Torch"),
+            BuildingKind::Torch => self.pick("เสาคบไฟ", "Standing torch"),
+            BuildingKind::Campfire => self.pick("กองไฟ", "Campfire"),
+            BuildingKind::Bench => self.pick("โต๊ะช่างต่อเรือ", "Shipwright bench"),
+            BuildingKind::Forge => self.pick("เตาหลอมเศษเหล็ก", "Scrap forge"),
+            BuildingKind::CartographyTable => self.pick("โต๊ะแผนที่", "Cartography table"),
+            BuildingKind::ThornFence => self.pick("รั้วเสี้ยม", "Spiked barricade"),
+            BuildingKind::Tripwire => self.pick("ลวดสะดุดเสี้ยน", "Splinter tripwire"),
+            BuildingKind::SteelTrap => self.pick("กับดักเหล็ก", "Iron trap"),
+            BuildingKind::PitchMoat => self.pick("คูน้ำมันดิน", "Pitch moat"),
+            BuildingKind::NoiseAlarm => self.pick("กระป๋องเตือนภัย", "Noise alarm"),
+            BuildingKind::Bait => self.pick("เหยื่อล่อ", "Lure"),
+            BuildingKind::Tent => self.pick("เต็นท์ผ้าใบ", "Canvas tent"),
+            BuildingKind::Hammock => self.pick("เปลพักฟื้น", "Hammock"),
+            BuildingKind::Generator => self.pick("เครื่องปั่นไฟ", "Generator"),
+            BuildingKind::Spotlight => self.pick("ไฟส่อง", "Spotlight"),
         }
     }
 
@@ -77,6 +104,9 @@ impl Lang {
             ToolKind::Pickaxe => self.pick("อีเต้อ", "Pickaxe"),
             ToolKind::Spear => self.pick("หอก", "Spear"),
             ToolKind::Hammer => self.pick("ค้อน", "Hammer"),
+            ToolKind::Crossbow => self.pick("หน้าไม้", "Crossbow"),
+            ToolKind::Torch => self.pick("คบเพลิง", "Torch"),
+            ToolKind::PhosphorTorch => self.pick("คบเรืองแสง", "Phosphor torch"),
         }
     }
 
@@ -113,17 +143,181 @@ impl Lang {
         }
     }
 
-    pub fn phase(self, phase: DayPhase) -> &'static str {
-        match phase {
-            DayPhase::Day => self.pick("กลางวัน", "Day"),
-            DayPhase::Night => self.pick("กลางคืน", "Night"),
-        }
-    }
-
     pub fn loot(self, loot: Loot) -> String {
         match loot {
             Loot::Resource { kind, amount } => format!("{} ×{amount}", self.resource(kind)),
             Loot::ShipPart(part) => self.part(part).to_string(),
+        }
+    }
+
+    pub fn plants(self, plants: PlantQuality) -> &'static str {
+        match plants {
+            PlantQuality::Few => self.pick("น้อย", "Few"),
+            PlantQuality::Some => self.pick("กลาง", "Some"),
+            PlantQuality::Many => self.pick("มาก", "Many"),
+            PlantQuality::Lush => self.pick("หนาแน่น", "Lush"),
+        }
+    }
+
+    pub fn surfaces(self, surfaces: SurfaceQuality) -> &'static str {
+        match surfaces {
+            SurfaceQuality::Plain => self.pick("เรียบ", "Plain"),
+            SurfaceQuality::Detailed => self.pick("ละเอียด", "Detailed"),
+        }
+    }
+
+    pub fn station(self, station: Station) -> &'static str {
+        match station {
+            Station::Campfire => self.pick("กองไฟ (T1)", "Campfire (T1)"),
+            Station::Bench => self.pick("โต๊ะช่างเรือ (T2)", "Shipwright (T2)"),
+            Station::Forge => self.pick("เตาหลอม (T3)", "Forge (T3)"),
+            Station::Slipway => self.pick("นั่งร้านเรือ (T4)", "Slipway (T4)"),
+            Station::CartographyTable => self.pick("โต๊ะแผนที่", "Cartography"),
+        }
+    }
+
+    pub fn supply(self, kind: SupplyKind) -> &'static str {
+        match kind {
+            SupplyKind::Meal => self.pick("มะพร้าวเผา", "Roasted coconut"),
+            SupplyKind::Bandage => self.pick("ผ้าพันแผล", "Bandage"),
+            SupplyKind::Bolt => self.pick("ลูกดอก", "Bolt"),
+            SupplyKind::VenomBolt => self.pick("ลูกดอกอาบพิษ", "Venom bolt"),
+        }
+    }
+
+    pub fn gear(self, gear: Gear) -> &'static str {
+        match gear {
+            Gear::Compass => self.pick("เข็มทิศ", "Compass"),
+            Gear::Chart => self.pick("แผนที่พยากรณ์", "Storm chart"),
+            Gear::WaterBag => self.pick("ถุงน้ำใบใหญ่", "Large waterskin"),
+            Gear::WarmCoat => self.pick("เสื้อคลุมกันหนาว", "Warm coat"),
+        }
+    }
+
+    pub fn recipe(self, recipe: Recipe) -> String {
+        match recipe {
+            Recipe::Tool(tool, tier) => self.tiered(tool, tier),
+            Recipe::Material(kind) => self.resource(kind).to_string(),
+            Recipe::Supply(kind) => self.supply(kind).to_string(),
+            Recipe::Gear(gear) => self.gear(gear).to_string(),
+            Recipe::Upgrade(upgrade) => match upgrade {
+                ShipUpgrade::Plating => self.pick("เกราะเหล็กตัวเรือ", "Iron plating"),
+                ShipUpgrade::Windlass => self.pick("กว้านเรือ", "Windlass"),
+            }
+            .to_string(),
+        }
+    }
+
+    /// The name of a tool with its tier, where there is more than one.
+    pub fn tiered(self, tool: ToolKind, tier: ToolTier) -> String {
+        match self {
+            _ if tool.is_light() || tool == ToolKind::Crossbow => self.tool(tool).to_string(),
+            Self::Thai => format!("{}{}", self.tool(tool), self.tier(tier)),
+            Self::English => format!("{} {}", self.tier(tier), self.tool(tool)),
+        }
+    }
+
+    /// What something is good for.
+    pub fn purpose(self, recipe: Recipe) -> &'static str {
+        match recipe {
+            Recipe::Tool(tool, _) => match tool {
+                ToolKind::Axe => self.pick("ตัดต้นไม้และรื้อซากเรือ", "Fells trees and strips wrecks"),
+                ToolKind::Pickaxe => self.pick("ทุบหินและรื้อซากเรือ", "Breaks rocks and strips wrecks"),
+                ToolKind::Spear => self.pick("อาวุธหลัก", "The main weapon"),
+                ToolKind::Hammer => self.pick("ซ่อมสิ่งก่อสร้าง", "Repairs buildings"),
+                ToolKind::Crossbow => self.pick("ยิงได้ไกล ใช้ลูกดอก", "Shoots bolts from afar"),
+                ToolKind::Torch => self.pick(
+                    "ถือมือซ้าย ให้แสงและความอุ่น",
+                    "Light and warmth in the left hand",
+                ),
+                ToolKind::PhosphorTorch => self.pick(
+                    "แสงเย็นทำให้อสูรเดินช้าลง",
+                    "Its cold light slows creatures down",
+                ),
+            },
+            Recipe::Material(_) => self.pick("วัสดุสำหรับทำของชิ้นอื่น", "Used to make other things"),
+            Recipe::Supply(kind) => match kind {
+                SupplyKind::Meal => self.pick("กินแล้วฟื้นเลือด 20", "Restores 20 health"),
+                SupplyKind::Bandage => self.pick("พันแล้วฟื้นเลือด 40", "Restores 40 health"),
+                SupplyKind::Bolt => self.pick("ลูกดอกของหน้าไม้", "For the crossbow"),
+                SupplyKind::VenomBolt => {
+                    self.pick("ทำพิษต่อเนื่องและทำให้ช้าลง", "Poisons and slows whoever it hits")
+                }
+            },
+            Recipe::Gear(gear) => match gear {
+                Gear::Compass => self.pick("บอกระยะทางไปทุกพื้นที่", "Tells the distance to every zone"),
+                Gear::Chart => self.pick(
+                    "พยากรณ์พายุ และชี้วัสดุใกล้ตัว",
+                    "Forecasts storms and marks resources",
+                ),
+                Gear::WaterBag => {
+                    self.pick("ความอึดฟื้นเร็วขึ้นครึ่งหนึ่ง", "Stamina returns half again as fast")
+                }
+                Gear::WarmCoat => self.pick("ไม่หนาวตอนกลางคืน", "Keeps out the cold of the night"),
+            },
+            Recipe::Upgrade(upgrade) => match upgrade {
+                ShipUpgrade::Plating => {
+                    self.pick("เรือเสียหายน้อยลง 40%", "The hull takes 40% less damage")
+                }
+                ShipUpgrade::Windlass => self.pick(
+                    "เตรียมออกเรือเร็วขึ้น 1 นาที",
+                    "The ship is ready a minute sooner",
+                ),
+            },
+        }
+    }
+
+    pub fn operation(self, kind: BuildingKind, operation: Operation) -> String {
+        let what = match operation {
+            Operation::Arm => self.pick("ตั้งกับดักใหม่", "Arm"),
+            Operation::Ignite => self.pick("จุดไฟ", "Ignite"),
+            Operation::Fill => self.pick("เติมเชื้อเพลิง", "Refuel"),
+        };
+        match self {
+            Self::Thai => format!("{what} · {}", self.building(kind)),
+            Self::English => format!("{what} the {}", self.building(kind).to_lowercase()),
+        }
+    }
+
+    pub fn ship_work(self, work: ShipWork) -> &'static str {
+        match work {
+            ShipWork::InstallParts => self.pick("ติดตั้งชิ้นส่วนเรือ", "Install the ship part"),
+            ShipWork::Repair => self.pick("ซ่อมลำเรือ", "Repair boat hull"),
+            ShipWork::BuildSlipway => self.pick("สร้างนั่งร้านต่อเรือ", "Build the slipway"),
+            ShipWork::Depart => self.pick("ออกเรือ", "Set off"),
+        }
+    }
+
+    pub fn goal(self, goal: Goal) -> String {
+        let make = self.pick("ทำ", "Make: ");
+        match goal {
+            Goal::Build(kind) => {
+                format!("{}{}", self.pick("สร้าง", "Build: "), self.building(kind))
+            }
+            Goal::Rekindle => self.pick("จุดกองไฟอีกครั้ง", "Rekindle the campfire").into(),
+            Goal::Craft(recipe) => format!("{make}{}", self.recipe(recipe)),
+            Goal::RepairShip => self
+                .pick("ซ่อมลำเรือที่ชายหาด", "Repair the boat on the beach")
+                .into(),
+            Goal::BuildSlipway => self.ship_work(ShipWork::BuildSlipway).into(),
+            Goal::InstallParts => self.ship_work(ShipWork::InstallParts).into(),
+            Goal::Defeat(kind) => match self {
+                Self::Thai => format!("ล้ม{}เพื่อเอาชิ้นส่วนเรือ", self.boss(kind)),
+                Self::English => format!("Defeat the {} for its ship part", self.boss(kind)),
+            },
+            Goal::Depart => self.pick("ออกเรือหนีจากเกาะ", "Set sail").into(),
+            Goal::HoldOut => self
+                .pick("ป้องกันเรือจนกว่าจะพร้อม", "Defend the ship until it is ready")
+                .into(),
+        }
+    }
+
+    pub fn node(self, kind: NodeKind) -> &'static str {
+        match kind {
+            NodeKind::Palm => self.pick("ต้นมะพร้าว", "Palm"),
+            NodeKind::Tree => self.pick("ต้นไม้", "Tree"),
+            NodeKind::Rock => self.pick("ก้อนหิน", "Rock"),
+            NodeKind::Wreck => self.pick("ซากเรือ", "Wreck"),
         }
     }
 
@@ -136,13 +330,77 @@ impl Lang {
             Rejection::NotAnUpgrade => self.pick("มีชิ้นที่ดีเท่ากันอยู่แล้ว", "You already have one as good"),
             Rejection::NeedsHammer => self.pick("ต้องมีค้อนก่อน", "You need a hammer"),
             Rejection::NothingToRepair => self.pick("ไม่มีอะไรต้องซ่อม", "Nothing to repair"),
+            Rejection::NeedsStation(station) => match station {
+                Station::Campfire => {
+                    self.pick("ต้องอยู่ใกล้กองไฟที่ติดอยู่", "Needs a burning campfire close by")
+                }
+                Station::Bench => {
+                    self.pick("ต้องอยู่ใกล้โต๊ะช่างต่อเรือ", "Needs a shipwright bench close by")
+                }
+                Station::Forge => self.pick("ต้องอยู่ใกล้เตาหลอม", "Needs a scrap forge close by"),
+                Station::Slipway => self.pick("ต้องอยู่ที่นั่งร้านข้างเรือ", "Needs the slipway at the ship"),
+                Station::CartographyTable => {
+                    self.pick("ต้องอยู่ใกล้โต๊ะแผนที่", "Needs a cartography table close by")
+                }
+            },
+            Rejection::NeedsPart(part) => match part {
+                ShipPart::Rudder => self.pick("ต้องติดตั้งหางเสือก่อน", "Install the rudder first"),
+                ShipPart::Sail => self.pick("ต้องติดตั้งใบเรือก่อน", "Install the sail first"),
+                ShipPart::Engine => self.pick("ต้องติดตั้งเครื่องยนต์ก่อน", "Install the engine first"),
+            },
+            Rejection::NeedsSlipway => self.pick("ต้องสร้างนั่งร้านก่อน", "Build the slipway first"),
+            Rejection::NoAmmunition => self.pick("ไม่มีลูกดอก", "No bolts left"),
+            Rejection::NothingToDo => self.pick("ไม่มีอะไรต้องทำ", "Nothing to do"),
+            Rejection::NotUsable => self.pick("ใช้ตอนนี้ไม่ได้", "Cannot be used now"),
         }
     }
 
     /// A short message, or `None` for events that show in other ways.
     pub fn event(self, event: &GameEvent) -> Option<String> {
         Some(match *event {
-            GameEvent::Damaged { .. } | GameEvent::BuildingPlaced { .. } => return None,
+            GameEvent::Damaged { .. }
+            | GameEvent::BuildingPlaced { .. }
+            | GameEvent::NodeStruck { .. }
+            | GameEvent::Harvested(_) => return None,
+            GameEvent::Crafted(recipe) => match self {
+                Self::Thai => format!("ทำ{}แล้ว", self.recipe(recipe)),
+                Self::English => format!("Made: {}", self.recipe(recipe)),
+            },
+            GameEvent::ToolMended(tool) => match self {
+                Self::Thai => format!("ซ่อม{}จนเหมือนใหม่", self.tool(tool)),
+                Self::English => format!("{} is as good as new", self.tool(tool)),
+            },
+            GameEvent::ToolBroke(tool) if tool.is_light() => match self {
+                Self::Thai => format!("{}มอดหมดแล้ว", self.tool(tool)),
+                Self::English => format!("The {} burnt out", self.tool(tool).to_lowercase()),
+            },
+            GameEvent::ToolBroke(tool) => match self {
+                Self::Thai => format!("{}บิ่นจนใช้แทบไม่ได้ ซ่อมที่โต๊ะงาน", self.tool(tool)),
+                Self::English => format!("{} is worn out. Mend it at a station", self.tool(tool)),
+            },
+            GameEvent::SupplyUsed(kind) => match self {
+                Self::Thai => format!("ใช้{}แล้ว", self.supply(kind)),
+                Self::English => format!("Used: {}", self.supply(kind)),
+            },
+            GameEvent::BuildingTended { kind, .. } => match self {
+                Self::Thai => format!("{}พร้อมใช้แล้ว", self.building(kind)),
+                Self::English => format!("{} is ready", self.building(kind)),
+            },
+            GameEvent::TrapSprung { kind, .. } => match self {
+                Self::Thai => format!("{}ทำงานแล้ว!", self.building(kind)),
+                Self::English => format!("{} went off!", self.building(kind)),
+            },
+            GameEvent::AlarmRaised { .. } => self
+                .pick(
+                    "เสียงกระป๋องดัง! มีบางอย่างเข้ามา",
+                    "The cans rattle! Something is coming",
+                )
+                .into(),
+            GameEvent::StormStarted => self
+                .pick("ฝนกรดมาแล้ว หาที่กำบัง!", "Acid rain! Find shelter")
+                .into(),
+            GameEvent::StormEnded => self.pick("ฝนกรดหยุดแล้ว", "The acid rain has passed").into(),
+            GameEvent::SlipwayBuilt => self.pick("นั่งร้านต่อเรือเสร็จแล้ว", "The slipway stands").into(),
             // The death and escape screens tell these.
             GameEvent::PlayerDied | GameEvent::Escaped => return None,
             GameEvent::LootPickedUp(loot) => format!("+ {}", self.loot(loot)),
@@ -160,8 +418,8 @@ impl Lang {
                 )
                 .into(),
             GameEvent::ToolCrafted { tool, tier } => match self {
-                Self::Thai => format!("ได้{}{}แล้ว", self.tool(tool), self.tier(tier)),
-                Self::English => format!("Crafted: {} {}", self.tier(tier), self.tool(tool)),
+                Self::Thai => format!("ได้{}แล้ว", self.tiered(tool, tier)),
+                Self::English => format!("Crafted: {}", self.tiered(tool, tier)),
             },
             GameEvent::BuildingRepaired { .. } => self.pick("ซ่อมแล้ว", "Repaired").into(),
             GameEvent::CommandRejected(reason) => self.rejection(reason).into(),

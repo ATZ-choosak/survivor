@@ -39,6 +39,8 @@ fn new_game() -> GameState {
 /// At the ship with every part but the last installed, and the last in hand.
 fn nearly_done() -> GameState {
     let mut state = new_game();
+    state.shipyard.slipway = true;
+    state.shipyard.hp = SHIP_MAX_HP;
     state.shipyard.installed.insert(ShipPart::Rudder);
     state.shipyard.installed.insert(ShipPart::Sail);
     state.player.inventory.ship_parts.insert(ShipPart::Engine);
@@ -137,9 +139,8 @@ fn a_wrecked_ship_ends_the_countdown_until_it_is_repaired() {
     let poor = GameEvent::CommandRejected(Rejection::NotEnoughResources);
     assert_eq!(events, [poor]);
     let blows = (SHIP_MAX_HP / SHIP_REPAIR) as u32;
-    let wood = blows * SHIP_REPAIR_COST[0].1;
-    let resources = &mut state.player.inventory.resources;
-    resources.insert(ResourceKind::Wood, wood);
+    let cost = SHIP_REPAIR_COST.iter().map(|&(kind, n)| (kind, blows * n));
+    state.player.inventory.resources.extend(cost);
     let events = run_on(&mut state, INTERACT, &MEADOW, blows);
     assert_eq!(events, vec![GameEvent::ShipRepaired; blows as usize]);
     let events = run_on(&mut state, INTERACT, &MEADOW, 1);
@@ -172,8 +173,8 @@ fn a_ship_lost_on_the_last_tick_does_not_leave_and_can_be_repaired_under_attack(
     run_on(&mut state, INTERACT, &MEADOW, 1);
     state.player.position = SHIP;
     state.shipyard.hp = 100.0;
-    let wood = (ResourceKind::Wood, 5);
-    state.player.inventory.resources.extend([wood]);
+    let cost = SHIP_REPAIR_COST.iter().copied();
+    state.player.inventory.resources.extend(cost);
     let events = run_on(&mut state, INTERACT, &MEADOW, 1);
     assert_eq!(events, [GameEvent::ShipRepaired]);
     assert!(matches!(state.run, RunState::Departing { .. }));
@@ -189,6 +190,8 @@ fn a_ship_lost_on_the_last_tick_does_not_leave_and_can_be_repaired_under_attack(
         hp: 1.0,
         target: EnemyTarget::Ship,
         attack_cooldown_ticks: 0,
+        venom_ticks: 0,
+        held_ticks: 0,
     });
     let events = run_on(&mut state, IDLE, &MEADOW, 1);
     assert_eq!(events.last(), Some(&GameEvent::DepartureFailed));
@@ -213,6 +216,8 @@ fn a_crawler_on_its_way_to_the_ship_turns_on_a_player_close_by() {
             hp: 1.0,
             target: EnemyTarget::Ship,
             attack_cooldown_ticks: 0,
+            venom_ticks: 0,
+            held_ticks: 0,
         });
         run_on(&mut state, IDLE, &MEADOW, 1);
         assert_eq!(state.enemies[0].target, target);
@@ -357,6 +362,8 @@ fn survivor(state: &GameState) -> PlayerInput {
     };
     let walk_to = |goal: Vec3| PlayerInput {
         movement: Vec2::Y,
+        // Over its own camp.
+        jump: state.player.velocity.length() < 1.0,
         ..towards(goal)
     };
     let closest = |a: &&Enemy, b: &&Enemy| {
@@ -396,20 +403,15 @@ fn survivor(state: &GameState) -> PlayerInput {
     let nearest_enemy = (state.enemies.iter())
         .filter(|enemy| enemy.position.distance(at) < 12.0)
         .min_by(closest);
-    if let Some(enemy) = nearest_enemy {
-        return strike(enemy);
-    }
-    let inventory = &state.player.inventory;
-    let spear = PlayerCommand::Craft {
-        tool: ToolKind::Spear,
-        tier: ToolTier::Metal,
+    let hold = |tool| {
+        let owned = state.player.inventory.tools.contains_key(&tool);
+        let ready = state.player.action == PlayerAction::Free;
+        (owned && ready && state.player.weapon() != Some(tool)).then_some(PlayerCommand::Hold(tool))
     };
-    if !inventory.tools.contains_key(&ToolKind::Spear)
-        && inventory.can_afford(ToolTier::Metal.cost())
-    {
+    if let Some(enemy) = nearest_enemy {
         return PlayerInput {
-            command: Some(spear),
-            ..IDLE
+            command: hold(ToolKind::Spear),
+            ..strike(enemy)
         };
     }
     let duelling = |boss: &&Boss| {
@@ -419,7 +421,10 @@ fn survivor(state: &GameState) -> PlayerInput {
     let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
     if let Some(boss) = state.bosses.iter().find(duelling) {
         return if dry(boss) {
-            duel(state, boss.kind)
+            PlayerInput {
+                command: hold(ToolKind::Spear),
+                ..duel(state, boss.kind)
+            }
         } else {
             PlayerInput {
                 sprint: true,
@@ -427,26 +432,17 @@ fn survivor(state: &GameState) -> PlayerInput {
             }
         };
     }
-    let is_part = |pickup: &&Pickup| matches!(pickup.loot, Loot::ShipPart(_));
-    // Enough for the spear and to repair the ship from a wreck.
-    let is_needed = |pickup: &&Pickup| match pickup.loot {
+    let goal = state.goal();
+    let shortage = state.shortage(goal);
+    let wanted = |pickup: &&Pickup| match pickup.loot {
         Loot::ShipPart(_) => true,
         Loot::Resource { kind, .. } => {
-            let owned = inventory.resources.get(&kind).copied().unwrap_or(0);
-            match kind {
-                ResourceKind::Wood => owned < 25,
-                ResourceKind::Fiber | ResourceKind::Scrap => {
-                    owned < 12 && !inventory.tools.contains_key(&ToolKind::Spear)
-                }
-                ResourceKind::Stone => false,
-            }
+            shortage.contains_key(&kind) || pickup.position.distance(at) < PICKUP_RANGE
         }
     };
-    let nearest_pickup = (state.pickups.iter()).filter(is_needed).min_by(|a, b| {
-        let key = |p: &&Pickup| (!is_part(p), p.position.distance(at));
-        let ((a_part, a_far), (b_part, b_far)) = (key(a), key(b));
-        a_part.cmp(&b_part).then(a_far.total_cmp(&b_far))
-    });
+    let nearest_pickup = (state.pickups.iter())
+        .filter(wanted)
+        .min_by(|a, b| a.position.distance(at).total_cmp(&b.position.distance(at)));
     if let Some(pickup) = nearest_pickup {
         return if pickup.position.distance(at) < PICKUP_RANGE - 0.5 {
             INTERACT
@@ -454,12 +450,79 @@ fn survivor(state: &GameState) -> PlayerInput {
             walk_to(pickup.position)
         };
     }
-    if !inventory.ship_parts.is_empty() || state.shipyard.is_complete() {
-        return if at.distance(SHIP) < SHIP_RANGE - 1.0 {
-            INTERACT
-        } else {
-            walk_to(SHIP)
+    let yields = |node: &&Node| {
+        let useful = |c: &(ResourceKind, u32)| shortage.contains_key(&c.0);
+        node.stands() && node.kind.yields().iter().any(useful)
+    };
+    let nearest_node = (state.nodes.iter())
+        .filter(yields)
+        .min_by(|a, b| a.position.distance(at).total_cmp(&b.position.distance(at)));
+    if let Some(node) = nearest_node {
+        let close = node.position.distance(at) < node.kind.radius() + HARVEST_REACH - 0.4;
+        return PlayerInput {
+            attack: close,
+            movement: if close { Vec2::ZERO } else { Vec2::Y },
+            command: hold(ToolKind::Axe),
+            ..towards(node.position)
         };
+    }
+    let command = |command| PlayerInput {
+        command: Some(command),
+        ..IDLE
+    };
+    // Builds and crafts at one place beside the ship.
+    let mut camp = SHIP + Vec3::new(-9.0, 0.0, 0.0);
+    if let Goal::Craft(recipe) = goal {
+        let station = recipe.spec().map(|spec| spec.station);
+        let bench = (state.buildings.iter()).find(|b| b.kind.station() == station);
+        camp = bench.map_or(camp, |b| b.cell.centre().extend(0.0).xzy());
+    }
+    let ready = shortage.is_empty();
+    match goal {
+        Goal::Build(_) | Goal::Craft(_) | Goal::Rekindle
+            if ready && at.xz().distance(camp.xz()) > 3.2 =>
+        {
+            return walk_to(camp);
+        }
+        Goal::Build(kind) if ready => {
+            let here = GridCell::containing(at.x, at.z);
+            let around = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, -1)];
+            let cell = (around.into_iter())
+                .map(|(x, z)| GridCell {
+                    x: here.x + x,
+                    z: here.z + z,
+                })
+                .find(|cell| !state.buildings.iter().any(|b| b.cell == *cell))
+                .unwrap();
+            return command(PlayerCommand::Build {
+                kind,
+                cell,
+                rotation: 0,
+            });
+        }
+        Goal::Rekindle if ready => {
+            let fire = (state.buildings.iter())
+                .find(|b| b.kind == BuildingKind::Campfire)
+                .unwrap();
+            return command(PlayerCommand::Tend(fire.id));
+        }
+        Goal::Craft(recipe) if ready => return command(PlayerCommand::Craft(recipe)),
+        Goal::RepairShip | Goal::BuildSlipway | Goal::InstallParts | Goal::Depart if ready => {
+            return if at.distance(SHIP) < SHIP_RANGE - 1.0 {
+                INTERACT
+            } else {
+                walk_to(SHIP)
+            };
+        }
+        Goal::Build(_)
+        | Goal::Craft(_)
+        | Goal::Rekindle
+        | Goal::RepairShip
+        | Goal::BuildSlipway
+        | Goal::InstallParts
+        | Goal::Depart
+        | Goal::HoldOut => return IDLE,
+        Goal::Defeat(_) => {}
     }
     let clock = &state.day_night;
     let early = clock.phase == DayPhase::Day && clock.progress() < 0.75;
@@ -480,7 +543,7 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
     });
     state.scatter_resources(&ground);
     // So late that the run has to last through a night.
-    state.start_at(DayPhase::Day, DAY_TICKS / 10 * 9);
+    state.start_at(DayPhase::Day, DAY_TICKS / 2);
     let mut events = Vec::new();
     let limit = 30 * (DAY_TICKS + NIGHT_TICKS);
     let mut ticks = 0;

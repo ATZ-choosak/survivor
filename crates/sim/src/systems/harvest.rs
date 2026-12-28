@@ -1,0 +1,141 @@
+//! Trees, rocks and wrecks: where they stand, and what comes of striking them.
+
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
+
+use super::{Ground, combat, movement::slope, random};
+use crate::{
+    config,
+    model::{GameEvent, GameState, Loot, Node, NodeKind},
+};
+
+/// Places tried over the whole map; those in the sea, on cliffs or in clearings stay empty.
+const ATTEMPTS: u32 = 6000;
+/// Half the side of the square that they are spread over.
+const REACH: f32 = 500.0;
+const SPACING: f32 = 2.6;
+/// Kept free around the ship, the start and the home of every boss.
+const CLEARING: f32 = 10.0;
+
+impl GameState {
+    /// Grows the forest of a game that has none yet. It depends on the seed of the world alone.
+    pub fn grow_nodes(&mut self, ground: &impl Ground) {
+        if !self.nodes.is_empty() {
+            return;
+        }
+        let mut rng = ChaCha8Rng::seed_from_u64(u64::from(self.world_seed) ^ 0x6E6F_6465);
+        let ship = self.shipyard.position.xz();
+        let mut free = vec![ship, self.player.position.xz()];
+        free.extend(self.bosses.iter().map(|boss| boss.home.xz()));
+        // Buckets as wide as the spacing, so that a tree is only compared with its neighbours.
+        let side = (2.0 * REACH / SPACING) as usize + 1;
+        let mut taken = vec![None::<Vec2>; side * side];
+        for attempt in 0..ATTEMPTS {
+            // The first ones lie close to the ship, where salvage is needed first.
+            let salvage = attempt < 40;
+            let spread = if salvage { 70.0 } else { REACH };
+            let middle = if salvage { ship } else { Vec2::ZERO };
+            let offset = Vec2::new(random(&mut rng), random(&mut rng)) * 2.0 - 1.0;
+            let at = middle + offset * spread;
+            let choice = random(&mut rng);
+            if at.abs().max_element() >= REACH - SPACING {
+                continue;
+            }
+            let place = Vec3::new(at.x, ground.height_at(at.x, at.y), at.y);
+            let steep = slope(ground, place).length();
+            let Some(kind) = kind_at(place, steep, choice, salvage) else {
+                continue;
+            };
+            let cell = ((at + REACH) / SPACING).as_usizevec2();
+            let crowded = (cell.y.saturating_sub(1)..=(cell.y + 1).min(side - 1))
+                .flat_map(|z| {
+                    (cell.x.saturating_sub(1)..=(cell.x + 1).min(side - 1)).map(move |x| (x, z))
+                })
+                .filter_map(|(x, z)| taken[z * side + x])
+                .any(|other| other.distance(at) < SPACING);
+            let built = (self.buildings.iter()).any(|b| b.cell.distance(at) < kind.radius());
+            if crowded || built || free.iter().any(|middle| middle.distance(at) < CLEARING) {
+                continue;
+            }
+            taken[cell.y * side + cell.x] = Some(at);
+            self.nodes.push(Node {
+                kind,
+                position: place,
+                hp: kind.max_hp(),
+                back_on_day: 0,
+            });
+        }
+    }
+
+    /// Brings back what was felled long enough ago, unless something stands there now.
+    pub(super) fn regrow_nodes(&mut self) {
+        let day = self.day_night.day;
+        let player = self.player.position.xz();
+        for node in &mut self.nodes {
+            let at = node.position.xz();
+            let free = player.distance(at) > node.kind.radius() + 1.0
+                && !(self.buildings.iter()).any(|b| b.cell.distance(at) < node.kind.radius());
+            if node.hp <= 0.0 && node.back_on_day <= day && free {
+                node.hp = node.kind.max_hp();
+            }
+        }
+    }
+
+    /// The nearest standing node that a swing towards `facing` would hit.
+    pub fn node_ahead(&self, facing: Vec2) -> Option<usize> {
+        let at = self.player.position;
+        (self.nodes.iter().enumerate())
+            .filter(|(_, node)| node.stands())
+            .filter(|(_, node)| {
+                let reach = config::HARVEST_REACH + node.kind.radius();
+                combat::in_arc(at, facing, node.position, reach)
+            })
+            .map(|(index, node)| (index, node.position.distance_squared(at)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    }
+}
+
+/// What grows at a place, if anything. Forests and clearings follow slow waves over the island.
+fn kind_at(place: Vec3, steep: f32, choice: f32, salvage: bool) -> Option<NodeKind> {
+    let Vec3 { x, y, z } = place;
+    if y < config::TIDE_AMPLITUDE + 0.1 || steep > 0.8 {
+        return None;
+    }
+    if salvage {
+        return (y < 7.0 && steep < 0.4).then_some(NodeKind::Wreck);
+    }
+    let thicket =
+        (x * 0.023 + 1.3).sin() * (z * 0.019 - 0.7).cos() + 0.5 * (x * 0.05 + z * 0.04).sin();
+    if choice < 0.10 {
+        return Some(NodeKind::Rock);
+    }
+    let dense = thicket > -0.35;
+    let sparse = choice > 0.85;
+    if !(dense || sparse) || y > 70.0 {
+        return None;
+    }
+    // Palms along the shore, broad trees behind them, and a mixed belt between.
+    let palms = 1.0 - ((y - 3.0) / 6.0).clamp(0.0, 0.92);
+    Some(if (choice * 7.0).fract() < palms {
+        NodeKind::Palm
+    } else {
+        NodeKind::Tree
+    })
+}
+
+pub fn strike(state: &mut GameState, index: usize, damage: f32, events: &mut Vec<GameEvent>) {
+    let node = &mut state.nodes[index];
+    node.hp = (node.hp - damage).max(0.0);
+    events.push(GameEvent::NodeStruck { index });
+    if node.hp > 0.0 {
+        return;
+    }
+    node.back_on_day = state.day_night.day + config::REGROW_DAYS;
+    let kind = node.kind;
+    events.push(GameEvent::Harvested(kind));
+    for &(kind, amount) in kind.yields() {
+        state.player.inventory.add(kind, amount);
+        events.push(GameEvent::LootPickedUp(Loot::Resource { kind, amount }));
+    }
+}

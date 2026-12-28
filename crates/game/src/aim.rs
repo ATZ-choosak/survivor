@@ -5,8 +5,9 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Building, BuildingKind, GameState, GridCell, Loot, RunState,
-    config::{self, BUILD_RANGE, BUILDING_CELL},
+    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Loot, Operation, RunState,
+    ShipWork, Station, ToolKind,
+    config::{self, BUILD_RANGE, BUILDING_CELL, Cost},
 };
 use worldgen::Heightmap;
 
@@ -41,9 +42,12 @@ pub fn cell(camera: &Camera, map: &Heightmap) -> GridCell {
 /// Height of a building as far as aiming at it is concerned.
 fn height(kind: BuildingKind) -> f32 {
     match kind {
-        BuildingKind::Fence => 1.2,
-        BuildingKind::SpikeTrap => 0.5,
-        BuildingKind::Torch => 1.7,
+        BuildingKind::Fence | BuildingKind::ThornFence => 1.6,
+        BuildingKind::SpikeTrap | BuildingKind::SteelTrap | BuildingKind::PitchMoat => 0.4,
+        BuildingKind::Torch | BuildingKind::Spotlight | BuildingKind::Bait => 1.8,
+        BuildingKind::Campfire | BuildingKind::Tripwire | BuildingKind::NoiseAlarm => 0.8,
+        BuildingKind::Bench | BuildingKind::CartographyTable | BuildingKind::Hammock => 1.1,
+        BuildingKind::Forge | BuildingKind::Tent | BuildingKind::Generator => 1.8,
     }
 }
 
@@ -80,15 +84,59 @@ fn ray_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     (enter <= leave).then_some(enter)
 }
 
-/// What the interact key would do right now.
+/// What the use key would do right now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Action {
+    /// Handed to the simulation as it is.
+    Interact(Interaction),
+    /// A blow with the hammer.
+    Repair(EntityId, BuildingKind),
+    Tend(EntityId, BuildingKind, Operation, Cost),
+    Open(Station),
+}
+
+/// What interacting does in the simulation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Interaction {
     PickUp(Loot),
-    InstallParts,
-    RepairShip,
-    Depart,
+    Ship(ShipWork),
     /// At the ship, but nothing can be done.
     PartsMissing,
+}
+
+/// Things to pick up go first, then the building under the crosshair, then the ship.
+pub fn action(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<Action> {
+    let near = interaction(state);
+    if let Some(found @ Interaction::PickUp(_)) = near {
+        return Some(Action::Interact(found));
+    }
+    let at = state.player.position.xz();
+    let aimed = building(camera, &state.buildings, map)
+        .filter(|building| building.cell.centre().distance(at) <= BUILD_RANGE);
+    if let Some(building) = aimed {
+        let Building { id, kind, .. } = *building;
+        let operation =
+            (building.operation()).map(|(operation, cost)| Action::Tend(id, kind, operation, cost));
+        // What does not work is seen to before what is only damaged. H always repairs.
+        let urgent = match building.condition {
+            Condition::Spent => true,
+            Condition::Ready | Condition::Active { .. } => kind == BuildingKind::PitchMoat,
+        };
+        if urgent && operation.is_some() {
+            return operation;
+        }
+        let has_hammer = (state.player.inventory.tools).contains_key(&ToolKind::Hammer);
+        if building.hp < kind.spec().max_hp && has_hammer {
+            return Some(Action::Repair(id, kind));
+        }
+        if operation.is_some() {
+            return operation;
+        }
+        if let Some(station) = kind.station() {
+            return Some(Action::Open(station));
+        }
+    }
+    near.map(Action::Interact)
 }
 
 /// The same order as in `sim`: pickups first, then the ship.
@@ -103,22 +151,13 @@ pub fn interaction(state: &GameState) -> Option<Interaction> {
     if let Some((loot, _)) = nearest {
         return Some(Interaction::PickUp(loot));
     }
-    let ship = &state.shipyard;
-    if ship.position.distance(feet) > config::SHIP_RANGE {
+    if state.shipyard.position.distance(feet) > config::SHIP_RANGE {
         return None;
     }
-    if !state.player.inventory.ship_parts.is_empty() {
-        return Some(Interaction::InstallParts);
-    }
-    if !ship.is_complete() {
-        return Some(Interaction::PartsMissing);
-    }
-    if ship.hp < config::SHIP_MAX_HP {
-        return Some(Interaction::RepairShip);
-    }
-    match state.run {
-        RunState::Surviving => Some(Interaction::Depart),
-        RunState::Departing { .. } | RunState::Escaped | RunState::Dead => None,
+    match (state.ship_work(), state.run) {
+        (Some(work), _) => Some(Interaction::Ship(work)),
+        (None, RunState::Surviving) => Some(Interaction::PartsMissing),
+        (None, RunState::Departing { .. } | RunState::Escaped | RunState::Dead) => None,
     }
 }
 
@@ -126,7 +165,7 @@ pub fn interaction(state: &GameState) -> Option<Interaction> {
 mod tests {
     use super::*;
     use crate::{collision::Terrain, world::Generated};
-    use sim::{GameEvent, PlayerInput, ShipPart};
+    use sim::{Condition, GameEvent, PlayerInput, ResourceKind, ShipPart};
     use std::sync::LazyLock;
 
     static WORLD: LazyLock<crate::world::World> =
@@ -170,6 +209,7 @@ mod tests {
                 cell: GridCell { x, z: near.z },
                 rotation: 0,
                 hp: 50.0,
+                condition: Condition::Ready,
             })
             .collect();
         let eye = feet + Vec3::Y * 1.65;
@@ -196,17 +236,24 @@ mod tests {
             state.step(&input, &Terrain(map), &mut events);
             events
         };
+        let ship = |work| Some(Interaction::Ship(work));
         let mut state = state();
         state.player.position = state.shipyard.position + Vec3::X * 2.0;
-        assert_eq!(interaction(&state), Some(Interaction::PartsMissing));
-        assert!(press(&state).is_empty());
-
+        for kind in ResourceKind::ALL {
+            state.player.inventory.resources.insert(kind, 99);
+        }
         state.player.inventory.ship_parts.insert(ShipPart::Sail);
-        assert_eq!(interaction(&state), Some(Interaction::InstallParts));
-        assert_eq!(
-            press(&state)[0],
-            GameEvent::ShipPartInstalled(ShipPart::Sail)
-        );
+        assert_eq!(interaction(&state), ship(ShipWork::Repair));
+        assert_eq!(press(&state), [GameEvent::ShipRepaired]);
+
+        state.shipyard.hp = config::SHIP_MAX_HP;
+        assert_eq!(interaction(&state), ship(ShipWork::BuildSlipway));
+        assert_eq!(press(&state), [GameEvent::SlipwayBuilt]);
+
+        state.shipyard.slipway = true;
+        assert_eq!(interaction(&state), ship(ShipWork::InstallParts));
+        let installed = GameEvent::ShipPartInstalled(ShipPart::Sail);
+        assert_eq!(press(&state), [installed]);
 
         let loot = Loot::ShipPart(ShipPart::Engine);
         state.spawn_pickup(loot, state.player.position);
@@ -215,13 +262,51 @@ mod tests {
 
         state.pickups.clear();
         state.player.inventory.ship_parts.clear();
+        assert_eq!(interaction(&state), Some(Interaction::PartsMissing));
+        assert!(press(&state).is_empty());
         state.shipyard.installed.extend(ShipPart::ALL);
-        assert_eq!(interaction(&state), Some(Interaction::Depart));
+        assert_eq!(interaction(&state), ship(ShipWork::Depart));
         assert_eq!(press(&state)[0], GameEvent::DepartureStarted);
 
-        state.shipyard.hp -= 1.0;
-        assert_eq!(interaction(&state), Some(Interaction::RepairShip));
         state.player.position.x += 20.0;
         assert_eq!(interaction(&state), None);
+    }
+
+    #[test]
+    fn the_use_key_repairs_tends_and_opens_what_is_aimed_at() {
+        let map = &WORLD.map;
+        let mut state = state();
+        let feet = WORLD.sites.spawn;
+        state.player.position = feet;
+        let cell = GridCell::containing(feet.x + 3.0, feet.z);
+        let centre = cell.centre();
+        let target = Vec3::new(centre.x, map.height_at(centre.x, centre.y) + 0.3, centre.y);
+        let eye = feet + Vec3::Y * 1.65;
+        let pitch = (target - eye).normalize().y.asin();
+        let camera = Camera::new(eye, Camera::facing(eye, target).yaw, pitch);
+        let id = EntityId(0);
+        let kind = BuildingKind::Campfire;
+        state.buildings.push(Building {
+            id,
+            kind,
+            cell,
+            rotation: 0,
+            hp: 10.0,
+            condition: Condition::Spent,
+        });
+        let tend = matches!(action(&camera, &state, map), Some(Action::Tend(..)));
+        assert!(tend, "without a hammer there is no repair");
+        let hammer = (ToolKind::Hammer, sim::ToolTier::Wood);
+        state.player.inventory.tools.extend([hammer]);
+        let tend = matches!(action(&camera, &state, map), Some(Action::Tend(..)));
+        assert!(tend, "lighting a fire comes before mending it");
+        state.buildings[0].condition = Condition::Active {
+            ticks_left: kind.active_ticks(),
+        };
+        let repair = Some(Action::Repair(id, kind));
+        assert_eq!(action(&camera, &state, map), repair);
+        state.buildings[0].hp = kind.spec().max_hp;
+        let open = Some(Action::Open(Station::Campfire));
+        assert_eq!(action(&camera, &state, map), open);
     }
 }

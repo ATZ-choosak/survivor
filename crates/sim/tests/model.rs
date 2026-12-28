@@ -75,6 +75,7 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
         cell: GridCell { x: -3, z: 4 },
         rotation: 1,
         hp: 42.5,
+        condition: Condition::Ready,
     });
     let id = state.allocate_id();
     state.enemies.push(Enemy {
@@ -84,6 +85,8 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
         hp: 1.0,
         target: EnemyTarget::Building(EntityId(0)),
         attack_cooldown_ticks: 3,
+        venom_ticks: 0,
+        held_ticks: 0,
     });
     let id = state.allocate_id();
     state.pickups.push(Pickup {

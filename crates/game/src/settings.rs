@@ -108,6 +108,32 @@ impl WaterQuality {
     pub const ALL: [Self; 2] = [Self::Simple, Self::Full];
 }
 
+/// How many small plants there are, and how far away trees keep their detail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlantQuality {
+    Few,
+    Some,
+    Many,
+    Lush,
+}
+
+impl PlantQuality {
+    pub const ALL: [Self; 4] = [Self::Few, Self::Some, Self::Many, Self::Lush];
+}
+
+/// Whether wood, stone, sand and the like have a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfaceQuality {
+    Plain,
+    Detailed,
+}
+
+impl SurfaceQuality {
+    pub const ALL: [Self; 2] = [Self::Plain, Self::Detailed];
+}
+
 /// Everything that trades looks for speed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -117,6 +143,8 @@ pub struct Quality {
     pub shadows: ShadowQuality,
     pub terrain: TerrainDetail,
     pub water: WaterQuality,
+    pub plants: PlantQuality,
+    pub surfaces: SurfaceQuality,
 }
 
 impl Quality {
@@ -129,18 +157,24 @@ impl Quality {
                 shadows: ShadowQuality::Off,
                 terrain: TerrainDetail::Near,
                 water: WaterQuality::Simple,
+                plants: PlantQuality::Few,
+                surfaces: SurfaceQuality::Plain,
             },
             Level::Medium => Self {
                 render_scale: 85,
                 shadows: ShadowQuality::Medium,
                 terrain: TerrainDetail::Medium,
                 water: WaterQuality::Simple,
+                plants: PlantQuality::Some,
+                surfaces: SurfaceQuality::Detailed,
             },
             Level::High => Self {
                 render_scale: 100,
                 shadows: ShadowQuality::High,
                 terrain: TerrainDetail::Far,
                 water: WaterQuality::Full,
+                plants: PlantQuality::Many,
+                surfaces: SurfaceQuality::Detailed,
             },
             Level::Ultra => Self {
                 // More pixels than the window has smooth the edges.
@@ -148,6 +182,8 @@ impl Quality {
                 shadows: ShadowQuality::Ultra,
                 terrain: TerrainDetail::VeryFar,
                 water: WaterQuality::Full,
+                plants: PlantQuality::Lush,
+                surfaces: SurfaceQuality::Detailed,
             },
         }
     }

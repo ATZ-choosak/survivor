@@ -4,8 +4,8 @@ use crate::{
     model::{GameEvent, GameState, Loot},
 };
 
-/// Takes the nearest pickup in reach; with none in reach, works on the ship: installs carried
-/// parts, then repairs it or sets off.
+/// Takes the nearest pickup in reach; with none in reach, works on the ship. See
+/// [`departure::work_on_ship`].
 pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let feet = state.player.position;
     let nearest = state
@@ -21,8 +21,7 @@ pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
         let loot = state.pickups.remove(index).loot;
         match loot {
             Loot::Resource { kind, amount } => {
-                let owned = inventory.resources.entry(kind).or_default();
-                *owned = owned.saturating_add(amount);
+                inventory.add(kind, amount);
             }
             Loot::ShipPart(part) => {
                 inventory.ship_parts.insert(part);
@@ -30,10 +29,6 @@ pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
         }
         events.push(GameEvent::LootPickedUp(loot));
     } else if state.shipyard.position.distance(feet) <= config::SHIP_RANGE {
-        while let Some(part) = inventory.ship_parts.pop_first() {
-            state.shipyard.installed.insert(part);
-            events.push(GameEvent::ShipPartInstalled(part));
-        }
-        departure::prepare(state, events);
+        departure::work_on_ship(state, events);
     }
 }

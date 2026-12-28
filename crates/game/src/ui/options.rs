@@ -5,7 +5,10 @@ use egui::{RichText, Slider};
 use super::{Command, FAINT, Lang, Model, centered, title, wide_button};
 use crate::{
     screens::Action,
-    settings::{Level, Preset, Quality, Settings, ShadowQuality, TerrainDetail, WaterQuality},
+    settings::{
+        Level, PlantQuality, Preset, Quality, Settings, ShadowQuality, SurfaceQuality,
+        TerrainDetail, WaterQuality,
+    },
 };
 
 impl Lang {
@@ -128,6 +131,8 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
         shadows,
         terrain,
         water,
+        plants,
+        surfaces,
     } = &mut quality;
     row(
         ui,
@@ -150,6 +155,20 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
     row(ui, lang.pick("น้ำทะเล", "Water"), |ui| {
         choices(ui, water, WaterQuality::ALL, |w| lang.water(w));
     });
+    row(
+        ui,
+        lang.pick("พืชและต้นไม้", "Plants and trees"),
+        |ui| {
+            choices(ui, plants, PlantQuality::ALL, |p| lang.plants(p));
+        },
+    );
+    row(
+        ui,
+        lang.pick("ลายพื้นผิว", "Surfaces"),
+        |ui| {
+            choices(ui, surfaces, SurfaceQuality::ALL, |s| lang.surfaces(s));
+        },
+    );
     if quality != shown {
         settings.customize(quality);
     }

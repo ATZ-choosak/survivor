@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Loot, ShipPart, ToolKind, ToolTier,
+    BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Loot, NodeKind, Recipe, ShipPart,
+    Station, SupplyKind, ToolKind, ToolTier,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,17 @@ pub enum Rejection {
     /// Repairing takes a hammer.
     NeedsHammer,
     NothingToRepair,
+    /// This station has to be close, and burning if it is a fire.
+    NeedsStation(Station),
+    /// This part has to be installed on the ship first.
+    NeedsPart(ShipPart),
+    /// The scaffold around the ship comes first.
+    NeedsSlipway,
+    NoAmmunition,
+    /// Nothing there to arm, light or fill up.
+    NothingToDo,
+    /// It would have no effect, or there is none left.
+    NotUsable,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -53,9 +65,34 @@ pub enum GameEvent {
         id: EntityId,
         kind: BuildingKind,
     },
+    /// Anything but a tool.
+    Crafted(Recipe),
+    ToolMended(ToolKind),
+    /// Its last bit of edge is gone.
+    ToolBroke(ToolKind),
+    SupplyUsed(SupplyKind),
     BuildingRepaired {
         id: EntityId,
     },
+    /// A trap was armed again, or a fire lit or fuelled.
+    BuildingTended {
+        id: EntityId,
+        kind: BuildingKind,
+    },
+    TrapSprung {
+        id: EntityId,
+        kind: BuildingKind,
+    },
+    AlarmRaised {
+        id: EntityId,
+    },
+    NodeStruck {
+        index: usize,
+    },
+    Harvested(NodeKind),
+    StormStarted,
+    StormEnded,
+    SlipwayBuilt,
     CommandRejected(Rejection),
     EnemyDefeated {
         id: EntityId,

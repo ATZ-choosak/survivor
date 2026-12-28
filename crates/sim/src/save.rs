@@ -8,7 +8,7 @@ use glam::Vec3;
 
 use crate::{
     config,
-    model::{Boss, BossState, GameState, PlayerAction, RunState},
+    model::{Boss, BossState, Condition, GameState, PlayerAction, RunState, Weather},
 };
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
@@ -144,11 +144,19 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         RunState::Departing { ticks_left } => ticks_left <= config::DEPARTURE_TICKS,
         RunState::Surviving | RunState::Escaped | RunState::Dead => true,
     };
+    let weather_fits = match state.weather {
+        Weather::Clear { ticks_left } => {
+            ticks_left <= config::FIRST_STORM_TICKS.max(config::CLEAR_MAX_TICKS)
+        }
+        Weather::AcidRain { ticks_left } => ticks_left <= config::STORM_TICKS,
+    };
+    let inventory = &player.inventory;
     let hp_fits = |hp: f32, max: f32| hp > 0.0 && hp <= max;
     let positions = [player.position, player.velocity, state.shipyard.position]
         .into_iter()
         .chain(state.pickups.iter().map(|p| p.position))
         .chain(state.enemies.iter().map(|e| e.position))
+        .chain(state.nodes.iter().map(|n| n.position))
         .chain(state.bosses.iter().flat_map(|b| [b.position, b.home]));
 
     let checks = [
@@ -182,6 +190,38 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         (
             (state.enemies.iter()).all(|e| e.attack_cooldown_ticks <= e.kind.attack_ticks()),
             "enemy cooldown",
+        ),
+        (
+            (state.enemies.iter()).all(|e| {
+                e.venom_ticks <= config::VENOM_TICKS && e.held_ticks <= config::STEEL_TRAP_TICKS
+            }),
+            "enemy ailment",
+        ),
+        (
+            (state.buildings.iter()).all(|b| match b.condition {
+                Condition::Active { ticks_left } => ticks_left <= b.kind.active_ticks(),
+                Condition::Ready | Condition::Spent => true,
+            }),
+            "building condition",
+        ),
+        (
+            (state.nodes.iter())
+                .all(|n| (0.0..=n.kind.max_hp()).contains(&n.hp) && n.back_on_day <= MAX_COUNT),
+            "node",
+        ),
+        (weather_fits, "weather"),
+        (
+            player.light.is_none_or(|tool| tool.is_light())
+                && player.held.is_none_or(|tool| !tool.is_light()),
+            "tool in hand",
+        ),
+        (
+            (inventory
+                .resources
+                .values()
+                .chain(inventory.supplies.values()))
+            .all(|&amount| amount <= MAX_COUNT),
+            "inventory",
         ),
         (state.bosses.iter().all(boss_fits), "boss"),
         (run_fits, "departure"),

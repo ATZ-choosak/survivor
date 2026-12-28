@@ -38,6 +38,91 @@ pub enum BuildingKind {
     Fence,
     SpikeTrap,
     Torch,
+    Campfire,
+    Bench,
+    Forge,
+    CartographyTable,
+    /// A stronger fence that hurts whoever bites it.
+    ThornFence,
+    /// Bursts into splinters around the first enemy that touches the wire.
+    Tripwire,
+    /// Holds one enemy.
+    SteelTrap,
+    /// Slows enemies down, and burns once it is lit.
+    PitchMoat,
+    /// Cans on a string that rattle when something comes close.
+    NoiseAlarm,
+    /// Draws enemies away.
+    Bait,
+    /// Keeps the acid rain off.
+    Tent,
+    /// Resting beside it heals.
+    Hammock,
+    Generator,
+    /// Slows enemies in its light, near a running generator.
+    Spotlight,
+}
+
+impl BuildingKind {
+    /// In the order of the build menu.
+    pub const ALL: [Self; 17] = [
+        Self::Campfire,
+        Self::Bench,
+        Self::Forge,
+        Self::Fence,
+        Self::ThornFence,
+        Self::SpikeTrap,
+        Self::Tripwire,
+        Self::SteelTrap,
+        Self::PitchMoat,
+        Self::NoiseAlarm,
+        Self::Bait,
+        Self::Torch,
+        Self::CartographyTable,
+        Self::Tent,
+        Self::Hammock,
+        Self::Generator,
+        Self::Spotlight,
+    ];
+}
+
+/// What a building is doing. What each state means depends on the kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Condition {
+    /// Armed, full, or simply there.
+    #[default]
+    Ready,
+    /// Burning, running or ringing.
+    Active { ticks_left: u32 },
+    /// Sprung, burnt out or without fuel. Has to be seen to.
+    Spent,
+}
+
+/// Something to harvest with an axe or a pickaxe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum NodeKind {
+    Palm,
+    Tree,
+    Rock,
+    /// Part of a stranded ship.
+    Wreck,
+}
+
+/// A tree, rock or wreck. Its index in the state never changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub kind: NodeKind,
+    pub position: Vec3,
+    /// 0 while it is felled.
+    pub hp: f32,
+    /// The day on which a felled one is back.
+    pub back_on_day: u32,
+}
+
+impl Node {
+    pub fn stands(&self) -> bool {
+        self.hp > 0.0
+    }
 }
 
 /// Position on the building grid, in cells of [`crate::config::BUILDING_CELL`].
@@ -77,6 +162,8 @@ pub struct Building {
     /// Clockwise quarter turns, 0 to 3.
     pub rotation: u8,
     pub hp: f32,
+    #[serde(default)]
+    pub condition: Condition,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

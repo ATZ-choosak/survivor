@@ -10,11 +10,13 @@ use std::{
 };
 
 use glam::Vec3;
-use sim::{DayPhase, GameEvent, GameState};
+use sim::{DayPhase, GameEvent, GameState, PlayerCommand};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
-    event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, StartCause, WindowEvent},
+    event::{
+        DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, StartCause, WindowEvent,
+    },
     event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Fullscreen, Window, WindowId},
@@ -25,6 +27,7 @@ use crate::{
     auto_quality::{AutoQuality, FrameCost},
     camera::Camera,
     cli::{Options, StillScreen},
+    collision::Terrain,
     input::Click,
     pacing::{Pacer, effective_limit},
     render::{CAPTURE_SIZE, Renderer, Scene, Shown},
@@ -229,8 +232,12 @@ fn capture(
     renderer.set_quality(settings.quality(auto));
 
     let seed = options.seed.unwrap_or(DEFAULT_SEED);
-    let Generated { world, mesh } = Generated::new(seed)?;
-    renderer.set_island(&world.map, mesh)?;
+    let Generated {
+        world,
+        mesh,
+        meadow,
+    } = Generated::new(seed)?;
+    renderer.set_island(&world.map, mesh, meadow)?;
     let mut session = test_session(&world, options);
 
     let screen = match options.screen {
@@ -287,6 +294,7 @@ fn capture(
                     sites: &world.sites,
                     ghost: ghost.as_ref(),
                     aimed_building: aim::building(&camera, &session.state().buildings, &world.map),
+                    action: aim::action(&camera, session.state(), &world.map),
                     feed: &feed,
                 }),
                 frame_times: None,
@@ -299,6 +307,7 @@ fn capture(
         state: session.state(),
         seconds,
         shapes: &shapes,
+        struck: None,
     };
     let loading = matches!(screen, Some(Screen::Loading(_)));
     let stats = renderer.capture((!loading).then_some(scene), &overlay, path)?;
@@ -572,7 +581,12 @@ impl Running {
             return;
         };
         let session = match (self.start, &self.saved) {
-            (Start::Saved, Some(state)) => Session::resume(state.clone()),
+            (Start::Saved, Some(state)) => {
+                let mut state = state.clone();
+                // Saves from before there were trees get theirs now.
+                state.grow_nodes(&Terrain(&world.map));
+                Session::resume(state)
+            }
             (Start::Test, _) => test_session(world, &self.options),
             (Start::New | Start::Saved, _) => {
                 let mut session = Session::new(&world.map, &world.sites, None);
@@ -611,8 +625,12 @@ impl Running {
             return Ok(());
         };
         match loader.finish() {
-            Ok(Generated { world, mesh }) => {
-                self.renderer.set_island(&world.map, mesh)?;
+            Ok(Generated {
+                world,
+                mesh,
+                meadow,
+            }) => {
+                self.renderer.set_island(&world.map, mesh, meadow)?;
                 self.world = Some(world);
                 self.enter_world();
             }
@@ -638,7 +656,9 @@ impl Running {
             return;
         }
         let speed = self.options.demo.unwrap_or(1.0);
+        let crafting = session.is_crafting();
         session.advance(elapsed.mul_f32(speed), &world.map);
+        let opened = session.is_crafting() != crafting;
         self.feed.update(session.events(), elapsed.as_secs_f32());
         let (mut morning, mut died, mut escaped) = (false, false, false);
         for event in session.events() {
@@ -648,6 +668,9 @@ impl Running {
                 GameEvent::Escaped => escaped = true,
                 _ => {}
             }
+        }
+        if opened {
+            self.set_mouse_look(self.mouse_is_for_game());
         }
         if died {
             self.act(Action::Died);
@@ -726,6 +749,7 @@ impl Running {
                 state,
                 seconds,
                 shapes: &self.shapes,
+                struck: session.struck(),
             });
             view = Some(GameView {
                 session,
@@ -734,6 +758,11 @@ impl Running {
                 ghost: ghost.as_ref(),
                 aimed_building: if playing {
                     aim::building(&camera, &state.buildings, map)
+                } else {
+                    None
+                },
+                action: if playing {
+                    aim::action(&camera, state, map)
                 } else {
                     None
                 },
@@ -884,9 +913,16 @@ impl Running {
                     self.act(Action::ToMainMenu);
                 }
                 Command::Quit => go_on = false,
-                Command::Craft(tool, tier) => {
+                Command::Craft(recipe) => self.order(PlayerCommand::Craft(recipe)),
+                Command::Mend(tool) => self.order(PlayerCommand::Mend(tool)),
+                Command::ShowStation(station) => {
                     if let Some(session) = &mut self.session {
-                        session.craft(tool, tier);
+                        session.open_crafting(station);
+                    }
+                }
+                Command::Choose(recipe) => {
+                    if let Some(session) = &mut self.session {
+                        session.choose(recipe);
                     }
                 }
                 Command::CloseCrafting => self.close_crafting(),
@@ -894,6 +930,12 @@ impl Running {
         }
         self.commands = commands;
         go_on
+    }
+
+    fn order(&mut self, command: PlayerCommand) {
+        if let Some(session) = &mut self.session {
+            session.order(command);
+        }
     }
 
     fn close_crafting(&mut self) {
@@ -1014,6 +1056,17 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } if state.is_pressed() && for_game => running.click(),
+            WindowEvent::MouseWheel { delta, .. } if for_game => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(at) => at.y as f32 / 40.0,
+                };
+                if let Some(session) = &mut running.session
+                    && lines != 0.0
+                {
+                    session.scroll(if lines > 0.0 { -1 } else { 1 });
+                }
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {

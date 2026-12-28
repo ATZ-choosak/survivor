@@ -4,6 +4,7 @@ mod capture;
 mod entities;
 mod gpu;
 mod overlay;
+mod plants;
 mod shadow;
 mod sky;
 mod terrain;
@@ -20,7 +21,7 @@ use std::{
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use sim::GameState;
+use sim::{GameState, Weather};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, event_loop::OwnedDisplayHandle, window::Window};
 use worldgen::Heightmap;
@@ -28,13 +29,15 @@ use worldgen::Heightmap;
 use crate::{
     camera::{Camera, Frustum},
     lighting::Lighting,
-    settings::{Quality, WaterQuality},
-    shapes::{Shapes, TORCHES},
+    meadow::Meadow,
+    settings::{Quality, SurfaceQuality, WaterQuality},
+    shapes::{LAMPS, SHADES, Shapes},
 };
 use entities::Entities;
 use gpu::Gpu;
 use overlay::Overlay;
 pub use overlay::UiFrame;
+use plants::{MeadowBuffer, Plants};
 use shadow::{CASCADES, Caster, Due, Schedule, ShadowMaps};
 use sky::Sky;
 pub use terrain::TerrainMesh;
@@ -80,7 +83,10 @@ struct Globals {
     shadow_from_world: [[[f32; 4]; 4]; CASCADES],
     shadow_size: [f32; 4],
     quality: [f32; 4],
-    torches: [[f32; 4]; TORCHES],
+    lamps_used: [f32; 4],
+    lamps: [[f32; 4]; LAMPS],
+    lamp_colors: [[f32; 4]; LAMPS],
+    shades: [[f32; 4]; SHADES],
 }
 
 /// What one frame drew of the world.
@@ -114,6 +120,8 @@ pub struct Scene<'a> {
     /// Drives the animation of the water.
     pub seconds: f64,
     pub shapes: &'a Shapes,
+    /// The tree or rock that was struck last, and how many seconds ago.
+    pub struck: Option<(usize, f32)>,
 }
 
 /// A frame that was shown.
@@ -209,6 +217,7 @@ pub struct Renderer {
     water: Water,
     sky: Sky,
     entities: Entities,
+    plants: Plants,
     upscaler: Upscaler,
     overlay: Overlay,
     timer: Option<GpuTimer>,
@@ -219,6 +228,7 @@ pub struct Renderer {
 /// What belongs to one island.
 struct Island {
     terrain: Terrain,
+    meadow: MeadowBuffer,
     heights: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     /// Sample spacing and half size of the map, in metres.
@@ -298,6 +308,7 @@ impl Renderer {
             water: Water::new(device, &pipelines),
             sky: Sky::new(device, &pipelines),
             entities: Entities::new(device, &pipelines, &shadows.pipeline_layout),
+            plants: Plants::new(device, &pipelines, &shadows.pipeline_layout),
             overlay: Overlay::new(device, gpu.color_format()),
             timer: GpuTimer::new(device, &gpu.queue),
             gpu_ms: None,
@@ -316,7 +327,12 @@ impl Renderer {
     }
 
     /// Replaces the island. Takes long enough to be noticed, so call it at load time only.
-    pub fn set_island(&mut self, map: &Heightmap, mesh: TerrainMesh) -> Result<(), Box<dyn Error>> {
+    pub fn set_island(
+        &mut self,
+        map: &Heightmap,
+        mesh: TerrainMesh,
+        meadow: Meadow,
+    ) -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
         let bytes = mesh.gpu_bytes();
         // The old island first, so that both never need memory at the same time.
@@ -325,6 +341,7 @@ impl Renderer {
         let config = map.config();
         self.island = Some(Island {
             terrain: Terrain::new(&self.gpu.device, mesh),
+            meadow: MeadowBuffer::new(&self.gpu.device, meadow),
             bind_group: self.bind_globals(&heights),
             heights,
             spacing: config.spacing,
@@ -477,6 +494,7 @@ impl Renderer {
             state,
             seconds,
             shapes,
+            struck: _,
         } = *scene;
         let color = |c: Vec3| c.extend(1.0).to_array();
         let [width, height] = self.targets.size.map(|side| side as f32);
@@ -489,14 +507,33 @@ impl Renderer {
         };
         // By day nobody sees torch light, so it costs nothing either.
         let dusk = 1.0 - ((light.to_sun.y + 0.05) / 0.25).clamp(0.0, 1.0);
-        let mut torches = [[0.0; 4]; TORCHES];
-        let mut torch_count = 0;
+        let mut lamps = [[0.0; 4]; LAMPS];
+        let mut lamp_colors = [[0.0; 4]; LAMPS];
+        let mut shades = [[0.0; 4]; SHADES];
+        let mut used = [0; 2];
         if dusk > 0.0 {
-            for (slot, torch) in torches.iter_mut().zip(&shapes.torches) {
-                *slot = torch.truncate().extend(torch.w * dusk).to_array();
-                torch_count += 1;
+            for (i, lamp) in shapes.lamps.iter().take(LAMPS).enumerate() {
+                lamps[i] = lamp.at.extend(lamp.brightness * dusk).to_array();
+                lamp_colors[i] = lamp.color.extend(lamp.reach).to_array();
+                used[0] = i + 1;
+            }
+            for (i, shade) in shapes.shades.iter().take(SHADES).enumerate() {
+                shades[i] = shade.to_array();
+                used[1] = i + 1;
             }
         }
+        let cover = match state.weather {
+            Weather::Clear { ticks_left } => {
+                // Gathers during the last minute before a storm.
+                let calm = ticks_left as f32 / sim::config::seconds(60) as f32;
+                0.38 + 0.62 * (1.0 - calm.min(1.0))
+            }
+            Weather::AcidRain { .. } => 1.0,
+        };
+        let detailed = match self.quality.surfaces {
+            SurfaceQuality::Plain => 0.0,
+            SurfaceQuality::Detailed => 1.0,
+        };
         Globals {
             clip_from_world: camera.view_proj(aspect).to_cols_array_2d(),
             camera: camera
@@ -523,9 +560,17 @@ impl Renderer {
                 due.count as f32,
                 water::wave_count(self.quality.water) as f32,
                 full_water,
-                torch_count as f32,
+                cover,
             ],
-            torches,
+            lamps_used: [
+                used[0] as f32,
+                used[1] as f32,
+                plants::plan(self.quality.plants).reach,
+                detailed,
+            ],
+            lamps,
+            lamp_colors,
+            shades,
         }
     }
 
@@ -543,7 +588,9 @@ impl Renderer {
         let mut stats = DrawStats::default();
         let mut drawn = false;
         let mut scaled = false;
-        if let (Some(scene), Some(island)) = (scene, self.island.take()) {
+        if let (Some(scene), Some(mut island)) = (scene, self.island.take()) {
+            let buildings = &scene.state.buildings;
+            island.meadow.make_room(&self.gpu.queue, buildings);
             scaled = self.targets.scaled.is_some();
             stats = self.draw_world(&scene, &island, &mut encoder, window);
             self.island = Some(island);
@@ -604,6 +651,16 @@ impl Renderer {
         let queue = &self.gpu.queue;
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let blocks = self.entities.upload(queue, scene.shapes);
+        let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
+        let plants = plants::plan(self.quality.plants);
+        self.plants.upload(
+            queue,
+            &scene.state.nodes,
+            scene.struck,
+            camera.position,
+            &view,
+            &plants,
+        );
         let mut lods = LodChoice {
             camera: camera.position,
             scale: self.quality.terrain.lod_scale(),
@@ -629,6 +686,7 @@ impl Renderer {
                 .draw_shadow(&mut pass, &self.terrain, &volume, lods)
                 .triangles;
             shadow_triangles += self.entities.draw_shadow(&mut pass, blocks);
+            shadow_triangles += self.plants.draw_shadow(&mut pass, layer == 0);
         }
         lods.coarser = 0;
 
@@ -656,9 +714,10 @@ impl Renderer {
             ..Default::default()
         });
         pass.set_bind_group(0, &island.bind_group, &[]);
-        let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
         // Near things first, because they hide much of the rest.
         let mut triangles = self.entities.draw_solid(&mut pass, blocks);
+        let meadow = &island.meadow;
+        triangles += (self.plants).draw(&mut pass, meadow, camera.position, &view, &plants);
         let stats = island.terrain.draw(&mut pass, &self.terrain, &view, lods);
         self.water.draw(&mut pass);
         self.sky.draw(&mut pass);
@@ -761,18 +820,23 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 4] {
+    fn world_shaders() -> [String; 5] {
         [
             include_str!("shaders/terrain.wgsl"),
             &water::shader(),
             include_str!("shaders/sky.wgsl"),
             entities::SHADER,
+            plants::SHADER,
         ]
         .map(with_common)
     }
 
-    fn shadow_shaders() -> [&'static str; 2] {
-        [include_str!("shaders/shadow.wgsl"), entities::SHADOW_SHADER]
+    fn shadow_shaders() -> [&'static str; 3] {
+        [
+            include_str!("shaders/shadow.wgsl"),
+            entities::SHADOW_SHADER,
+            plants::SHADOW_SHADER,
+        ]
     }
 
     /// Size of a struct in a shader, and the names and offsets of its members.
@@ -801,7 +865,7 @@ mod tests {
     fn uniforms_match_the_shader_layout() {
         let globals = offsets!(Globals: clip_from_world camera view_right view_up view_forward
             to_sun to_light light sun_disc zenith horizon glow sky_light ground_light grid
-            shadow_from_world shadow_size quality torches);
+            shadow_from_world shadow_size quality lamps_used lamps lamp_colors shades);
         for shader in world_shaders() {
             let module = wgsl::parse_str(&shader).unwrap();
             assert_eq!(
@@ -834,6 +898,8 @@ mod tests {
     fn constants_repeated_in_shaders_agree() {
         let common = include_str!("shaders/common.wgsl");
         assert!(common.contains(&format!("array<mat4x4<f32>, {CASCADES}>")));
-        assert!(common.contains(&format!("array<vec4<f32>, {TORCHES}>")));
+        assert!(common.contains(&format!("lamps: array<vec4<f32>, {LAMPS}>")));
+        assert!(common.contains(&format!("lamp_colors: array<vec4<f32>, {LAMPS}>")));
+        assert!(common.contains(&format!("shades: array<vec4<f32>, {SHADES}>")));
     }
 }

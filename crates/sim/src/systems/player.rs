@@ -6,10 +6,16 @@ use super::{
 };
 use crate::{
     config::{self, TICK_SECONDS},
-    model::{DayPhase, Player, PlayerAction, PlayerInput},
+    model::{Player, PlayerAction, PlayerInput},
 };
 
-pub fn step(player: &mut Player, input: &PlayerInput, around: &Surroundings<impl Ground>) {
+/// `recovery` is a factor on how fast stamina comes back.
+pub fn step(
+    player: &mut Player,
+    input: &PlayerInput,
+    recovery: f32,
+    around: &Surroundings<impl Ground>,
+) {
     let ground = around.ground;
     if input.yaw.is_finite() {
         player.yaw = input.yaw;
@@ -19,7 +25,7 @@ pub fn step(player: &mut Player, input: &PlayerInput, around: &Surroundings<impl
     let velocity = match player.action {
         PlayerAction::Dodge { direction, .. } => direction * config::DODGE_SPEED,
         PlayerAction::Free | PlayerAction::Attack { .. } => {
-            direction * spend_stamina(player, input.sprint && direction != Vec2::ZERO)
+            direction * spend_stamina(player, input.sprint && direction != Vec2::ZERO, recovery)
         }
     };
 
@@ -91,18 +97,6 @@ fn advance_action(player: &mut Player, input: &PlayerInput, direction: Vec2) {
     };
 }
 
-impl Player {
-    pub(super) fn heal(&mut self, phase: DayPhase) {
-        match phase {
-            DayPhase::Day => {
-                let healed = self.hp + config::HEAL_PER_SECOND * TICK_SECONDS;
-                self.hp = healed.min(config::PLAYER_MAX_HP);
-            }
-            DayPhase::Night => {}
-        }
-    }
-}
-
 /// Turns local input into a world `(x, z)` direction no longer than 1.
 fn world_direction(movement: Vec2, yaw: f32) -> Vec2 {
     // Below this a stick is at rest, and normalizing would lose all precision.
@@ -121,9 +115,10 @@ fn world_direction(movement: Vec2, yaw: f32) -> Vec2 {
 ///
 /// Stamina recovers only while sprint is released, so an exhausted player who
 /// keeps holding it walks steadily instead of stuttering between speeds.
-fn spend_stamina(player: &mut Player, sprinting: bool) -> f32 {
+fn spend_stamina(player: &mut Player, sprinting: bool, recovery: f32) -> f32 {
     if !sprinting {
-        player.stamina = (player.stamina + config::STAMINA_REGEN_PER_SECOND * TICK_SECONDS)
+        player.stamina = (player.stamina
+            + config::STAMINA_REGEN_PER_SECOND * recovery * TICK_SECONDS)
             .min(config::PLAYER_MAX_STAMINA);
         return config::WALK_SPEED;
     }

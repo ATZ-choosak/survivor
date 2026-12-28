@@ -1,7 +1,7 @@
 //! Keyboard and mouse buttons, translated into what the player wants to do.
 
 use glam::Vec2;
-use sim::{BuildingKind, PlayerInput};
+use sim::PlayerInput;
 use winit::keyboard::KeyCode;
 
 /// Held keys, and presses waiting for a tick.
@@ -40,7 +40,10 @@ pub enum Click {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hotkey {
     BuildMode,
-    Choose(BuildingKind),
+    /// A number key, counted from 0: a slot of the hotbar, or a building in build mode.
+    Number(usize),
+    /// The next or the previous building.
+    Step(i32),
     Rotate,
     Crafting,
 }
@@ -49,11 +52,16 @@ impl Hotkey {
     pub fn of(key: KeyCode) -> Option<Self> {
         match key {
             KeyCode::KeyB => Some(Self::BuildMode),
-            KeyCode::Digit1 => Some(Self::Choose(BuildingKind::Fence)),
-            KeyCode::Digit2 => Some(Self::Choose(BuildingKind::SpikeTrap)),
-            KeyCode::Digit3 => Some(Self::Choose(BuildingKind::Torch)),
+            KeyCode::Digit1 => Some(Self::Number(0)),
+            KeyCode::Digit2 => Some(Self::Number(1)),
+            KeyCode::Digit3 => Some(Self::Number(2)),
+            KeyCode::Digit4 => Some(Self::Number(3)),
+            KeyCode::Digit5 => Some(Self::Number(4)),
+            KeyCode::Digit6 => Some(Self::Number(5)),
+            KeyCode::KeyQ => Some(Self::Step(-1)),
+            KeyCode::KeyF => Some(Self::Step(1)),
             KeyCode::KeyR => Some(Self::Rotate),
-            KeyCode::Tab => Some(Self::Crafting),
+            KeyCode::Tab | KeyCode::KeyI => Some(Self::Crafting),
             _ => None,
         }
     }

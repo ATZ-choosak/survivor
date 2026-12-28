@@ -244,6 +244,7 @@ fn charging_into_a_fence_or_a_cliff_stuns_for_longer() {
         cell,
         rotation: 0,
         hp: BuildingKind::Fence.spec().max_hp,
+        condition: Condition::Ready,
     });
     let stunned = BossState::Stagger {
         ticks_left: BOSS_CRASH_TICKS,
@@ -280,6 +281,7 @@ fn it_breaks_through_fences_to_reach_the_player() {
             cell: GridCell { x, z: 1 },
             rotation: 0,
             hp: 30.0,
+            condition: Condition::Ready,
         });
     }
     let events = idle(&mut state, 15 * TICK_HZ);
@@ -346,7 +348,7 @@ fn the_first_boss_can_be_beaten_and_its_part_reaches_the_ship() {
         events.iter().filter(|&&e| e == defeat).count()
     };
     assert_eq!(defeats(&events), 1);
-    assert_eq!(state.pickups.len(), 1);
+    assert_eq!(state.pickups.len(), 2);
 
     // The dead stay dead and drop nothing more.
     state.player.position = state.pickups[0].position;
@@ -357,7 +359,8 @@ fn the_first_boss_can_be_beaten_and_its_part_reaches_the_ship() {
     let events = run_on(&mut state, swing, &MEADOW, 5 * TICK_HZ);
     assert_eq!(defeats(&events), 0);
     assert!(hurt(&events, Target::Boss(WARDEN)).is_empty());
-    assert_eq!(state.pickups.len(), 1);
+    assert_eq!(state.pickups.len(), 2);
+    state.shipyard.slipway = true;
 
     let interact = PlayerInput {
         interact: true,
@@ -411,6 +414,7 @@ fn add_fence(state: &mut GameState, x: i32, z: i32, hp: f32) -> EntityId {
         cell: GridCell { x, z },
         rotation: 0,
         hp,
+        condition: Condition::Ready,
     });
     id
 }

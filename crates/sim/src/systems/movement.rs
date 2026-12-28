@@ -1,9 +1,13 @@
-//! What stops a body on foot: steep ground, deep water, solid buildings and the ship.
+//! What stops a body on foot: steep ground, deep water, solid buildings,
+//! trees and the ship.
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
 use super::Ground;
-use crate::{config, model::Building};
+use crate::{
+    config,
+    model::{Building, Node},
+};
 
 /// Distance over which the steepness of the ground is measured, in metres.
 pub const SLOPE_STEP: f32 = 0.25;
@@ -15,6 +19,7 @@ pub struct Surroundings<'a, G> {
     pub buildings: &'a [Building],
     /// Middle of the ship.
     pub ship: Vec2,
+    pub nodes: &'a [Node],
 }
 
 impl<G: Ground> Surroundings<'_, G> {
@@ -39,21 +44,46 @@ impl<G: Ground> Surroundings<'_, G> {
             .unwrap_or(Vec2::ZERO)
     }
 
-    /// `motion` without the part that leads into the ship.
+    /// `motion` without the part that leads into the ship or a tree.
     fn around_ship(&self, start: Vec3, motion: Vec2) -> Vec2 {
-        if !self.enters_ship(start, motion) {
+        let Some(middle) = self.round_obstacle(start, motion) else {
             return motion;
+        };
+        let outwards = (start.xz() - middle).normalize_or_zero();
+        let along = motion - outwards * motion.dot(outwards).min(0.0);
+        if along.length_squared() > motion.length_squared() * 0.01 {
+            return along;
         }
-        let outwards = (start.xz() - self.ship).normalize_or_zero();
-        motion - outwards * motion.dot(outwards).min(0.0)
+        // Straight at the middle: pick a side, so that nobody stops at a tree for ever.
+        outwards.perp() * motion.length() * 0.5
     }
 
-    /// Moving away is always possible, so nobody can get stuck inside.
     fn enters_ship(&self, start: Vec3, motion: Vec2) -> bool {
+        self.round_obstacle(start, motion).is_some()
+    }
+
+    /// Middle of the ship, tree or rock that this motion would lead into. Moving away is always
+    /// possible, so nobody can get stuck inside.
+    fn round_obstacle(&self, start: Vec3, motion: Vec2) -> Option<Vec2> {
         const TOLERANCE: f32 = 1e-4;
-        let from = start.xz().distance(self.ship);
-        let to = (start.xz() + motion).distance(self.ship);
-        to < config::SHIP_HULL + config::BODY_RADIUS && to < from - TOLERANCE
+        let from = start.xz();
+        let to = from + motion;
+        let enters = |middle: Vec2, radius: f32| {
+            let reach = radius + config::BODY_RADIUS;
+            let distance = to.distance_squared(middle);
+            distance < reach * reach && distance.sqrt() < from.distance(middle) - TOLERANCE
+        };
+        let nearest = keel(self.ship, from);
+        let distance = to.distance(keel(self.ship, to));
+        if distance < config::SHIP_HULL + config::BODY_RADIUS
+            && distance < from.distance(nearest) - TOLERANCE
+        {
+            return Some(nearest);
+        }
+        (self.nodes.iter())
+            .filter(|node| node.stands())
+            .find(|node| enters(node.position.xz(), node.kind.radius()))
+            .map(|node| node.position.xz())
     }
 
     /// The solid building that this motion would push into.
@@ -86,6 +116,12 @@ impl<G: Ground> Surroundings<'_, G> {
         let height = building.kind.spec().solid_height?;
         Some(self.ground.height_at(centre.x, centre.y) + height)
     }
+}
+
+/// The point on the keel of a ship at `ship` that is closest to `at`.
+pub fn keel(ship: Vec2, at: Vec2) -> Vec2 {
+    let along = (at - ship).dot(config::SHIP_FACING);
+    ship + config::SHIP_FACING * along.clamp(-config::SHIP_KEEL, config::SHIP_KEEL)
 }
 
 #[derive(Clone, Copy)]

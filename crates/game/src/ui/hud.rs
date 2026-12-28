@@ -1,20 +1,38 @@
 //! What the player sees while playing.
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use glam::Vec3;
 use sim::{
-    Boss, BossState, BuildingKind, DayNightState, DayPhase, GameEvent, GameState, ResourceKind,
-    RunState, Target, Zone, config,
+    Boss, BossState, BuildingKind, DayNightState, DayPhase, GameEvent, GameState, Gear, Goal, Loot,
+    NodeKind, RunState, ShipPart, ShipWork, Target, Weather, Zone,
+    config::{self, Cost},
 };
 
-use super::{ACCENT, BAD, FAINT, GOOD, GameView, Lang, TEXT};
-use crate::aim::{self, Interaction};
+use super::{
+    ACCENT, BAD, FAINT, GOOD, GameView, Lang, TEXT,
+    icons::{self, Icon},
+};
+use crate::{
+    aim::{Action, Interaction},
+    hotbar::{Content, Slot},
+    session::Ghost,
+};
 
 /// Seconds that a message stays.
 const MESSAGE_SECONDS: f32 = 4.0;
 const MESSAGES: usize = 6;
 /// Half the width of the compass in radians.
 const COMPASS_REACH: f32 = 1.4;
+/// A zone is named within this distance of its middle.
+const ZONE_RADIUS: f32 = 70.0;
+
+const INK: Color32 = Color32::from_rgb(70, 46, 28);
+const PARCHMENT: Color32 = Color32::from_rgb(232, 214, 174);
+const BRASS: Color32 = Color32::from_rgb(158, 112, 58);
+const DARK_BRASS: Color32 = Color32::from_rgb(84, 56, 30);
+const ALARM: Color32 = Color32::from_rgb(255, 92, 78);
+const WOOD: Color32 = Color32::from_rgb(74, 50, 32);
+const DARK_WOOD: Color32 = Color32::from_rgb(38, 26, 18);
 
 /// Recent events, as far as the HUD shows them. Lives as long as one game.
 #[derive(Debug, Default)]
@@ -116,12 +134,48 @@ impl Pen<'_> {
         self.painter.text(at, align, text, font, color)
     }
 
+    /// Text as if written on paper.
+    fn ink(&self, at: Pos2, text: &str, size: f32, color: Color32) {
+        let font = FontId::proportional(size);
+        self.painter
+            .text(at, Align2::CENTER_CENTER, text, font, color);
+    }
+
+    /// The width that a text would have.
+    fn width(&self, text: &str, size: f32) -> f32 {
+        let font = FontId::proportional(size);
+        let layout = self.painter.layout_no_wrap(text.to_owned(), font, TEXT);
+        layout.size().x
+    }
+
     fn bar(&self, rect: Rect, share: f32, color: Color32) {
-        let back = Color32::from_black_alpha(150);
-        self.painter.rect_filled(rect, 3.0, back);
-        let mut filled = rect.shrink(2.0);
+        let back = Color32::from_rgba_unmultiplied(40, 28, 20, 215);
+        self.painter.rect_filled(rect, 4.0, back);
+        let mut filled = rect.shrink(2.5);
         filled.set_width(filled.width() * share.clamp(0.0, 1.0));
-        self.painter.rect_filled(filled, 2.0, color);
+        self.painter.rect_filled(filled, 3.0, color);
+        // Light from above.
+        let mut upper = filled;
+        upper.set_height(filled.height() * 0.42);
+        self.painter
+            .rect_filled(upper, 3.0, Color32::from_white_alpha(34));
+        let edge = Stroke::new(2.0, DARK_BRASS);
+        self.painter
+            .rect_stroke(rect, 4.0, edge, StrokeKind::Outside);
+    }
+
+    /// A dark board with a frame.
+    fn board(&self, rect: Rect, edge: Color32) {
+        let fill = Color32::from_rgba_unmultiplied(22, 20, 19, 222);
+        self.painter.rect_filled(rect, 8.0, fill);
+        let stroke = Stroke::new(3.0, edge);
+        self.painter
+            .rect_stroke(rect, 8.0, stroke, StrokeKind::Inside);
+    }
+
+    fn icon(&self, center: Pos2, size: f32, icon: Icon, fade: f32) {
+        let rect = Rect::from_center_size(center, vec2(size, size));
+        icons::draw(self.painter, rect, icon, fade);
     }
 }
 
@@ -132,6 +186,11 @@ pub fn show(ui: &mut egui::Ui, lang: Lang, game: &GameView) {
         lang,
     };
     let state = game.session.state();
+    if state.is_raining() {
+        // Everything has a sick tint in the acid rain.
+        let tint = Color32::from_rgba_unmultiplied(70, 90, 20, 34);
+        pen.painter.rect_filled(pen.screen, 0.0, tint);
+    }
     if game.feed.hurt > 0.0 {
         let color = Color32::from_rgba_unmultiplied(190, 20, 10, (game.feed.hurt * 130.0) as u8);
         let stroke = Stroke::new(46.0, color);
@@ -140,10 +199,17 @@ pub fn show(ui: &mut egui::Ui, lang: Lang, game: &GameView) {
     }
     crosshair(&pen, game);
     vitals(&pen, state);
-    time_and_compass(&pen, game);
-    boss_bar(&pen, state);
-    possessions(&pen, state);
-    prompt(&pen, game);
+    ship_panel(&pen, game);
+    dial(&pen, state);
+    objective(&pen, game);
+    top_center(&pen, game);
+    match game.ghost {
+        Some(ghost) => build_menu(&pen, game, ghost),
+        None => {
+            hotbar(&pen, state);
+            prompt(&pen, game);
+        }
+    }
     messages(&pen, game.feed);
 }
 
@@ -175,47 +241,502 @@ fn vitals(pen: &Pen, state: &GameState) {
     let breath = player.breath_ticks as f32 / config::BREATH_TICKS as f32;
     let rows = [
         (
-            pen.lang.pick("พลังชีวิต", "Health"),
+            Icon::Heart,
+            pen.lang.pick("พลังชีวิต", "HP"),
             player.hp / config::PLAYER_MAX_HP,
-            format!("{:.0}", player.hp.ceil()),
-            Color32::from_rgb(200, 60, 50),
+            Color32::from_rgb(196, 44, 40),
         ),
         (
-            pen.lang.pick("ความอึด", "Stamina"),
+            Icon::Stamina,
+            pen.lang.pick("ความอึด", "STAMINA"),
             player.stamina / config::PLAYER_MAX_STAMINA,
-            format!("{:.0}", player.stamina),
-            Color32::from_rgb(215, 175, 55),
+            Color32::from_rgb(86, 158, 62),
         ),
         (
-            pen.lang.pick("อากาศ", "Breath"),
+            Icon::Breath,
+            pen.lang.pick("อากาศ", "BREATH"),
             breath,
-            format!(
-                "{:.0} {}",
-                player.breath_ticks as f32 / config::TICK_HZ as f32,
-                pen.lang.pick("วิ", "s")
-            ),
-            Color32::from_rgb(80, 170, 220),
+            Color32::from_rgb(70, 150, 205),
         ),
     ];
     // Breath only matters under water.
     let count = if breath < 1.0 { 3 } else { 2 };
-    let left = pen.screen.left() + 30.0;
-    for (i, (name, share, value, color)) in rows.into_iter().take(count).enumerate() {
-        let y = pen.screen.bottom() - 40.0 - (count - 1 - i) as f32 * 34.0;
-        pen.text(pos2(left, y), Align2::LEFT_CENTER, name, 17.0, TEXT);
-        let bar = Rect::from_min_size(pos2(left + 88.0, y - 9.0), vec2(260.0, 18.0));
+    let left = pen.screen.left() + 48.0;
+    let bottom = pen.screen.bottom() - 62.0;
+    for (i, (icon, name, share, color)) in rows.into_iter().take(count).enumerate() {
+        let y = bottom - (count - 1 - i) as f32 * 43.0;
+        pen.icon(pos2(left + 16.0, y), 34.0, icon, 1.0);
+        let bar = Rect::from_min_size(pos2(left + 42.0, y - 15.0), vec2(278.0, 30.0));
         pen.bar(bar, share, color);
-        let value_at = bar.right_center() + vec2(10.0, 0.0);
-        pen.text(value_at, Align2::LEFT_CENTER, &value, 17.0, TEXT);
+        let at = bar.left_center() + vec2(12.0, 0.0);
+        pen.text(at, Align2::LEFT_CENTER, name, 17.0, TEXT);
+        let value = format!("{:.0}%", (share * 100.0).ceil());
+        let at = bar.right_center() - vec2(10.0, 0.0);
+        pen.text(at, Align2::RIGHT_CENTER, &value, 16.0, TEXT);
+    }
+    // Warm at a fire, cold at night without one.
+    let at = pos2(left + 356.0, bottom - 21.0);
+    let (icon, note) = if state.is_by_fire() {
+        (Some(Icon::Warmth), pen.lang.pick("อุ่น", "Warm"))
+    } else if state.is_cold() {
+        (Some(Icon::Cold), pen.lang.pick("หนาว", "Cold"))
+    } else {
+        (None, "")
+    };
+    if let Some(icon) = icon {
+        let rect = Rect::from_center_size(at, vec2(58.0, 58.0));
+        pen.board(rect, DARK_BRASS);
+        pen.icon(at, 40.0, icon, 1.0);
+        let below = rect.center_top() - vec2(0.0, 12.0);
+        pen.text(below, Align2::CENTER_CENTER, note, 15.0, FAINT);
     }
 }
 
-fn time_and_compass(pen: &Pen, game: &GameView) {
+/// The zone that the player is in, if any.
+fn zone_at(game: &GameView) -> Option<Zone> {
+    let at = game.session.state().player.position;
+    let far = |zone: &Zone| (game.sites.zone(*zone) - at).with_y(0.0).length();
+    (Zone::ALL.into_iter())
+        .filter(|zone| far(zone) < ZONE_RADIUS)
+        .min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
+/// Parchment by day and a dark board by night: which parts the ship has, and its hull.
+fn ship_panel(pen: &Pen, game: &GameView) {
+    let lang = pen.lang;
     let state = game.session.state();
-    let center = pen.screen.center_top() + vec2(0.0, 30.0);
-    let half = 300.0;
-    let strip = Rect::from_center_size(center, vec2(2.0 * half, 30.0));
-    let back = Color32::from_black_alpha(110);
+    let ship = &state.shipyard;
+    let (installed, all) = ship.progress();
+    let place = match zone_at(game) {
+        Some(Zone::Beach) => lang.pick("ฐานชายหาด", "BEACH HUB"),
+        Some(zone) => lang.zone(zone),
+        None => lang.pick("กลางเกาะ", "THE WILDS"),
+    };
+    let hull = ship.hp / config::SHIP_MAX_HP;
+    let corner = pen.screen.left_top() + vec2(48.0, 46.0);
+    let night = state.day_night.phase == DayPhase::Night;
+    let fade = |part: ShipPart| {
+        let carried = state.player.inventory.ship_parts.contains(&part);
+        match (ship.installed.contains(&part), carried) {
+            (true, _) => (1.0, ACCENT),
+            // On its way to the ship.
+            (false, true) => (0.85, GOOD),
+            (false, false) => (0.30, Color32::from_gray(120)),
+        }
+    };
+    if night {
+        let rect = Rect::from_min_size(corner, vec2(430.0, 212.0));
+        pen.board(rect, Color32::from_rgb(76, 70, 64));
+        pen.icon(rect.min + vec2(74.0, 78.0), 118.0, Icon::Ship, 1.0);
+        let heading = lang.pick("ซ่อมเรือ", "SHIP REPAIRS");
+        let text = format!("{heading}: {installed} / {all}");
+        let at = rect.min + vec2(160.0, 28.0);
+        pen.text(at, Align2::LEFT_CENTER, &text, 22.0, TEXT);
+        for (i, part) in ShipPart::ALL.into_iter().enumerate() {
+            let at = rect.min + vec2(196.0 + 86.0 * i as f32, 84.0);
+            let (fade, edge) = fade(part);
+            let slot = Rect::from_center_size(at, vec2(70.0, 70.0));
+            pen.board(slot, edge);
+            pen.icon(at, 50.0, Icon::Part(part), fade);
+            let below = at + vec2(0.0, 48.0);
+            pen.text(below, Align2::CENTER_CENTER, lang.part(part), 15.0, edge);
+        }
+        let line = [rect.min + vec2(14.0, 158.0), rect.min + vec2(416.0, 158.0)];
+        pen.painter
+            .line_segment(line, Stroke::new(1.0, Color32::from_gray(90)));
+        let zone = format!("{}: {place}", lang.pick("พื้นที่", "ZONE"));
+        let at = rect.min + vec2(16.0, 184.0);
+        pen.text(at, Align2::LEFT_CENTER, &zone, 18.0, TEXT);
+        let color = if hull < 0.35 { BAD } else { FAINT };
+        let text = format!("{} {:.0}%", lang.pick("ลำเรือ", "Hull"), hull * 100.0);
+        let at = rect.min + vec2(414.0, 184.0);
+        pen.text(at, Align2::RIGHT_CENTER, &text, 18.0, color);
+        return;
+    }
+
+    let rect = Rect::from_min_size(corner + vec2(0.0, 58.0), vec2(344.0, 290.0));
+    let bump = pos2(rect.center().x, rect.top() + 8.0);
+    // Darker towards the edge, like old paper.
+    for (grow, color) in [
+        (5.0, Color32::from_black_alpha(70)),
+        (2.0, Color32::from_rgb(150, 112, 66)),
+        (-1.0, Color32::from_rgb(206, 178, 128)),
+        (-7.0, PARCHMENT),
+    ] {
+        pen.painter.circle_filled(bump, 66.0 + grow, color);
+        pen.painter.rect_filled(rect.expand(grow), 10.0, color);
+    }
+    for (x, y, size) in [
+        (0.08, 0.93, 26.0),
+        (0.94, 0.12, 20.0),
+        (0.88, 0.88, 34.0),
+        (0.1, 0.2, 14.0),
+    ] {
+        let at = rect.min + rect.size() * vec2(x, y);
+        let stain = Color32::from_rgba_unmultiplied(150, 105, 55, 26);
+        pen.painter
+            .with_clip_rect(rect)
+            .circle_filled(at, size, stain);
+    }
+    // Torn corners.
+    for (corner, x, y) in [
+        (rect.left_top(), 1.0, 1.0),
+        (rect.right_bottom(), -1.0, -1.0),
+        (rect.left_bottom(), 1.0, -1.0),
+    ] {
+        let edge = Stroke::new(2.0, Color32::from_rgb(176, 138, 86));
+        let from = corner + vec2(20.0 * x, 4.0 * y);
+        let to = corner + vec2(5.0 * x, 26.0 * y);
+        pen.painter.line_segment([from, to], edge);
+    }
+    pen.icon(bump + vec2(0.0, 2.0), 88.0, Icon::Ship, 1.0);
+    let center = rect.center().x;
+    pen.ink(pos2(center, rect.top() + 74.0), place, 29.0, INK);
+    let rule = [
+        pos2(rect.left() + 34.0, rect.top() + 98.0),
+        pos2(rect.right() - 34.0, rect.top() + 98.0),
+    ];
+    pen.painter
+        .line_segment(rule, Stroke::new(1.5, INK.gamma_multiply(0.5)));
+    for (i, part) in ShipPart::ALL.into_iter().enumerate() {
+        let at = pos2(center + (i as f32 - 1.0) * 102.0, rect.top() + 146.0);
+        let (fade, color) = fade(part);
+        let ring = if fade > 0.5 {
+            INK
+        } else {
+            INK.gamma_multiply(0.45)
+        };
+        if fade > 0.5 {
+            pen.painter
+                .circle_filled(at, 38.0, color.gamma_multiply(0.45));
+        }
+        pen.painter.circle_stroke(at, 38.0, Stroke::new(3.0, ring));
+        pen.icon(at, 52.0, Icon::Part(part), fade.max(0.42));
+        let name = format!("[ {} ]", lang.part(part));
+        pen.ink(at + vec2(0.0, 54.0), &name, 15.0, INK);
+    }
+    let parts = match lang {
+        Lang::Thai => format!("ติดตั้งแล้ว {installed} / {all} ชิ้น"),
+        Lang::English => format!("{installed} / {all} Parts Installed"),
+    };
+    pen.ink(pos2(center, rect.top() + 232.0), &parts, 20.0, INK);
+    let hull_text = format!("{} {:.0}%", lang.pick("สภาพลำเรือ", "Hull"), hull * 100.0);
+    let color = if hull < 0.99 {
+        Color32::from_rgb(150, 44, 26)
+    } else {
+        INK
+    };
+    pen.ink(pos2(center, rect.top() + 262.0), &hull_text, 17.0, color);
+}
+
+/// Direction of the needle: up at noon, right at dusk, down at midnight.
+fn needle(time: &DayNightState) -> f32 {
+    let half_turns = match time.phase {
+        DayPhase::Day => time.progress() - 0.5,
+        DayPhase::Night => time.progress() + 0.5,
+    };
+    half_turns * std::f32::consts::PI
+}
+
+/// A brass dial, sky above and night below, and what it says in words.
+fn dial(pen: &Pen, state: &GameState) {
+    const RADIUS: f32 = 92.0;
+    let lang = pen.lang;
+    let time = &state.day_night;
+    let night = time.phase == DayPhase::Night;
+    let center = pos2(pen.screen.right() - 170.0, pen.screen.top() + 160.0);
+    let painter = pen.painter;
+    if night {
+        for i in 0..5 {
+            let glow = Color32::from_rgba_unmultiplied(255, 40, 30, 16);
+            painter.circle_filled(center, RADIUS + 30.0 - 5.0 * i as f32, glow);
+        }
+    }
+    // The ring to hang it from, and points around the rim.
+    let loop_at = center - vec2(0.0, RADIUS + 26.0);
+    painter.circle_stroke(loop_at, 11.0, Stroke::new(5.0, DARK_BRASS));
+    painter.circle_stroke(loop_at, 11.0, Stroke::new(2.5, BRASS));
+    for i in 0..8 {
+        let way = egui::Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+        let across = way.rot90() * 8.0;
+        let long = if i % 2 == 0 { 24.0 } else { 17.0 };
+        let points = vec![
+            center + way * (RADIUS + 6.0) - across,
+            center + way * (RADIUS + 6.0) + across,
+            center + way * (RADIUS + long),
+        ];
+        let edge = Stroke::new(1.5, DARK_BRASS);
+        painter.add(Shape::convex_polygon(points, BRASS, edge));
+    }
+    painter.circle_filled(center, RADIUS + 13.0, DARK_BRASS);
+    painter.circle_filled(center, RADIUS + 10.0, BRASS);
+    painter.circle_filled(center, RADIUS + 2.0, DARK_BRASS);
+    // Half discs, in bands from the horizon to the zenith.
+    let half = |up: f32, bands: [Color32; 3]| {
+        for (i, color) in bands.into_iter().enumerate() {
+            let radius = RADIUS;
+            let from = RADIUS * 0.33 * i as f32;
+            let points = (0..=24)
+                .map(|j| {
+                    let angle = std::f32::consts::PI * j as f32 / 24.0;
+                    let y = (radius * angle.sin()).max(from);
+                    let x = (radius * angle.cos()).clamp(
+                        -(radius * radius - from * from).sqrt(),
+                        (radius * radius - from * from).sqrt(),
+                    );
+                    center + vec2(x, -up * y)
+                })
+                .collect();
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+    };
+    half(
+        1.0,
+        [
+            Color32::from_rgb(238, 200, 140),
+            Color32::from_rgb(150, 200, 232),
+            Color32::from_rgb(92, 158, 214),
+        ],
+    );
+    let lower = if night {
+        Color32::from_rgb(150, 36, 40)
+    } else {
+        Color32::from_rgb(178, 104, 62)
+    };
+    half(
+        -1.0,
+        [
+            lower,
+            Color32::from_rgb(62, 50, 98),
+            Color32::from_rgb(34, 32, 70),
+        ],
+    );
+    let sun = center - vec2(0.0, 52.0);
+    for i in 0..12 {
+        let way = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 12.0);
+        let ray = Stroke::new(2.5, Color32::from_rgb(255, 196, 40));
+        painter.line_segment([sun + way * 17.0, sun + way * 24.0], ray);
+    }
+    painter.circle_filled(sun, 14.0, Color32::from_rgb(255, 204, 50));
+    for (x, y, r) in [
+        (-46.0, -26.0, 10.0),
+        (-34.0, -30.0, 13.0),
+        (-22.0, -25.0, 9.0),
+        (40.0, -24.0, 9.0),
+        (50.0, -26.0, 7.0),
+    ] {
+        painter.circle_filled(center + vec2(x, y), r, Color32::from_rgb(236, 242, 248));
+    }
+    let moon = center + vec2(0.0, 50.0);
+    painter.circle_filled(moon, 17.0, Color32::from_rgb(250, 238, 200));
+    painter.circle_filled(moon + vec2(8.0, -5.0), 15.0, Color32::from_rgb(38, 35, 76));
+    for (x, y) in [(-44.0, 34.0), (-30.0, 62.0), (42.0, 40.0), (34.0, 66.0)] {
+        painter.circle_filled(center + vec2(x, y), 1.8, Color32::WHITE);
+    }
+    for i in 0..24 {
+        let way = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 24.0);
+        let long = if i % 6 == 0 { 13.0 } else { 7.0 };
+        let tick = Stroke::new(2.0, Color32::from_black_alpha(120));
+        painter.line_segment(
+            [center + way * (RADIUS - long), center + way * RADIUS],
+            tick,
+        );
+    }
+    let angle = needle(time) - std::f32::consts::FRAC_PI_2;
+    let way = egui::Vec2::angled(angle);
+    let hand = |length: f32, color| {
+        let across = way.rot90() * 6.5;
+        let points = vec![center - across, center + way * length, center + across];
+        let edge = Stroke::new(1.5, Color32::from_black_alpha(170));
+        painter.add(Shape::convex_polygon(points, color, edge));
+    };
+    let point = if night {
+        ALARM
+    } else {
+        Color32::from_rgb(66, 40, 24)
+    };
+    hand(RADIUS * 0.80, point);
+    hand(-RADIUS * 0.45, Color32::from_rgb(196, 160, 110));
+    painter.circle_filled(center, 8.0, DARK_BRASS);
+    painter.circle_filled(center, 5.0, BRASS);
+
+    let below = center + vec2(0.0, RADIUS + 42.0);
+    let (hours, minutes) = clock(time);
+    let day = time.day;
+    if night {
+        let text = match lang {
+            Lang::Thai => format!("คืนที่ {day} · อสูรบุก"),
+            Lang::English => format!("WAVE ACTIVE - NIGHT {day}"),
+        };
+        pen.text(below, Align2::CENTER_CENTER, &text, 22.0, ALARM);
+        pen.icon(center + vec2(96.0, 92.0), 40.0, Icon::Warning, 1.0);
+    } else {
+        let text = match lang {
+            Lang::Thai => format!("วันที่ {day} - {hours:02}:{minutes:02} น."),
+            Lang::English => {
+                let half = if hours < 12 { "AM" } else { "PM" };
+                format!("DAY {day} - {}:{minutes:02} {half}", (hours + 11) % 12 + 1)
+            }
+        };
+        pen.text(below, Align2::CENTER_CENTER, &text, 24.0, TEXT);
+    }
+    let left = time.phase.duration_ticks() - time.elapsed_ticks;
+    let seconds = left.div_ceil(config::TICK_HZ);
+    let (m, s) = (seconds / 60, seconds % 60);
+    let text = match (time.phase, lang) {
+        (DayPhase::Day, Lang::Thai) => format!("อีก {m} นาที {s:02} วิ จะค่ำ"),
+        (DayPhase::Day, Lang::English) => format!("Dusk in {m}m {s:02}s"),
+        (DayPhase::Night, Lang::Thai) => format!("อีก {m} นาที {s:02} วิ จะเช้า"),
+        (DayPhase::Night, Lang::English) => format!("Dawn in {m}m {s:02}s"),
+    };
+    let at = below + vec2(0.0, 28.0);
+    pen.text(at, Align2::CENTER_CENTER, &text, 19.0, FAINT);
+}
+
+/// What to do next with what it takes, and the weather for those who can tell.
+fn objective(pen: &Pen, game: &GameView) {
+    let lang = pen.lang;
+    let state = game.session.state();
+    let inventory = &state.player.inventory;
+    let right = pen.screen.right() - 40.0;
+    let left = right - 262.0;
+    let mut y = pen.screen.top() + 374.0;
+    let mut lines: Vec<(String, Color32)> = Vec::new();
+    let goal = state.goal();
+    if state.day_night.phase == DayPhase::Night && goal != Goal::HoldOut {
+        lines.push((lang.pick("ป้องกันแนวรั้วไว้", "Hold the perimeter").into(), TEXT));
+        let fire = lang.pick("อย่าให้กองไฟดับ", "Keep the fire burning");
+        lines.push((fire.into(), TEXT));
+    }
+    lines.push((lang.goal(goal), ACCENT));
+    match state.weather {
+        Weather::AcidRain { ticks_left } => {
+            let time = minutes_and_seconds(ticks_left);
+            let text = match lang {
+                Lang::Thai => format!("ฝนกรด! อีก {time}"),
+                Lang::English => format!("Acid rain! {time} left"),
+            };
+            let color = if state.is_sheltered() { GOOD } else { BAD };
+            lines.push((text, color));
+        }
+        Weather::Clear { ticks_left } if inventory.gear.contains(&Gear::Chart) => {
+            let time = minutes_and_seconds(ticks_left);
+            let text = match lang {
+                Lang::Thai => format!("ฝนกรดจะมาในอีก {time}"),
+                Lang::English => format!("Acid rain in {time}"),
+            };
+            lines.push((text, FAINT));
+        }
+        Weather::Clear { .. } => {}
+    }
+    let costs = goal.cost();
+    let height = 20.0 + 27.0 * lines.len() as f32 + 27.0 * costs.len() as f32;
+    let back = Rect::from_min_max(
+        pos2(left - 14.0, y - 20.0),
+        pos2(right + 10.0, y - 20.0 + height),
+    );
+    pen.painter
+        .rect_filled(back, 6.0, Color32::from_black_alpha(105));
+    for (text, color) in lines {
+        pen.painter.circle_filled(pos2(left, y), 4.0, color);
+        // Long ones shrink instead of leaving the board.
+        let size = (17.0 * 236.0 / pen.width(&text, 17.0).max(1.0)).min(17.0);
+        pen.text(
+            pos2(left + 14.0, y),
+            Align2::LEFT_CENTER,
+            &text,
+            size,
+            color,
+        );
+        y += 27.0;
+    }
+    for (kind, amount) in costs {
+        let owned = inventory.count(*kind);
+        let color = if owned >= *amount { GOOD } else { FAINT };
+        pen.icon(pos2(left + 26.0, y), 24.0, Icon::Resource(*kind), 1.0);
+        let text = format!("{} {}/{amount}", lang.resource(*kind), owned.min(*amount));
+        pen.text(
+            pos2(left + 46.0, y),
+            Align2::LEFT_CENTER,
+            &text,
+            16.0,
+            color,
+        );
+        y += 27.0;
+    }
+}
+
+/// The boss, the night or the countdown, whatever matters most, with the compass below.
+fn top_center(pen: &Pen, game: &GameView) {
+    let state = game.session.state();
+    let lang = pen.lang;
+    let top = pen.screen.center_top() + vec2(0.0, 48.0);
+    if let RunState::Departing { ticks_left } = state.run {
+        let away = state.player.position.distance(state.shipyard.position) > config::BOARDING_RANGE;
+        let text = if ticks_left == 0 && away {
+            let ready = "The ship is ready. Get back to it!";
+            lang.pick("เรือพร้อมแล้ว กลับไปที่เรือ!", ready).to_string()
+        } else {
+            let left = minutes_and_seconds(ticks_left);
+            match lang {
+                Lang::Thai => format!("ป้องกันเรือ! ออกเรือใน {left}"),
+                Lang::English => format!("DEFEND THE SHIP! LEAVING IN {left}"),
+            }
+        };
+        let share = state.shipyard.hp / config::SHIP_MAX_HP;
+        banner(pen, top, &text, share, ACCENT, None);
+    } else if let Some(boss) = engaged(state) {
+        let shielded = boss.is_shielded(state.tide_level());
+        let color = if shielded {
+            Color32::from_rgb(70, 140, 170)
+        } else {
+            Color32::from_rgb(214, 52, 40)
+        };
+        let shield = "The sea protects it. Wait for low tide";
+        let note = match boss.state {
+            BossState::Stagger { .. } => Some(lang.pick("มึนอยู่ โจมตีเลย!", "Staggered. Strike now!")),
+            _ if shielded => Some(lang.pick("น้ำทะเลปกป้องมันอยู่ รอน้ำลง", shield)),
+            _ if boss.is_raging() => Some(lang.pick("คลุ้มคลั่ง", "Raging")),
+            _ => None,
+        };
+        let share = boss.hp / boss.kind.spec().max_hp;
+        banner(pen, top, lang.boss(boss.kind), share, color, note);
+    } else if state.day_night.phase == DayPhase::Night {
+        let text = lang.pick("คืนอสูรบุก: ป้องกันค่าย", "NIGHT INVASION: DEFEND THE CAMP");
+        let share = 1.0 - state.day_night.progress();
+        let red = Color32::from_rgb(222, 48, 42);
+        banner(pen, top, text, share, red, None);
+    } else {
+        compass(pen, game, top - vec2(0.0, 6.0));
+        return;
+    }
+    compass(pen, game, top + vec2(0.0, 106.0));
+}
+
+fn banner(pen: &Pen, at: Pos2, text: &str, share: f32, color: Color32, note: Option<&str>) {
+    let rect = Rect::from_center_size(at + vec2(0.0, 26.0), vec2(520.0, 88.0));
+    for i in 0..4 {
+        let glow = color.gamma_multiply(0.05);
+        pen.painter
+            .rect_filled(rect.expand(4.0 + 4.0 * i as f32), 14.0, glow);
+    }
+    pen.board(rect, color.gamma_multiply(0.75));
+    let bright = color.lerp_to_gamma(Color32::WHITE, 0.35);
+    let title = rect.center_top() + vec2(0.0, 30.0);
+    pen.text(title, Align2::CENTER_CENTER, text, 25.0, bright);
+    let bar = Rect::from_center_size(rect.center_bottom() - vec2(0.0, 23.0), vec2(480.0, 18.0));
+    pen.bar(bar, share, color);
+    if let Some(note) = note {
+        let below = rect.center_bottom() + vec2(0.0, 16.0);
+        pen.text(below, Align2::CENTER_CENTER, note, 18.0, TEXT);
+    }
+}
+
+fn compass(pen: &Pen, game: &GameView, center: Pos2) {
+    let state = game.session.state();
+    let half = 280.0;
+    let strip = Rect::from_center_size(center, vec2(2.0 * half, 26.0));
+    let back = Color32::from_black_alpha(95);
     pen.painter.rect_filled(strip, 4.0, back);
     let place = |angle: f32| {
         // Things to the side stay at the edge, so that every marker shows where to turn.
@@ -235,6 +756,9 @@ fn time_and_compass(pen: &Pen, game: &GameView) {
             pen.text(at, Align2::CENTER_CENTER, name, 15.0, FAINT);
         }
     }
+    let fighting = engaged(state).is_some();
+    // Only a real compass tells how far it is.
+    let precise = state.player.inventory.gear.contains(&Gear::Compass);
     for zone in Zone::ALL {
         let site = game.sites.zone(zone);
         let defeated = zone.boss().is_some_and(|kind| {
@@ -247,16 +771,14 @@ fn time_and_compass(pen: &Pen, game: &GameView) {
             Zone::Forest | Zone::TidalCave | Zone::Ruins => ACCENT,
         };
         let x = place(bearing(camera.yaw, camera.position, site));
-        let top = strip.bottom() + 2.0;
         pen.painter.line_segment(
             [pos2(x, strip.top()), pos2(x, strip.bottom())],
             (3.0, color),
         );
-        // In a fight only the way to the ship matters, and the boss needs the space.
-        if engaged(state).is_some() && zone != Zone::Beach {
+        // In a fight only the way to the ship matters.
+        if fighting && zone != Zone::Beach {
             continue;
         }
-        let distance = (site - camera.position).with_y(0.0).length();
         // Each has a line of its own, because markers often meet at an edge.
         let line = match zone {
             Zone::Beach => 0.0,
@@ -264,222 +786,370 @@ fn time_and_compass(pen: &Pen, game: &GameView) {
             Zone::TidalCave => 2.0,
             Zone::Ruins => 3.0,
         };
-        let text = format!(
-            "{} {distance:.0} {}",
-            pen.lang.zone(zone),
-            pen.lang.pick("ม.", "m")
-        );
-        let at = pos2(x, top + line * 17.0);
-        pen.text(at, Align2::CENTER_TOP, &text, 15.0, color);
+        let distance = (site - camera.position).with_y(0.0).length();
+        let mut text = pen.lang.zone(zone).to_string();
+        if precise {
+            text += &format!(" {distance:.0} {}", pen.lang.pick("ม.", "m"));
+        }
+        let at = pos2(x, strip.bottom() + 2.0 + line * 17.0);
+        pen.text(at, Align2::CENTER_TOP, &text, 14.0, color);
     }
-
-    let time = &state.day_night;
-    let (hours, minutes) = clock(time);
-    let text = match pen.lang {
-        Lang::Thai => format!(
-            "วันที่ {} · {} {hours:02}:{minutes:02}",
-            time.day,
-            pen.lang.phase(time.phase)
-        ),
-        Lang::English => format!(
-            "Day {} · {} {hours:02}:{minutes:02}",
-            time.day,
-            pen.lang.phase(time.phase)
-        ),
-    };
-    let color = match time.phase {
-        DayPhase::Day => TEXT,
-        DayPhase::Night => Color32::from_rgb(150, 175, 235),
-    };
-    let left = pos2(pen.screen.left() + 30.0, pen.screen.top() + 44.0);
-    pen.text(left, Align2::LEFT_CENTER, &text, 21.0, color);
-    let bar = Rect::from_min_size(left + vec2(0.0, 16.0), vec2(230.0, 7.0));
-    pen.bar(bar, time.progress(), color);
-
-    if let RunState::Departing { ticks_left } = state.run {
-        let away = state.player.position.distance(state.shipyard.position) > config::BOARDING_RANGE;
-        let text = if ticks_left == 0 && away {
-            pen.lang
-                .pick(
-                    "เรือพร้อมแล้ว กลับไปที่เรือ!",
-                    "The ship is ready. Get back to it!",
-                )
-                .to_string()
-        } else {
-            let left = minutes_and_seconds(ticks_left);
-            match pen.lang {
-                Lang::Thai => format!("ออกเรือใน {left}"),
-                Lang::English => format!("Leaving in {left}"),
-            }
-        };
-        let at = pos2(center.x, pen.screen.top() + 170.0);
-        pen.text(at, Align2::CENTER_CENTER, &text, 32.0, ACCENT);
+    // The chart knows where to look for what is missing.
+    if state.player.inventory.gear.contains(&Gear::Chart)
+        && let Some((icon, at)) = nearest_find(state)
+    {
+        let x = place(bearing(camera.yaw, camera.position, at));
+        pen.icon(pos2(x, center.y), 26.0, icon, 1.0);
     }
 }
 
-fn boss_bar(pen: &Pen, state: &GameState) {
-    let Some(boss) = engaged(state) else {
-        return;
-    };
-    let center = pos2(pen.screen.center().x, pen.screen.top() + 142.0);
-    pen.text(
-        center,
-        Align2::CENTER_CENTER,
-        pen.lang.boss(boss.kind),
-        22.0,
-        ACCENT,
-    );
-    let shielded = boss.is_shielded(state.tide_level());
-    let color = if shielded {
-        Color32::from_rgb(70, 140, 170)
-    } else {
-        Color32::from_rgb(190, 50, 40)
-    };
-    let bar = Rect::from_center_size(center + vec2(0.0, 26.0), vec2(520.0, 18.0));
-    pen.bar(bar, boss.hp / boss.kind.spec().max_hp, color);
-    let note = match boss.state {
-        BossState::Stagger { .. } => Some(pen.lang.pick("มึนอยู่ โจมตีเลย!", "Staggered. Strike now!")),
-        _ if shielded => Some(pen.lang.pick(
-            "น้ำทะเลปกป้องมันอยู่ รอน้ำลง",
-            "The sea protects it. Wait for low tide",
-        )),
-        _ if boss.is_raging() => Some(pen.lang.pick("คลุ้มคลั่ง", "Raging")),
-        _ => None,
-    };
-    if let Some(note) = note {
-        let at = center + vec2(0.0, 50.0);
-        pen.text(at, Align2::CENTER_CENTER, note, 17.0, TEXT);
-    }
+/// The nearest thing that has something of what the next goal still needs.
+fn nearest_find(state: &GameState) -> Option<(Icon, Vec3)> {
+    let shortage = state.shortage(state.goal());
+    let at = state.player.position;
+    let lying = state.pickups.iter().filter_map(|pickup| match pickup.loot {
+        Loot::Resource { kind, .. } => Some((kind, pickup.position)),
+        Loot::ShipPart(_) => None,
+    });
+    let growing = (state.nodes.iter())
+        .filter(|node| node.stands())
+        .flat_map(|node| (node.kind.yields().iter()).map(|(kind, _)| (*kind, node.position)));
+    lying
+        .chain(growing)
+        .filter(|(kind, _)| shortage.contains_key(kind))
+        .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+        .map(|(kind, place)| (Icon::Resource(kind), place))
 }
 
-fn possessions(pen: &Pen, state: &GameState) {
-    let right = pen.screen.right() - 30.0;
-    let mut y = pen.screen.top() + 44.0;
-    let mut line = |text: &str, color| {
-        pen.text(pos2(right, y), Align2::RIGHT_CENTER, text, 18.0, color);
-        y += 27.0;
-    };
-    let ship = &state.shipyard;
-    let (installed, all) = ship.progress();
-    line(
-        &format!(
-            "{} {installed}/{all}",
-            pen.lang.pick("ชิ้นส่วนเรือ", "Ship parts")
-        ),
-        if ship.is_complete() { GOOD } else { TEXT },
-    );
-    // The ship can only be hurt, and repaired, once it is complete.
-    if ship.is_complete() {
-        let share = ship.hp / config::SHIP_MAX_HP;
-        line(
-            &format!("{} {:.0}%", pen.lang.pick("สภาพเรือ", "Ship"), share * 100.0),
-            if share < 0.35 { BAD } else { TEXT },
-        );
+const SLOT: f32 = 90.0;
+const GAP: f32 = 9.0;
+
+/// A wooden frame with six slots. Returns the middle of each and the frame.
+fn frame(pen: &Pen) -> ([Pos2; 6], Rect) {
+    let width = 6.0 * SLOT + 5.0 * GAP;
+    let middle = pos2(pen.screen.center().x, pen.screen.bottom() - 112.0);
+    let rect = Rect::from_center_size(middle, vec2(width + 34.0, SLOT + 34.0));
+    let painter = pen.painter;
+    painter.rect_filled(rect.expand(3.0), 6.0, DARK_WOOD);
+    painter.rect_filled(rect, 5.0, WOOD);
+    painter.rect_filled(rect.shrink(8.0), 4.0, DARK_WOOD);
+    // Grain on the frame, and lashings at its corners.
+    for (i, y) in [rect.top() + 4.0, rect.bottom() - 4.0]
+        .into_iter()
+        .enumerate()
+    {
+        for j in 0..7 {
+            let x = rect.left() + 22.0 + 84.0 * j as f32 + 17.0 * i as f32;
+            let grain = Stroke::new(1.2, Color32::from_rgb(98, 70, 46));
+            let end = (x + 58.0).min(rect.right() - 18.0);
+            painter.line_segment([pos2(x, y), pos2(end, y + 0.6)], grain);
+        }
     }
-    let inventory = &state.player.inventory;
-    for part in &inventory.ship_parts {
-        let carried = pen.lang.pick("ถืออยู่", "Carrying");
-        line(&format!("{carried}: {}", pen.lang.part(*part)), ACCENT);
-    }
-    for kind in [
-        ResourceKind::Wood,
-        ResourceKind::Stone,
-        ResourceKind::Fiber,
-        ResourceKind::Scrap,
+    let rope = Color32::from_rgb(150, 116, 74);
+    for corner in [
+        rect.left_top(),
+        rect.right_top(),
+        rect.left_bottom(),
+        rect.right_bottom(),
     ] {
-        let amount = inventory.resources.get(&kind).copied().unwrap_or(0);
-        line(&format!("{} {amount}", pen.lang.resource(kind)), TEXT);
+        painter.circle_filled(corner, 11.0, DARK_WOOD);
+        for way in [vec2(1.0, 1.0), vec2(1.0, -1.0)] {
+            let stroke = Stroke::new(4.0, rope);
+            painter.line_segment([corner - way * 8.0, corner + way * 8.0], stroke);
+        }
     }
-    for (tool, tier) in &inventory.tools {
-        let name = match pen.lang {
-            Lang::Thai => format!("{}{}", pen.lang.tool(*tool), pen.lang.tier(*tier)),
-            Lang::English => format!("{} {}", pen.lang.tier(*tier), pen.lang.tool(*tool)),
+    let first = rect.left() + 17.0 + SLOT / 2.0;
+    let centers = std::array::from_fn(|i| pos2(first + (SLOT + GAP) * i as f32, middle.y));
+    (centers, rect)
+}
+
+fn slot(pen: &Pen, center: Pos2, number: usize, lit: bool, icon: Icon, fade: f32) -> Rect {
+    let rect = Rect::from_center_size(center, vec2(SLOT, SLOT));
+    let painter = pen.painter;
+    if lit {
+        for i in 0..4 {
+            let glow = Color32::from_rgba_unmultiplied(255, 190, 60, 30);
+            painter.rect_filled(rect.expand(2.0 + 2.0 * i as f32), 8.0, glow);
+        }
+    }
+    let back = if lit {
+        Color32::from_rgb(92, 68, 40)
+    } else {
+        Color32::from_rgb(54, 42, 32)
+    };
+    painter.rect_filled(rect, 6.0, back);
+    let edge = if lit {
+        Stroke::new(3.0, Color32::from_rgb(255, 208, 96))
+    } else {
+        Stroke::new(2.0, Color32::from_rgb(112, 90, 66))
+    };
+    painter.rect_stroke(rect, 6.0, edge, StrokeKind::Inside);
+    pen.icon(center + vec2(2.0, 4.0), SLOT * 0.70, icon, fade);
+    let at = rect.left_top() + vec2(9.0, 14.0);
+    let number = (number + 1).to_string();
+    pen.text(at, Align2::LEFT_CENTER, &number, 18.0, TEXT);
+    rect
+}
+
+/// Below the slots: what the keys do.
+fn keys(pen: &Pen, frame: Rect, text: &str) {
+    let at = frame.center_bottom() + vec2(0.0, 24.0);
+    let back = Rect::from_center_size(at, vec2(pen.width(text, 17.0) + 44.0, 32.0));
+    let fill = Color32::from_rgba_unmultiplied(28, 21, 16, 215);
+    pen.painter.rect_filled(back, 5.0, fill);
+    pen.text(at, Align2::CENTER_CENTER, text, 17.0, TEXT);
+}
+
+fn hotbar(pen: &Pen, state: &GameState) {
+    let inventory = &state.player.inventory;
+    let (centers, rect) = frame(pen);
+    for (i, (slot_kind, center)) in Slot::ALL.into_iter().zip(centers).enumerate() {
+        let lit = slot_kind.is_in_use(state);
+        match slot_kind.content(state) {
+            Content::Tool(tool) => {
+                let condition = inventory.condition(tool);
+                let fade = if condition.is_some() { 1.0 } else { 0.22 };
+                let rect = slot(pen, center, i, lit, Icon::Tool(tool), fade);
+                if let Some(condition) = condition {
+                    // How much of it is left before it is blunt or burnt out.
+                    let line = Rect::from_min_size(
+                        rect.left_bottom() + vec2(8.0, -11.0),
+                        vec2((SLOT - 16.0) * condition, 4.0),
+                    );
+                    let color = match condition {
+                        c if c > 0.5 => GOOD,
+                        c if c > 0.2 => ACCENT,
+                        _ => BAD,
+                    };
+                    pen.painter.rect_filled(line, 2.0, color);
+                }
+            }
+            Content::Supply(kind) => {
+                let amount = inventory.supply(kind);
+                let fade = if amount > 0 { 1.0 } else { 0.22 };
+                let rect = slot(pen, center, i, lit, Icon::Supply(kind), fade);
+                if amount > 0 {
+                    let at = rect.right_bottom() - vec2(9.0, 14.0);
+                    let text = format!("×{amount}");
+                    pen.text(at, Align2::RIGHT_CENTER, &text, 17.0, TEXT);
+                }
+            }
+        }
+    }
+    let text = pen.lang.pick(
+        "[B] สร้าง  •  [I] คราฟต์  •  [E] ใช้  •  [1-6] หยิบของ",
+        "[B] Build  •  [I] Inventory  •  [E] Interact  •  [1-6] Hotbar",
+    );
+    keys(pen, rect, text);
+    // Bolts for the crossbow.
+    if state.player.weapon() == Some(sim::ToolKind::Crossbow) {
+        let bolts = [sim::SupplyKind::VenomBolt, sim::SupplyKind::Bolt];
+        for (i, kind) in bolts.into_iter().enumerate() {
+            let at = rect.right_center() + vec2(42.0, -24.0 + 48.0 * i as f32);
+            pen.icon(at, 34.0, Icon::Supply(kind), 1.0);
+            let text = format!("×{}", inventory.supply(kind));
+            let at = at + vec2(22.0, 0.0);
+            pen.text(at, Align2::LEFT_CENTER, &text, 18.0, TEXT);
+        }
+    }
+}
+
+/// The same frame with the row of buildings that contains the chosen one.
+fn build_menu(pen: &Pen, game: &GameView, ghost: &Ghost) {
+    let lang = pen.lang;
+    let state = game.session.state();
+    let all = BuildingKind::ALL;
+    let index = all.iter().position(|kind| *kind == ghost.kind).unwrap_or(0);
+    let row = index / 6;
+    let (centers, rect) = frame(pen);
+    for (i, center) in centers.into_iter().enumerate() {
+        let Some(kind) = all.get(row * 6 + i).copied() else {
+            break;
         };
-        line(&name, FAINT);
+        let spec = kind.spec();
+        let unlocked = spec
+            .part
+            .is_none_or(|part| state.shipyard.installed.contains(&part));
+        let fade = if unlocked { 1.0 } else { 0.25 };
+        slot(
+            pen,
+            center,
+            i,
+            kind == ghost.kind,
+            Icon::Building(kind),
+            fade,
+        );
+    }
+    let pages = all.len().div_ceil(6);
+    for i in 0..pages {
+        let x = rect.center().x + (i as f32 - (pages - 1) as f32 / 2.0) * 16.0;
+        let color = if i == row {
+            ACCENT
+        } else {
+            Color32::from_gray(110)
+        };
+        pen.painter
+            .circle_filled(pos2(x, rect.top() - 10.0), 4.0, color);
+    }
+    let text = lang.pick(
+        "[คลิก] วาง  •  [ล้อเมาส์ / Q F] เลือก  •  [R] หมุน  •  [B] ออก",
+        "[Click] Place  •  [Wheel / Q F] Choose  •  [R] Turn  •  [B] Leave",
+    );
+    keys(pen, rect, text);
+    let at = pos2(rect.center().x, rect.top() - 62.0);
+    let cost = ghost.kind.spec().cost;
+    plaque(
+        pen,
+        at,
+        lang.building(ghost.kind),
+        cost,
+        state,
+        ghost.allowed.err().map(|reason| lang.rejection(reason)),
+    );
+}
+
+/// A name with what it costs, and why it is not possible.
+fn plaque(pen: &Pen, at: Pos2, name: &str, cost: Cost, state: &GameState, refused: Option<&str>) {
+    let parts: Vec<_> = (cost.iter())
+        .map(|(kind, amount)| {
+            let owned = state.player.inventory.count(*kind);
+            let text = format!("{} {owned}/{amount}", pen.lang.resource(*kind));
+            let width = pen.width(&text, 17.0);
+            (Icon::Resource(*kind), text, width, owned >= *amount)
+        })
+        .collect();
+    let line: f32 = parts.iter().map(|part| part.2 + 46.0).sum();
+    let width = line.max(pen.width(name, 22.0)).max(200.0) + 40.0;
+    let rect = Rect::from_center_size(at, vec2(width, if cost.is_empty() { 44.0 } else { 74.0 }));
+    pen.board(rect, DARK_BRASS);
+    let title = rect.center_top() + vec2(0.0, 22.0);
+    pen.text(title, Align2::CENTER_CENTER, name, 22.0, ACCENT);
+    let mut x = rect.center().x - line / 2.0;
+    for (icon, text, width, enough) in parts {
+        let y = rect.top() + 52.0;
+        pen.icon(pos2(x + 15.0, y), 26.0, icon, 1.0);
+        let color = if enough { TEXT } else { BAD };
+        pen.text(pos2(x + 32.0, y), Align2::LEFT_CENTER, &text, 17.0, color);
+        x += width + 46.0;
+    }
+    if let Some(refused) = refused {
+        let above = rect.center_top() - vec2(0.0, 22.0);
+        let back = Rect::from_center_size(above, vec2(pen.width(refused, 19.0) + 30.0, 32.0));
+        let shade = Color32::from_rgba_unmultiplied(20, 8, 6, 225);
+        pen.painter.rect_filled(back, 5.0, shade);
+        pen.text(above, Align2::CENTER_CENTER, refused, 19.0, BAD);
     }
 }
 
 fn prompt(pen: &Pen, game: &GameView) {
     let state = game.session.state();
-    let center = pen.screen.center();
     let lang = pen.lang;
-    if let Some(ghost) = game.ghost {
-        let at = pos2(center.x, pen.screen.bottom() - 120.0);
-        let back = Rect::from_center_size(at + vec2(0.0, 14.0), vec2(620.0, 74.0));
-        let shade = Color32::from_black_alpha(150);
-        pen.painter.rect_filled(back, 6.0, shade);
-        for (key, kind, side) in [
-            (1, BuildingKind::Fence, -1.0),
-            (2, BuildingKind::SpikeTrap, 0.0),
-            (3, BuildingKind::Torch, 1.0),
-        ] {
-            let text = format!("[{key}] {}", lang.building(kind));
-            let color = if kind == ghost.kind { ACCENT } else { TEXT };
-            let place = at + vec2(side * 170.0, 0.0);
-            pen.text(place, Align2::CENTER_CENTER, &text, 20.0, color);
+    let mut hammer: Cost = &[];
+    let mut what = game.action.map(|action| match action {
+        Action::Interact(Interaction::PickUp(loot)) => {
+            let name = lang.loot(loot);
+            (
+                format!("[E] {} {name}", lang.pick("เก็บ", "PICK UP")),
+                &[] as Cost,
+            )
         }
-        let mut costs = String::new();
-        for (kind, amount) in ghost.kind.spec().cost {
-            costs += &format!("{} {amount}   ", lang.resource(*kind));
+        Action::Interact(Interaction::Ship(work)) => {
+            let cost: Cost = match work {
+                ShipWork::Repair => config::SHIP_REPAIR_COST,
+                ShipWork::BuildSlipway => config::SLIPWAY_COST,
+                ShipWork::InstallParts | ShipWork::Depart => &[],
+            };
+            (format!("[E] {}", lang.ship_work(work)), cost)
         }
-        costs += lang.pick(
-            "คลิกซ้าย วาง · R หมุน · B ออก",
-            "Left click places · R turns · B leaves",
-        );
-        let below = at + vec2(0.0, 28.0);
-        pen.text(below, Align2::CENTER_CENTER, &costs, 17.0, FAINT);
-        if let Err(reason) = ghost.allowed {
-            let above = at - vec2(0.0, 48.0);
-            let back = Rect::from_center_size(above, vec2(380.0, 34.0));
-            pen.painter.rect_filled(back, 6.0, shade);
-            // The refused building behind it is red as well.
-            pen.painter.rect_filled(back, 6.0, shade);
-            let reason = lang.rejection(reason);
-            pen.text(above, Align2::CENTER_CENTER, reason, 19.0, BAD);
+        Action::Interact(Interaction::PartsMissing) => {
+            let text = "Parts are missing. Defeat the bosses to get them";
+            let text = lang.pick("เรือยังขาดชิ้นส่วน เอาชนะบอสเพื่อหามา", text);
+            (text.to_string(), &[] as Cost)
         }
-        return;
+        Action::Repair(_, kind) => {
+            let name = lang.building(kind);
+            let text = format!("[E] {} {name}", lang.pick("ซ่อม", "REPAIR"));
+            (text, kind.spec().repair)
+        }
+        Action::Tend(_, kind, operation, cost) => {
+            (format!("[E] {}", lang.operation(kind, operation)), cost)
+        }
+        Action::Open(station) => {
+            let name = lang.station(station);
+            (
+                format!("[E] {} {name}", lang.pick("ใช้", "USE")),
+                &[] as Cost,
+            )
+        }
+    });
+    if what.is_none() {
+        // Something to strike with the right tool.
+        let camera = game.camera;
+        let facing = glam::Vec2::new(camera.yaw.sin(), -camera.yaw.cos());
+        what = state.node_ahead(facing).map(|index| {
+            let node = &state.nodes[index];
+            let name = lang.node(node.kind);
+            let tool = match node.kind {
+                NodeKind::Palm | NodeKind::Tree => lang.pick("ขวาน", "axe"),
+                NodeKind::Rock => lang.pick("อีเต้อ", "pickaxe"),
+                NodeKind::Wreck => lang.pick("ขวานหรืออีเต้อ", "axe or pickaxe"),
+            };
+            let left = node.hp / node.kind.max_hp() * 100.0;
+            let text = match lang {
+                Lang::Thai => format!("[คลิก] ใช้{tool}กับ{name}  {left:.0}%"),
+                Lang::English => format!("[Click] {name}, use an {tool}  {left:.0}%"),
+            };
+            (text, &[] as Cost)
+        });
     }
-
-    let at = center + vec2(0.0, 76.0);
-    if let Some(action) = aim::interaction(state) {
-        let what = match action {
-            Interaction::PickUp(loot) => {
-                format!("[E] {} {}", lang.pick("เก็บ", "Pick up"), lang.loot(loot))
-            }
-            Interaction::InstallParts => {
-                format!("[E] {}", lang.pick("ติดตั้งชิ้นส่วนเรือ", "Install the ship part"))
-            }
-            Interaction::RepairShip => format!(
-                "[E] {} ({} {})",
-                lang.pick("ซ่อมเรือ", "Repair the ship"),
-                lang.resource(ResourceKind::Wood),
-                config::SHIP_REPAIR_COST[0].1,
-            ),
-            Interaction::Depart => format!("[E] {}", lang.pick("ออกเรือ", "Set off")),
-            Interaction::PartsMissing => lang
-                .pick(
-                    "เรือยังขาดชิ้นส่วน เอาชนะบอสเพื่อหามา",
-                    "Parts are missing. Defeat the bosses to get them",
-                )
-                .to_string(),
-        };
-        pen.text(at, Align2::CENTER_CENTER, &what, 20.0, TEXT);
+    let at = pen.screen.center() + vec2(0.0, 74.0);
+    if let Some((text, cost)) = &what {
+        hammer = cost;
+        let need = needs(lang, cost);
+        let wide = pen.width(text, 23.0).max(pen.width(&need, 17.0)) + 34.0;
+        let tall = if cost.is_empty() { 42.0 } else { 66.0 };
+        let rect = Rect::from_min_size(at - vec2(wide / 2.0, 20.0), vec2(wide, tall));
+        let fill = Color32::from_rgba_unmultiplied(20, 18, 16, 165);
+        pen.painter.rect_filled(rect, 6.0, fill);
+        pen.text(at, Align2::CENTER_CENTER, text, 23.0, TEXT);
+        if !cost.is_empty() {
+            let enough =
+                (cost.iter()).all(|(kind, amount)| state.player.inventory.count(*kind) >= *amount);
+            let color = if enough { FAINT } else { BAD };
+            let below = at + vec2(0.0, 27.0);
+            pen.text(below, Align2::CENTER_CENTER, &need, 17.0, color);
+        }
     }
     if let Some(building) = game.aimed_building {
         let max_hp = building.kind.spec().max_hp;
         let name = lang.building(building.kind);
         let mut text = format!("{name} {:.0}/{max_hp:.0}", building.hp);
-        if building.hp < max_hp {
+        if building.hp < max_hp && !matches!(game.action, Some(Action::Repair(..))) {
             text += lang.pick("  [H] ซ่อม", "  [H] Repair");
         }
-        let above = at + Vec2::new(0.0, -28.0);
-        pen.text(above, Align2::CENTER_CENTER, &text, 18.0, FAINT);
+        let below = if hammer.is_empty() { 40.0 } else { 66.0 };
+        let at = at + vec2(0.0, if what.is_some() { below } else { -24.0 });
+        pen.text(at, Align2::CENTER_CENTER, &text, 17.0, FAINT);
     }
 }
 
+fn needs(lang: Lang, cost: Cost) -> String {
+    let mut text = lang.pick("(ใช้ ", "(Requires: ").to_string();
+    for (i, (kind, amount)) in cost.iter().enumerate() {
+        if i > 0 {
+            text += ", ";
+        }
+        text += &match lang {
+            Lang::Thai => format!("{} {amount}", lang.resource(*kind)),
+            Lang::English => format!("{amount} {}", lang.resource(*kind)),
+        };
+    }
+    text + ")"
+}
+
 fn messages(pen: &Pen, feed: &Feed) {
-    let left = pen.screen.left() + 30.0;
-    let mut y = pen.screen.center().y - 60.0;
+    let left = pen.screen.left() + 48.0;
+    let mut y = pen.screen.center().y + 30.0;
     for (event, age) in &feed.messages {
         let Some(text) = pen.lang.event(event) else {
             continue;
@@ -489,9 +1159,13 @@ fn messages(pen: &Pen, feed: &Feed) {
             GameEvent::CommandRejected(_)
             | GameEvent::BuildingDestroyed { .. }
             | GameEvent::DepartureFailed
+            | GameEvent::ToolBroke(_)
+            | GameEvent::StormStarted
+            | GameEvent::AlarmRaised { .. }
             | GameEvent::WaveStarted { .. } => BAD,
             GameEvent::BossDefeated(_)
             | GameEvent::ShipPartInstalled(_)
+            | GameEvent::SlipwayBuilt
             | GameEvent::DepartureStarted => ACCENT,
             _ => TEXT,
         };
@@ -535,6 +1209,27 @@ mod tests {
         assert_eq!(at(DayPhase::Night, 0.75), (3, 0));
         assert_eq!(minutes_and_seconds(config::DEPARTURE_TICKS), "3:00");
         assert_eq!(minutes_and_seconds(1), "0:01");
+    }
+
+    #[test]
+    fn the_needle_goes_round_once_a_day() {
+        let at = |phase: DayPhase, share: f32| {
+            needle(&DayNightState {
+                day: 1,
+                phase,
+                elapsed_ticks: (phase.duration_ticks() as f32 * share) as u32,
+            })
+        };
+        assert!(
+            (at(DayPhase::Day, 0.0) + FRAC_PI_2).abs() < 1e-3,
+            "left at dawn"
+        );
+        assert!(at(DayPhase::Day, 0.5).abs() < 1e-3, "up at noon");
+        assert!(
+            (at(DayPhase::Night, 0.0) - FRAC_PI_2).abs() < 1e-3,
+            "right at dusk"
+        );
+        assert!((at(DayPhase::Night, 0.5) - 2.0 * FRAC_PI_2).abs() < 1e-3);
     }
 
     #[test]

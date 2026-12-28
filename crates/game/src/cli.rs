@@ -23,7 +23,7 @@ files:
   --time HOUR           start at this time of day from 0 to 24 (default 6, sunrise);
                           the sun sets at 18
   --quality NAME        auto, low, medium, high (default) or ultra
-  --scene NAME          set up a situation: enemies, build, build-blocked, pickups, swipe,
+  --scene NAME          set up a situation: beach, workshop, enemies, build, build-blocked, pickups, swipe,
                           charge, slam, stagger, departure or drowning
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit

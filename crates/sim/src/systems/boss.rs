@@ -248,6 +248,8 @@ fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundi
         ground,
         buildings: &state.buildings,
         ship: state.shipyard.position.xz(),
+        // Bosses break through any undergrowth.
+        nodes: &[],
     }
 }
 

@@ -1,7 +1,12 @@
 //! Balance values. Specs use exhaustive `match`, so a new variant does not
 //! compile until it has been balanced here.
 
-use crate::model::{BossAttack, BossKind, BuildingKind, EnemyKind, Loot, ResourceKind, ToolTier};
+use glam::Vec2;
+
+use crate::model::{
+    BossAttack, BossKind, BuildingKind, EnemyKind, Loot, NodeKind, ResourceKind, ShipPart, Station,
+    SupplyKind, ToolKind, ToolTier,
+};
 
 pub const TICK_HZ: u32 = 64;
 pub const TICK_SECONDS: f32 = 1.0 / TICK_HZ as f32;
@@ -64,13 +69,67 @@ pub const BUILDING_CELL: f32 = 2.0;
 pub const BUILD_RANGE: f32 = 5.0;
 /// Largest height difference between a cell's middle and its corners.
 pub const MAX_BUILD_RISE: f32 = 0.8;
-/// Paid for every hammer blow that repairs something.
-pub const REPAIR_COST: Cost = &[(ResourceKind::Wood, 1)];
+/// How close a station has to be to craft at it, and to build what needs it.
+pub const STATION_RANGE: f32 = 5.0;
+pub const BUILD_STATION_RANGE: f32 = 25.0;
+
+/// A burning campfire keeps off the cold this far. At night it also heals.
+pub const FIRE_RANGE: f32 = 7.0;
+/// Factor on the recovery of stamina in the cold, and with a full water bag.
+pub const COLD_FACTOR: f32 = 0.5;
+pub const WATER_BAG_FACTOR: f32 = 1.5;
+/// A tent shelters, and a hammock heals, this far from its middle.
+pub const SHELTER_RANGE: f32 = 2.5;
+pub const HAMMOCK_HEAL_PER_SECOND: f32 = 3.0;
+
+/// Acid rain never falls before this, so that nobody meets it in the first hours.
+pub const FIRST_STORM_TICKS: u32 = seconds(18 * 60);
+pub const CLEAR_MIN_TICKS: u32 = seconds(9 * 60);
+pub const CLEAR_MAX_TICKS: u32 = seconds(16 * 60);
+pub const STORM_TICKS: u32 = seconds(70);
+/// Dealt once per second without shelter.
+pub const ACID_DAMAGE: f32 = 0.4;
+
+/// Damage of any unsuitable tool to a tree or rock.
+pub const BLUNT_HARVEST: f32 = 2.0;
+/// How far past its surface a tree or rock can be struck from.
+pub const HARVEST_REACH: f32 = 2.0;
+/// Days until something harvested is back.
+pub const REGROW_DAYS: u32 = 3;
+
+pub const CROSSBOW_RANGE: f32 = 32.0;
+/// Bolts hit within this distance of their line.
+pub const BOLT_RADIUS: f32 = 0.7;
+pub const VENOM_TICKS: u32 = seconds(6);
+/// Once per second.
+pub const VENOM_DAMAGE: f32 = 6.0;
+/// Against bosses, which venom does not poison.
+pub const VENOM_BOSS_FACTOR: f32 = 1.4;
 
 /// An enemy on a trap is hurt, and the trap worn, once per interval.
 pub const TRAP_INTERVAL_TICKS: u32 = 32;
 pub const TRAP_DAMAGE: f32 = 10.0;
 pub const TRAP_WEAR: f32 = 5.0;
+pub const SPLINTER_RADIUS: f32 = 2.6;
+pub const SPLINTER_DAMAGE: f32 = 35.0;
+pub const STEEL_TRAP_DAMAGE: f32 = 45.0;
+pub const STEEL_TRAP_TICKS: u32 = seconds(4);
+/// Per interval, to everybody who stands in burning pitch.
+pub const MOAT_DAMAGE: f32 = 9.0;
+/// Lit pitch sets off more pitch this many cells away, once it has burned for this long.
+pub const MOAT_SPREAD_TICKS: u32 = 16;
+pub const ALARM_RANGE: f32 = 9.0;
+/// Enemies smell bait from this far.
+pub const BAIT_RANGE: f32 = 16.0;
+pub const THORN_DAMAGE: f32 = 6.0;
+/// Spotlights need a running generator this close, and light this far.
+pub const POWER_RANGE: f32 = 20.0;
+pub const SPOTLIGHT_RANGE: f32 = 13.0;
+pub const PHOSPHOR_RANGE: f32 = 6.0;
+/// Factors on the speed of an enemy; the strongest one counts.
+pub const PITCH_PACE: f32 = 0.45;
+pub const LIGHT_PACE: f32 = 0.6;
+pub const VENOM_PACE: f32 = 0.7;
 
 /// A wave has `WAVE_BASE + WAVE_GROWTH * day` enemies, up to `WAVE_MAX`.
 pub const WAVE_BASE: u32 = 4;
@@ -84,11 +143,15 @@ pub const BRUTE_FIRST_DAY: u32 = 2;
 pub const BRUTE_EVERY: u32 = 4;
 /// Every morning, each kind of resource is filled up to this many pickups, of this amount each.
 /// Counted by kind, so that wood keeps coming even if nobody collects the rest.
-pub const FORAGE: [(ResourceKind, usize, u32); 4] = [
+pub const FORAGE: [(ResourceKind, usize, u32); 8] = [
     (ResourceKind::Wood, 26, 4),
     (ResourceKind::Fiber, 16, 3),
     (ResourceKind::Stone, 9, 4),
     (ResourceKind::Scrap, 9, 3),
+    (ResourceKind::Rope, 6, 2),
+    (ResourceKind::Canvas, 5, 1),
+    (ResourceKind::Resin, 10, 2),
+    (ResourceKind::Coconut, 8, 1),
 ];
 /// They appear between these distances from the ship.
 pub const FORAGE_MIN_DISTANCE: f32 = 10.0;
@@ -119,11 +182,27 @@ pub const BREATH_RECOVERY: u32 = 4;
 pub const DROWNING_DAMAGE: f32 = 8.0;
 
 pub const SHIP_MAX_HP: f32 = 600.0;
+/// The ship is found as a wreck.
+pub const SHIP_FOUND_HP: f32 = 300.0;
+pub const SLIPWAY_COST: Cost = &[
+    (ResourceKind::Plank, 6),
+    (ResourceKind::Nails, 6),
+    (ResourceKind::Rope, 2),
+    (ResourceKind::Pulley, 1),
+];
+/// With the plating, this share of the damage gets through.
+pub const PLATING_FACTOR: f32 = 0.6;
+/// With the windlass, the departure takes this long.
+pub const WINDLASS_DEPARTURE_TICKS: u32 = seconds(2 * 60);
 pub const SHIP_RADIUS: f32 = 3.0;
-/// Nobody can walk closer to the middle of the ship than this plus their own radius.
-pub const SHIP_HULL: f32 = 1.8;
-/// One interaction with a damaged, complete ship costs this and restores `SHIP_REPAIR`.
-pub const SHIP_REPAIR_COST: Cost = &[(ResourceKind::Wood, 5)];
+/// Nobody can walk closer to the keel of the ship than this plus their own radius.
+pub const SHIP_HULL: f32 = 1.6;
+/// Where the bow points, as x and z. A unit vector.
+pub const SHIP_FACING: Vec2 = Vec2::new(0.6, -0.8);
+/// Half the length of the keel.
+pub const SHIP_KEEL: f32 = 2.2;
+/// One interaction with a damaged ship costs this and restores `SHIP_REPAIR`.
+pub const SHIP_REPAIR_COST: Cost = &[(ResourceKind::Wood, 4), (ResourceKind::Resin, 2)];
 pub const SHIP_REPAIR: f32 = 150.0;
 /// How close the player must be to leave with the ship.
 pub const BOARDING_RANGE: f32 = 12.0;
@@ -161,6 +240,12 @@ pub type Cost = &'static [(ResourceKind, u32)];
 pub struct BuildingSpec {
     pub max_hp: f32,
     pub cost: Cost,
+    /// Paid for every hammer blow that repairs it.
+    pub repair: Cost,
+    /// Has to stand within [`BUILD_STATION_RANGE`] of the player.
+    pub station: Option<Station>,
+    /// Has to be installed on the ship.
+    pub part: Option<ShipPart>,
     /// Height of a kind that blocks movement; it fills its whole cell.
     pub solid_height: Option<f32>,
 }
@@ -168,23 +253,271 @@ pub struct BuildingSpec {
 impl BuildingKind {
     pub const fn spec(self) -> BuildingSpec {
         use ResourceKind::*;
+        /// Low enough for the player to jump onto, so nobody can wall themselves in.
+        const SOLID: Option<f32> = Some(1.0);
+        const WOOD: Cost = &[(Wood, 1)];
+        const IRON: Cost = &[(Scrap, 1)];
+        let simple = BuildingSpec {
+            max_hp: 0.0,
+            cost: &[],
+            repair: WOOD,
+            station: None,
+            part: None,
+            solid_height: None,
+        };
         match self {
             Self::Fence => BuildingSpec {
                 max_hp: 150.0,
                 cost: &[(Wood, 4)],
-                // Low enough for the player to jump onto, so nobody can wall themselves in.
-                solid_height: Some(1.0),
-            },
-            Self::SpikeTrap => BuildingSpec {
-                max_hp: 60.0,
-                cost: &[(Wood, 3), (Scrap, 2)],
-                solid_height: None,
+                solid_height: SOLID,
+                ..simple
             },
             Self::Torch => BuildingSpec {
                 max_hp: 30.0,
                 cost: &[(Wood, 1), (Fiber, 2)],
-                solid_height: None,
+                ..simple
             },
+            Self::Campfire => BuildingSpec {
+                max_hp: 80.0,
+                cost: &[(Wood, 4), (Stone, 2)],
+                ..simple
+            },
+            Self::Bench => BuildingSpec {
+                max_hp: 400.0,
+                cost: &[(Wood, 8), (Fiber, 3)],
+                station: Some(Station::Campfire),
+                solid_height: SOLID,
+                ..simple
+            },
+            Self::Forge => BuildingSpec {
+                max_hp: 700.0,
+                cost: &[(Stone, 10), (Wood, 4), (Scrap, 6)],
+                repair: &[(Stone, 1)],
+                station: Some(Station::Bench),
+                solid_height: SOLID,
+                ..simple
+            },
+            Self::CartographyTable => BuildingSpec {
+                max_hp: 100.0,
+                cost: &[(Plank, 4), (Canvas, 1)],
+                station: Some(Station::Bench),
+                part: Some(ShipPart::Rudder),
+                solid_height: SOLID,
+                ..simple
+            },
+            Self::ThornFence => BuildingSpec {
+                max_hp: 240.0,
+                cost: &[(Plank, 4), (Rope, 1)],
+                station: Some(Station::Bench),
+                solid_height: SOLID,
+                ..simple
+            },
+            Self::SpikeTrap => BuildingSpec {
+                max_hp: 60.0,
+                cost: &[(Wood, 3), (Scrap, 2)],
+                station: Some(Station::Bench),
+                ..simple
+            },
+            Self::Tripwire => BuildingSpec {
+                max_hp: 30.0,
+                cost: &[(Wood, 2), (Rope, 1)],
+                station: Some(Station::Bench),
+                ..simple
+            },
+            Self::SteelTrap => BuildingSpec {
+                max_hp: 120.0,
+                cost: &[(Iron, 2), (Nails, 2)],
+                repair: IRON,
+                station: Some(Station::Forge),
+                ..simple
+            },
+            Self::PitchMoat => BuildingSpec {
+                max_hp: 100.0,
+                cost: &[(Resin, 2), (Wood, 1)],
+                station: Some(Station::Bench),
+                ..simple
+            },
+            Self::NoiseAlarm => BuildingSpec {
+                max_hp: 20.0,
+                cost: &[(Scrap, 2), (Fiber, 2)],
+                station: Some(Station::Bench),
+                ..simple
+            },
+            Self::Bait => BuildingSpec {
+                max_hp: 90.0,
+                cost: &[(Bone, 2), (PhosphorGland, 1)],
+                repair: &[(Bone, 1)],
+                station: Some(Station::Campfire),
+                ..simple
+            },
+            Self::Tent => BuildingSpec {
+                max_hp: 100.0,
+                cost: &[(Canvas, 3), (Rope, 2), (Wood, 4)],
+                repair: &[(Fiber, 2)],
+                station: Some(Station::Bench),
+                part: Some(ShipPart::Sail),
+                ..simple
+            },
+            Self::Hammock => BuildingSpec {
+                max_hp: 50.0,
+                cost: &[(Canvas, 2), (Rope, 2), (Wood, 2)],
+                repair: &[(Fiber, 2)],
+                station: Some(Station::Bench),
+                part: Some(ShipPart::Sail),
+                ..simple
+            },
+            Self::Generator => BuildingSpec {
+                max_hp: 180.0,
+                cost: &[(Iron, 4), (Scrap, 4), (Rope, 1)],
+                repair: IRON,
+                station: Some(Station::Forge),
+                part: Some(ShipPart::Engine),
+                solid_height: SOLID,
+            },
+            Self::Spotlight => BuildingSpec {
+                max_hp: 60.0,
+                cost: &[(Iron, 2), (Scrap, 2)],
+                repair: IRON,
+                station: Some(Station::Forge),
+                part: Some(ShipPart::Engine),
+                ..simple
+            },
+        }
+    }
+
+    /// The station that it is, if any.
+    pub const fn station(self) -> Option<Station> {
+        match self {
+            Self::Campfire => Some(Station::Campfire),
+            Self::Bench => Some(Station::Bench),
+            Self::Forge => Some(Station::Forge),
+            Self::CartographyTable => Some(Station::CartographyTable),
+            Self::Fence
+            | Self::ThornFence
+            | Self::SpikeTrap
+            | Self::Torch
+            | Self::Tripwire
+            | Self::SteelTrap
+            | Self::PitchMoat
+            | Self::NoiseAlarm
+            | Self::Bait
+            | Self::Tent
+            | Self::Hammock
+            | Self::Generator
+            | Self::Spotlight => None,
+        }
+    }
+
+    /// How long it burns or runs on one filling, or rings.
+    pub const fn active_ticks(self) -> u32 {
+        match self {
+            // From the afternoon through the whole night.
+            Self::Campfire => seconds(8 * 60),
+            Self::Generator => seconds(6 * 60),
+            Self::PitchMoat => seconds(20),
+            Self::NoiseAlarm => seconds(10),
+            Self::Fence
+            | Self::ThornFence
+            | Self::SpikeTrap
+            | Self::Torch
+            | Self::Bench
+            | Self::Forge
+            | Self::CartographyTable
+            | Self::Tripwire
+            | Self::SteelTrap
+            | Self::Bait
+            | Self::Tent
+            | Self::Hammock
+            | Self::Spotlight => 0,
+        }
+    }
+}
+
+impl NodeKind {
+    pub const fn max_hp(self) -> f32 {
+        match self {
+            Self::Palm | Self::Wreck => 40.0,
+            Self::Tree | Self::Rock => 60.0,
+        }
+    }
+
+    pub const fn yields(self) -> Cost {
+        use ResourceKind::*;
+        match self {
+            Self::Palm => &[(Wood, 4), (Fiber, 2), (Coconut, 1)],
+            Self::Tree => &[(Wood, 6), (Resin, 2)],
+            Self::Rock => &[(Stone, 6)],
+            Self::Wreck => &[(Scrap, 4), (Rope, 1), (Canvas, 1)],
+        }
+    }
+
+    /// Radius that blocks movement.
+    pub const fn radius(self) -> f32 {
+        match self {
+            Self::Palm => 0.22,
+            Self::Tree => 0.45,
+            Self::Rock => 0.85,
+            Self::Wreck => 1.0,
+        }
+    }
+}
+
+impl ToolKind {
+    /// Hits that a new one lasts for, or lit ticks for a torch.
+    pub const fn max_uses(self, tier: ToolTier) -> u32 {
+        match self {
+            Self::Torch => seconds(5 * 60),
+            Self::PhosphorTorch => seconds(8 * 60),
+            Self::Axe | Self::Pickaxe | Self::Spear | Self::Hammer | Self::Crossbow => match tier {
+                ToolTier::Wood => 80,
+                ToolTier::Stone => 140,
+                ToolTier::Metal => 260,
+            },
+        }
+    }
+
+    /// Damage of one swing or bolt while the tool is sharp.
+    pub const fn damage(self, tier: ToolTier) -> f32 {
+        match self {
+            Self::Spear => tier.spear_damage(),
+            Self::Axe => tier.spear_damage() * 0.7,
+            Self::Pickaxe | Self::Hammer => tier.spear_damage() * 0.5,
+            Self::Crossbow => 45.0,
+            Self::Torch | Self::PhosphorTorch => BARE_HANDS_DAMAGE,
+        }
+    }
+
+    /// Damage of one swing to something that can be harvested.
+    pub const fn harvest(self, tier: ToolTier, node: NodeKind) -> f32 {
+        let power = match tier {
+            ToolTier::Wood => 10.0,
+            ToolTier::Stone => 14.0,
+            ToolTier::Metal => 21.0,
+        };
+        match (self, node) {
+            (Self::Axe, NodeKind::Palm | NodeKind::Tree | NodeKind::Wreck)
+            | (Self::Pickaxe, NodeKind::Rock | NodeKind::Wreck) => power,
+            (Self::Crossbow, _) => 0.0,
+            (
+                Self::Axe
+                | Self::Pickaxe
+                | Self::Spear
+                | Self::Hammer
+                | Self::Torch
+                | Self::PhosphorTorch,
+                NodeKind::Palm | NodeKind::Tree | NodeKind::Rock | NodeKind::Wreck,
+            ) => BLUNT_HARVEST,
+        }
+    }
+}
+
+impl SupplyKind {
+    /// Hit points that using one restores, for those that can be used.
+    pub const fn heals(self) -> Option<f32> {
+        match self {
+            Self::Meal => Some(20.0),
+            Self::Bandage => Some(40.0),
+            Self::Bolt | Self::VenomBolt => None,
         }
     }
 }
@@ -230,6 +563,30 @@ impl EnemyKind {
                 kind: ResourceKind::Scrap,
                 amount: 3,
             },
+        }
+    }
+}
+
+impl EnemyKind {
+    /// What is found in the body besides [`Self::drops`]. Varies with the id, so that a wave has
+    /// something of everything.
+    pub const fn remains(self, id: u32) -> (ResourceKind, u32) {
+        match (self, id % 3) {
+            (Self::Crawler, 0) => (ResourceKind::VenomGland, 1),
+            (Self::Crawler, 1) => (ResourceKind::PhosphorGland, 1),
+            (Self::Crawler, _) => (ResourceKind::Bone, 1),
+            (Self::Brute, _) => (ResourceKind::Bone, 3),
+        }
+    }
+}
+
+impl BossKind {
+    /// Found besides its ship part.
+    pub const fn remains(self) -> (ResourceKind, u32) {
+        match self {
+            Self::WreckWarden => (ResourceKind::Bone, 8),
+            Self::CoralGolem => (ResourceKind::PhosphorGland, 6),
+            Self::IslandLord => (ResourceKind::VenomGland, 6),
         }
     }
 }
@@ -314,16 +671,6 @@ impl BossKind {
 }
 
 impl ToolTier {
-    /// Cost to craft a tool at this tier.
-    pub const fn cost(self) -> Cost {
-        use ResourceKind::*;
-        match self {
-            Self::Wood => &[(Wood, 5), (Fiber, 3)],
-            Self::Stone => &[(Wood, 5), (Stone, 8), (Fiber, 5)],
-            Self::Metal => &[(Wood, 5), (Scrap, 12), (Fiber, 8)],
-        }
-    }
-
     /// Damage of one swing with a spear of this tier.
     pub const fn spear_damage(self) -> f32 {
         match self {

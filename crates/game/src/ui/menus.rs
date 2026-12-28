@@ -150,8 +150,8 @@ pub fn paused(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         problem_list(ui, lang, problems);
     });
     let keys = lang.pick(
-        "WASD เดิน · Shift วิ่ง · Space กระโดด · C/Alt หลบ · คลิกซ้าย โจมตี · E ใช้/เก็บ · B สร้าง · H ซ่อม · Tab คราฟต์",
-        "WASD move · Shift sprint · Space jump · C/Alt dodge · Left click attack · E use/pick up · B build · H repair · Tab craft",
+        "WASD เดิน · Shift วิ่ง · Space กระโดด · C/Alt หลบ · คลิกซ้าย โจมตี/ตัด · E ใช้/เก็บ · 1-6 หยิบของ · B สร้าง · H ซ่อม · I คราฟต์",
+        "WASD move · Shift sprint · Space jump · C/Alt dodge · Left click attack/chop · E use · 1-6 hotbar · B build · H repair · I craft",
     );
     egui::Area::new(egui::Id::unique("keys"))
         // Above the health and stamina bars, which it would cover in a narrow window.

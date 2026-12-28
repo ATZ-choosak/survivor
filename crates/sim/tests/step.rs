@@ -284,8 +284,9 @@ fn carried_part_is_installed_only_at_the_ship() {
     );
 
     state.player.position = SHIP;
+    state.shipyard.slipway = true;
     assert_eq!(
-        run(&mut state, INTERACT, &FLAT, 2),
+        run(&mut state, INTERACT, &FLAT, 1),
         [GameEvent::ShipPartInstalled(ShipPart::Rudder)]
     );
     assert_eq!(state.shipyard.progress(), (1, 3));
@@ -516,6 +517,7 @@ fn parts_install_only_within_ship_range() {
     for (distance, installed) in [(SHIP_RANGE - 0.1, 1), (SHIP_RANGE + 0.1, 0)] {
         let mut state = new_game();
         state.player.position = SHIP + Vec3::X * distance;
+        state.shipyard.slipway = true;
         state.player.inventory.ship_parts.insert(ShipPart::Sail);
         run(&mut state, INTERACT, &FLAT, 1);
         assert_eq!(state.shipyard.progress().0, installed);
@@ -525,7 +527,7 @@ fn parts_install_only_within_ship_range() {
 #[test]
 fn saves_with_impossible_values_are_rejected() {
     type Break = fn(&mut GameState);
-    let cases: [(&str, Break); 15] = [
+    let cases: [(&str, Break); 22] = [
         ("tick", |s| s.tick = u64::MAX),
         ("day", |s| s.day_night.day = u32::MAX),
         ("time of day", |s| s.day_night.elapsed_ticks = DAY_TICKS),
@@ -551,6 +553,24 @@ fn saves_with_impossible_values_are_rejected() {
                 ticks_left: u32::MAX,
             };
         }),
+        ("enemy ailment", |s| s.enemies[0].held_ticks = u32::MAX),
+        ("building condition", |s| {
+            s.buildings[0].condition = Condition::Active { ticks_left: 1 };
+        }),
+        ("node", |s| s.nodes[0].hp = f32::MAX),
+        ("weather", |s| {
+            s.weather = Weather::AcidRain {
+                ticks_left: u32::MAX,
+            };
+        }),
+        ("tool in hand", |s| s.player.light = Some(ToolKind::Axe)),
+        ("tool in hand", |s| s.player.held = Some(ToolKind::Torch)),
+        ("inventory", |s| {
+            s.player
+                .inventory
+                .supplies
+                .insert(SupplyKind::Meal, u32::MAX);
+        }),
     ];
     for (expected, break_it) in cases {
         let mut state = new_game();
@@ -562,6 +582,7 @@ fn saves_with_impossible_values_are_rejected() {
             cell: GridCell { x: 0, z: 0 },
             rotation: 0,
             hp: 1.0,
+            condition: Condition::Ready,
         });
         let id = state.allocate_id();
         state.enemies.push(Enemy {
@@ -571,6 +592,14 @@ fn saves_with_impossible_values_are_rejected() {
             hp: 1.0,
             target: EnemyTarget::Player,
             attack_cooldown_ticks: 0,
+            venom_ticks: 0,
+            held_ticks: 0,
+        });
+        state.nodes.push(Node {
+            kind: NodeKind::Palm,
+            position: Vec3::ZERO,
+            hp: 1.0,
+            back_on_day: 0,
         });
         assert!(save::from_json(&save::to_json(&state, 1).unwrap(), 1).is_ok());
         break_it(&mut state);
