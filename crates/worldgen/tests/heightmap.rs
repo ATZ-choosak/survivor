@@ -257,9 +257,10 @@ fn fingerprint(map: &Heightmap) -> u64 {
 /// island. Do not update the values without a generator version change that handles that.
 #[test]
 fn golden_output_is_unchanged() {
-    for (seed, expected) in [(1, 0xdae1_2845_e7a7_840c), (42, 0x91f4_9217_f9df_a89d)] {
+    for (seed, expected) in [(1, 0x4030_0a64_2bc1_f88e), (42, 0xda2f_04cd_32c9_73a1)] {
         let map = maps().iter().find(|m| m.config().seed == seed).unwrap();
-        assert_eq!(fingerprint(map), expected, "seed {seed}");
+        let actual = fingerprint(map);
+        assert_eq!(actual, expected, "seed {seed} is now {actual:#018x}");
     }
 }
 
@@ -316,6 +317,8 @@ fn every_bound_is_enforced() {
         ("hill_height", |c| c.hill_height = 201.0),
         ("mountain_height", |c| c.mountain_height = -0.1),
         ("mountain_height", |c| c.mountain_height = 1001.0),
+        ("crest_radius", |c| c.crest_radius = -0.1),
+        ("crest_radius", |c| c.crest_radius = 25.1),
         ("warp_amplitude", |c| c.warp_amplitude = -0.1),
         ("warp_amplitude", |c| c.warp_amplitude = 1001.0),
         ("warp_amplitude", |c| c.warp_amplitude = 1e30),
@@ -420,4 +423,21 @@ fn island_centre_depends_on_the_seed() {
     let mut centres: Vec<f32> = maps().iter().map(|m| m.sample(512, 512)).collect();
     centres.sort_by(f32::total_cmp);
     assert!(centres.windows(2).all(|w| w[1] - w[0] > 0.1), "{centres:?}");
+}
+
+/// Folded ridge lines bent by 2.4 m or more here, and drew as sawteeth.
+#[test]
+fn crests_are_smooth_enough_for_the_grid() {
+    for map in maps() {
+        let side = map.config().samples_per_side();
+        let h = |x: usize, z: usize| map.samples()[z * side + x];
+        for z in 1..side - 1 {
+            for x in 1..side - 1 {
+                let bend_x = h(x - 1, z) + h(x + 1, z) - 2.0 * h(x, z);
+                let bend_z = h(x, z - 1) + h(x, z + 1) - 2.0 * h(x, z);
+                let bend = bend_x.abs().max(bend_z.abs());
+                assert!(bend < 1.0, "seed {}: {bend} at {x}, {z}", map.config().seed);
+            }
+        }
+    }
 }

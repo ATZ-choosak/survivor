@@ -51,6 +51,9 @@ pub struct WorldConfig {
     pub mountain_inland_width: f32,
     pub hill_height: f32,
     pub mountain_height: f32,
+    /// Rounds mountain crests over about this many metres. Below a few sample spacings, crests
+    /// alias into sawteeth. Larger values also lower the peaks: about 5% at 6 m, 20% at 25 m.
+    pub crest_radius: f32,
     /// How far the domain warp can push the coastline.
     pub warp_amplitude: f32,
     /// Chebyshev distance from the centre (fraction of half size) where the fade to seabed
@@ -82,6 +85,7 @@ impl Default for WorldConfig {
             mountain_inland_width: 300.0,
             hill_height: 12.0,
             mountain_height: 100.0,
+            crest_radius: 6.0,
             warp_amplitude: 110.0,
             edge_fade_start: 0.84,
             edge_fade_end: 0.97,
@@ -139,6 +143,7 @@ impl WorldConfig {
             (self.mountain_inland_width, 1.0, 10_000.0, "mountain_inland_width must be in 1..=10000"),
             (self.hill_height, 0.0, 200.0, "hill_height must be in 0..=200"),
             (self.mountain_height, 0.0, 1000.0, "mountain_height must be in 0..=1000"),
+            (self.crest_radius, 0.0, 25.0, "crest_radius must be in 0..=25"),
             (self.warp_amplitude, 0.0, 1000.0, "warp_amplitude must be in 0..=1000"),
             (self.high_tide, 0.0, 10.0, "high_tide must be in 0..=10"),
         ];

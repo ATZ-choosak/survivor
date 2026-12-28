@@ -12,6 +12,17 @@ impl Ground for Plane {
     }
 }
 
+struct Land<F>(F);
+
+impl<F: Fn(f32, f32) -> f32> Ground for Land<F> {
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        (self.0)(x, z)
+    }
+}
+
+const LOW_TIDE: u64 = TIDE_PERIOD_TICKS as u64 * 3 / 4;
+const HIGH_TIDE: u64 = TIDE_PERIOD_TICKS as u64 / 4;
+
 const FLAT: Plane = Plane { slope: 0.0 };
 const SHIP: Vec3 = Vec3::new(0.0, 0.0, 100.0);
 const FORWARD: PlayerInput = PlayerInput {
@@ -196,29 +207,6 @@ fn cliffs_block_walking_and_jumping_up_but_allow_sliding_along() {
 }
 
 #[test]
-fn deep_water_stops_the_player_but_never_traps_them() {
-    // Ground falls away toward -x; the sea level moves with the tide.
-    let shore = Plane { slope: 0.1 };
-    let west = PlayerInput {
-        yaw: std::f32::consts::FRAC_PI_2,
-        ..FORWARD
-    };
-    let mut state = new_game();
-    run(&mut state, west, &shore, 60 * TICK_HZ);
-    // High tide pushes the limit inland; low tide lets the player out furthest.
-    let furthest = -(TIDE_AMPLITUDE + MAX_WADE_DEPTH) / shore.slope;
-    assert!(
-        state.player.position.x >= furthest - 0.1,
-        "walked out to sea"
-    );
-    assert!(state.player.position.x < 0.0);
-
-    let before = state.player.position.x;
-    run(&mut state, EAST, &shore, TICK_HZ);
-    assert_near(state.player.position.x - before, WALK_SPEED, 0.01);
-}
-
-#[test]
 fn day_and_night_change_on_the_exact_tick() {
     let mut state = new_game();
     let idle = PlayerInput::default();
@@ -322,14 +310,7 @@ fn invalid_input_never_corrupts_the_state() {
 
 #[test]
 fn loading_a_save_continues_exactly_like_the_original() {
-    let hills = |x: f32, z: f32| (x * 0.1).sin() + (z * 0.07).cos();
-    struct Hills<F>(F);
-    impl<F: Fn(f32, f32) -> f32> Ground for Hills<F> {
-        fn height_at(&self, x: f32, z: f32) -> f32 {
-            (self.0)(x, z)
-        }
-    }
-    let ground = Hills(hills);
+    let ground = Land(|x: f32, z: f32| (x * 0.1).sin() + (z * 0.07).cos());
     let script = |tick: u32| PlayerInput {
         movement: Vec2::new((tick as f32 * 0.01).sin(), 1.0),
         yaw: tick as f32 * 0.003,
@@ -361,4 +342,197 @@ fn loading_a_save_continues_exactly_like_the_original() {
     }
     assert_eq!(original, loaded);
     assert_eq!(a, b);
+}
+
+fn heading(yaw: f32) -> PlayerInput {
+    PlayerInput { yaw, ..FORWARD }
+}
+
+#[test]
+fn no_heading_climbs_a_cliff() {
+    for slope in [1.1, 2.0, 4.0, 10.0] {
+        for degrees in (0..360).step_by(5) {
+            let mut state = new_game();
+            run(&mut state, PlayerInput::default(), &Plane { slope }, 1);
+            let input = heading((degrees as f32).to_radians());
+            run(&mut state, input, &Plane { slope }, 3 * TICK_HZ);
+            let height = state.player.position.y;
+            assert!(height < 0.05, "climbed {height} at {degrees}° on {slope}");
+        }
+    }
+}
+
+#[test]
+fn tide_never_changes_where_the_player_can_walk() {
+    let shore = Plane { slope: 0.1 };
+    for tick in [LOW_TIDE, HIGH_TIDE] {
+        let mut state = new_game();
+        state.tick = tick;
+        run(
+            &mut state,
+            heading(std::f32::consts::FRAC_PI_2),
+            &shore,
+            10 * TICK_HZ,
+        );
+        assert_near(state.player.position.y, -MAX_WADE_DEPTH, 0.02);
+        let deepest = state.player.position.x;
+        run(&mut state, EAST, &shore, TICK_HZ);
+        assert_near(state.player.position.x - deepest, WALK_SPEED, 0.01);
+    }
+}
+
+#[test]
+fn walking_into_the_water_line_slides_along_any_shore() {
+    for degrees in [0.0_f32, 33.0, 70.0] {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let straight = Land(move |x: f32, z: f32| 0.1 * (x * cos + z * sin));
+        let curved = Land(move |x: f32, z: f32| {
+            // An island whose water line is 50 m from its centre.
+            0.1 * (50.0 - Vec2::new(x + 50.0 * cos, z + 50.0 * sin).length()) + 0.3
+        });
+        let distance = |ground: &dyn Fn(f32, f32) -> f32, yaw: f32| {
+            let mut state = new_game();
+            run(&mut state, heading(yaw), &Land(ground), 10 * TICK_HZ);
+            state.player.position.length()
+        };
+        // Yaw facing straight out to sea, then turned 45 degrees off it.
+        let seaward = cos.atan2(sin) - std::f32::consts::FRAC_PI_4;
+        assert!(
+            distance(&straight.0, seaward) > 25.0,
+            "straight, {degrees}°"
+        );
+        let inland = seaward + std::f32::consts::PI;
+        assert!(distance(&curved.0, inland) > 15.0, "curved, {degrees}°");
+    }
+}
+
+#[test]
+fn walking_off_a_ledge_falls_and_low_ledges_can_be_jumped_onto() {
+    let ledge =
+        |height: f32| Land(move |x: f32, _z: f32| if x > 2.0 { 10.0 + height } else { 10.0 });
+    let on_ledge = || {
+        let mut state = new_game();
+        state.player.position.y = 10.0;
+        state
+    };
+    let mut state = on_ledge();
+    let drop = ledge(-5.0);
+    run(&mut state, EAST, &drop, TICK_HZ / 2);
+    assert!(!state.player.grounded);
+    assert!(state.player.position.y > 5.0);
+    run(&mut state, EAST, &drop, TICK_HZ);
+    assert_eq!(state.player.position.y, 5.0);
+
+    for (height, reachable) in [(0.8, true), (2.0, false)] {
+        let mut state = on_ledge();
+        run(&mut state, EAST, &ledge(height), TICK_HZ);
+        assert!(state.player.position.x < 2.1, "walked up {height} m");
+        run(
+            &mut state,
+            PlayerInput { jump: true, ..EAST },
+            &ledge(height),
+            1,
+        );
+        run(&mut state, EAST, &ledge(height), TICK_HZ);
+        assert_eq!(
+            state.player.position.y == 10.0 + height,
+            reachable,
+            "{height} m"
+        );
+    }
+}
+
+#[test]
+fn a_run_up_a_slope_never_helps_to_jump_a_wall() {
+    let limit = JUMP_SPEED * JUMP_SPEED / (2.0 * GRAVITY);
+    for slope in [0.0, 0.5, 0.9] {
+        // A ramp that ends at a wall, 8 m from the start.
+        let ramp = Land(|x: f32, _z: f32| {
+            let wall = if x > 8.0 { limit + 0.1 } else { 0.0 };
+            slope * x.min(8.0) + wall
+        });
+        // Every take-off point along the last metres of the ramp.
+        for take_off in 0..60 {
+            let mut state = new_game();
+            for tick in 0..2 * TICK_HZ {
+                let input = PlayerInput {
+                    sprint: true,
+                    jump: tick == take_off,
+                    ..EAST
+                };
+                run(&mut state, input, &ramp, 1);
+            }
+            let x = state.player.position.x;
+            assert!(
+                x < 8.1,
+                "cleared the wall from slope {slope}, tick {take_off}"
+            );
+        }
+    }
+}
+
+#[test]
+fn jumping_works_while_sprinting_uphill() {
+    let hill = Plane { slope: 0.5 };
+    let sprint = PlayerInput {
+        sprint: true,
+        ..EAST
+    };
+    let mut state = new_game();
+    run(&mut state, sprint, &hill, 10);
+    run(
+        &mut state,
+        PlayerInput {
+            jump: true,
+            ..sprint
+        },
+        &hill,
+        1,
+    );
+    run(&mut state, sprint, &hill, 10);
+    assert!(!state.player.grounded);
+}
+
+#[test]
+fn velocity_reports_the_actual_movement() {
+    let mut state = new_game();
+    run(&mut state, EAST, &FLAT, 2);
+    assert!(state.player.velocity.distance(Vec3::X * WALK_SPEED) < 1e-3);
+    state.player.position = Vec3::ZERO;
+    run(&mut state, EAST, &Plane { slope: 3.0 }, 2);
+    assert!(state.player.velocity.length() < 1e-3);
+}
+
+#[test]
+fn parts_install_only_within_ship_range() {
+    for (distance, installed) in [(SHIP_RANGE - 0.1, 1), (SHIP_RANGE + 0.1, 0)] {
+        let mut state = new_game();
+        state.player.position = SHIP + Vec3::X * distance;
+        state.player.inventory.ship_parts.insert(ShipPart::Sail);
+        run(&mut state, INTERACT, &FLAT, 1);
+        assert_eq!(state.shipyard.progress().0, installed);
+    }
+}
+
+#[test]
+fn saves_with_impossible_values_are_rejected() {
+    type Break = fn(&mut GameState);
+    let cases: [(&str, Break); 7] = [
+        ("tick", |s| s.tick = u64::MAX),
+        ("day", |s| s.day_night.day = u32::MAX),
+        ("time of day", |s| s.day_night.elapsed_ticks = DAY_TICKS),
+        ("hp", |s| s.player.hp = -5.0),
+        ("stamina", |s| s.player.stamina = 1e30),
+        ("position", |s| s.player.position.x = 1e38),
+        ("id", |s| s.pickups[0].id = EntityId(1)),
+    ];
+    for (expected, break_it) in cases {
+        let mut state = new_game();
+        state.spawn_pickup(Loot::ShipPart(ShipPart::Sail), Vec3::ZERO);
+        break_it(&mut state);
+        match save::from_json(&save::to_json(&state).unwrap()) {
+            Err(save::SaveError::Invalid(what)) => assert_eq!(what, expected),
+            other => panic!("{expected}: {other:?}"),
+        }
+    }
 }

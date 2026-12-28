@@ -27,7 +27,8 @@ pub const JUMP_SPEED: f32 = 7.0;
 pub const GRAVITY: f32 = 20.0;
 /// Steepest climbable ground, as rise over run (1.0 is 45 degrees).
 pub const MAX_SLOPE: f32 = 1.0;
-/// Deepest water the player can wade into, measured from the feet.
+/// How far below the mean sea level the player can walk. The tide covers this ground more or
+/// less deeply, but never changes where it is possible to walk.
 pub const MAX_WADE_DEPTH: f32 = 1.2;
 
 pub const SPRINT_STAMINA_PER_SECOND: f32 = 15.0;

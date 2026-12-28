@@ -6,7 +6,10 @@ use crate::{
     model::{Player, PlayerInput},
 };
 
-pub fn step(player: &mut Player, input: &PlayerInput, ground: &impl Ground, sea_level: f32) {
+/// Distance over which the steepness of the ground is measured, in metres.
+const SLOPE_STEP: f32 = 0.25;
+
+pub fn step(player: &mut Player, input: &PlayerInput, ground: &impl Ground) {
     if input.yaw.is_finite() {
         player.yaw = input.yaw;
     }
@@ -14,12 +17,13 @@ pub fn step(player: &mut Player, input: &PlayerInput, ground: &impl Ground, sea_
     let speed = spend_stamina(player, input.sprint && direction != Vec2::ZERO);
 
     let start = player.position;
-    let motion = allowed_motion(start, direction * speed * TICK_SECONDS, ground, sea_level);
+    let motion = allowed_motion(start, direction * speed * TICK_SECONDS, ground);
     let (x, z) = (start.x + motion.x, start.z + motion.y);
     let floor = ground.height_at(x, z);
 
-    if player.grounded && input.jump && slope(ground, start).length() <= config::MAX_SLOPE {
+    if player.grounded && input.jump && has_footing(ground, start) {
         player.grounded = false;
+        // Never add the climb of the ground: that launches a sprinting player over cliffs.
         player.velocity.y = config::JUMP_SPEED;
     }
     let y = if player.grounded && start.y - floor <= config::MAX_SLOPE * motion.length() {
@@ -68,34 +72,71 @@ fn spend_stamina(player: &mut Player, sprinting: bool) -> f32 {
     config::SPRINT_SPEED
 }
 
-/// `motion` if nothing blocks it, else its part along the slope, else zero.
-fn allowed_motion(start: Vec3, motion: Vec2, ground: &impl Ground, sea_level: f32) -> Vec2 {
-    if is_allowed(start, motion, ground, sea_level) {
-        return motion;
-    }
-    let uphill = slope(ground, start + Vec3::new(motion.x, 0.0, motion.y)).normalize_or_zero();
-    let along = motion - uphill * motion.dot(uphill);
-    if is_allowed(start, along, ground, sea_level) {
-        along
-    } else {
-        Vec2::ZERO
-    }
+#[derive(Clone, Copy)]
+enum Blocked {
+    Steep,
+    Deep,
 }
 
-fn is_allowed(start: Vec3, motion: Vec2, ground: &impl Ground, sea_level: f32) -> bool {
+/// `motion` if nothing blocks it, else its part along the obstacle, else zero.
+fn allowed_motion(start: Vec3, motion: Vec2, ground: &impl Ground) -> Vec2 {
+    let blocked = |motion| blocked_by(start, motion, ground);
+    let Some(reason) = blocked(motion) else {
+        return motion;
+    };
+    let uphill = slope(ground, start + Vec3::new(motion.x, 0.0, motion.y)).normalize_or_zero();
+    let along = motion - uphill * motion.dot(uphill);
+    // A straight step along a curved edge can end just past it, so also try leaning away.
+    let away = match reason {
+        Blocked::Steep => -uphill,
+        Blocked::Deep => uphill,
+    };
+    let leaning = along + away * along.length() * 0.2;
+    [along, leaning.clamp_length_max(along.length())]
+        .into_iter()
+        .find(|&motion| blocked(motion).is_none())
+        .unwrap_or(Vec2::ZERO)
+}
+
+fn blocked_by(start: Vec3, motion: Vec2, ground: &impl Ground) -> Option<Blocked> {
+    // Absorbs rounding when walking level along a slope.
+    const LEVEL: f32 = 1e-4;
+    let end = start + Vec3::new(motion.x, 0.0, motion.y);
     let here = ground.height_at(start.x, start.z);
-    let there = ground.height_at(start.x + motion.x, start.z + motion.y);
-    let too_steep = there - start.y > config::MAX_SLOPE * motion.length();
-    // Moving toward the shore stays possible when the tide has risen around the player.
-    let too_deep = there < sea_level - config::MAX_WADE_DEPTH && there < here;
-    !too_steep && !too_deep
+    let there = ground.height_at(end.x, end.z);
+
+    // Judge the ground itself, not the rise of this step: crossing a cliff at an angle rises gently.
+    if there - start.y > LEVEL && slope(ground, end).length() > config::MAX_SLOPE + 1e-3 {
+        return Some(Blocked::Steep);
+    }
+    // Fixed to the mean sea level: a limit that rose with the tide would trap anyone who waded
+    // out earlier behind every small dip in the seabed.
+    let too_deep = there < -config::MAX_WADE_DEPTH && there < here;
+    too_deep.then_some(Blocked::Deep)
+}
+
+/// Whether the ground is flat enough to push off from.
+///
+/// Uses the gentler side of each axis, so the foot of a cliff and the crest of a ridge count as
+/// footing while the face between them does not.
+fn has_footing(ground: &impl Ground, at: Vec3) -> bool {
+    let here = ground.height_at(at.x, at.z);
+    let axis = |dx: f32, dz: f32| {
+        let ahead = ground.height_at(at.x + dx, at.z + dz) - here;
+        let behind = here - ground.height_at(at.x - dx, at.z - dz);
+        if ahead * behind <= 0.0 {
+            0.0
+        } else {
+            ahead.abs().min(behind.abs()) / SLOPE_STEP
+        }
+    };
+    Vec2::new(axis(SLOPE_STEP, 0.0), axis(0.0, SLOPE_STEP)).length() <= config::MAX_SLOPE + 1e-3
 }
 
 /// Uphill direction in `(x, z)`, with the rise over run as its length.
 fn slope(ground: &impl Ground, at: Vec3) -> Vec2 {
-    const STEP: f32 = 0.25;
     let rise = |dx: f32, dz: f32| {
         ground.height_at(at.x + dx, at.z + dz) - ground.height_at(at.x - dx, at.z - dz)
     };
-    Vec2::new(rise(STEP, 0.0), rise(0.0, STEP)) / (2.0 * STEP)
+    Vec2::new(rise(SLOPE_STEP, 0.0), rise(0.0, SLOPE_STEP)) / (2.0 * SLOPE_STEP)
 }

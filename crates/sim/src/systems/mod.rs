@@ -23,8 +23,7 @@ impl GameState {
         }
         self.tick += 1;
         day_night::step(&mut self.day_night, events);
-        let sea_level = self.tide_level();
-        player::step(&mut self.player, input, ground, sea_level);
+        player::step(&mut self.player, input, ground);
         if input.interact {
             loot::interact(self, events);
         }

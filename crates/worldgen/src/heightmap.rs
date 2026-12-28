@@ -203,7 +203,7 @@ fn smoothstep(from: f32, to: f32, v: f32) -> f32 {
 struct IslandShape<'a> {
     config: &'a WorldConfig,
     hills: Noise,
-    mountains: Noise,
+    mountains: Ridges,
     warp_x: Noise,
     warp_z: Noise,
 }
@@ -222,15 +222,71 @@ impl Noise {
     }
 }
 
+/// Fractal ridged noise with rounded crests.
+///
+/// Plain ridged noise folds at zero, which makes knife-edge crests. No sampling grid can follow
+/// those, so they turn into sawteeth on screen and get worse at every coarser LOD.
+struct Ridges {
+    octaves: Vec<RidgeOctave>,
+    offset: [f32; 2],
+}
+
+struct RidgeOctave {
+    generator: FastNoiseLite,
+    amplitude: f32,
+    /// Noise value below which the fold is rounded off.
+    rounding: f32,
+}
+
+impl Ridges {
+    fn new(config: &WorldConfig) -> Self {
+        let layer = config.mountains;
+        let hash = layer_hash(config.seed, 1);
+        let seed = noise_seed(hash, layer.octaves);
+        let total: f32 = (0..layer.octaves).map(|i| layer.gain.powi(i.into())).sum();
+        let octaves = (0..layer.octaves)
+            .map(|i| {
+                let frequency = layer.frequency * layer.lacunarity.powi(i.into());
+                let mut generator = FastNoiseLite::with_seed(seed + i32::from(i));
+                generator.set_noise_type(Some(NoiseType::OpenSimplex2));
+                generator.set_frequency(Some(frequency));
+                RidgeOctave {
+                    generator,
+                    amplitude: layer.gain.powi(i.into()) / total,
+                    // Noise climbs by roughly 3 per wavelength where it crosses zero.
+                    rounding: 3.0 * frequency * config.crest_radius,
+                }
+            })
+            .collect();
+        Self {
+            octaves,
+            offset: noise_offset(hash),
+        }
+    }
+
+    /// Close to 1 on crests, falling below 0 between them.
+    fn get(&self, x: f32, z: f32) -> f32 {
+        let (x, z) = (x + self.offset[0], z + self.offset[1]);
+        self.octaves
+            .iter()
+            .map(|octave| {
+                let fold = octave.generator.get_noise_2d(x, z);
+                let rounded = (fold * fold + octave.rounding * octave.rounding).sqrt();
+                octave.amplitude * (1.0 - rounded)
+            })
+            .sum()
+    }
+}
+
 impl<'a> IslandShape<'a> {
     fn new(config: &'a WorldConfig) -> Self {
-        let noise = |index, layer, fractal| make_noise(config.seed, index, layer, fractal);
+        let noise = |index, layer| make_noise(config.seed, index, layer);
         Self {
             config,
-            hills: noise(0, config.hills, FractalType::FBm),
-            mountains: noise(1, config.mountains, FractalType::Ridged),
-            warp_x: noise(2, config.warp, FractalType::FBm),
-            warp_z: noise(3, config.warp, FractalType::FBm),
+            hills: noise(0, config.hills),
+            mountains: Ridges::new(config),
+            warp_x: noise(2, config.warp),
+            warp_z: noise(3, config.warp),
         }
     }
 
@@ -245,7 +301,7 @@ impl<'a> IslandShape<'a> {
 
         let height = if inland > 0.0 {
             let hill = 0.5 + 0.5 * self.hills.get(x, z);
-            let ridge = (0.5 + 0.5 * self.mountains.get(x, z)).clamp(0.0, 1.0);
+            let ridge = self.mountains.get(x, z).clamp(0.0, 1.0);
             let hill_weight = smoothstep(0.0, c.hill_inland_width, inland);
             let mountain_weight = smoothstep(0.0, c.mountain_inland_width, inland);
             inland * c.beach_slope
@@ -264,21 +320,25 @@ impl<'a> IslandShape<'a> {
     }
 }
 
-fn make_noise(seed: u32, index: u32, layer: NoiseLayer, fractal: FractalType) -> Noise {
+fn make_noise(seed: u32, index: u32, layer: NoiseLayer) -> Noise {
     let hash = layer_hash(seed, index);
     let mut noise = FastNoiseLite::with_seed(noise_seed(hash, layer.octaves));
     noise.set_noise_type(Some(NoiseType::OpenSimplex2));
     noise.set_frequency(Some(layer.frequency));
-    noise.set_fractal_type(Some(fractal));
+    noise.set_fractal_type(Some(FractalType::FBm));
     noise.set_fractal_octaves(Some(i32::from(layer.octaves)));
     noise.set_fractal_lacunarity(Some(layer.lacunarity));
     noise.set_fractal_gain(Some(layer.gain));
-    // Within a few kilometres, so that `f32` coordinates stay precise.
-    let offset = |bits: u64| (bits & 0x1FFF) as f32 - 4096.0 + 0.5;
     Noise {
         generator: noise,
-        offset: [offset(hash >> 32), offset(hash >> 45)],
+        offset: noise_offset(hash),
     }
+}
+
+/// Within a few kilometres, so that `f32` coordinates stay precise.
+fn noise_offset(hash: u64) -> [f32; 2] {
+    let offset = |bits: u64| (bits & 0x1FFF) as f32 - 4096.0 + 0.5;
+    [offset(hash >> 32), offset(hash >> 45)]
 }
 
 /// The `i32` seed of a layer. `fastnoise-lite` 1.1.1 does an unchecked `seed += 1` after every

@@ -1,7 +1,6 @@
-//! Camera maths, view frustum and the temporary fly camera.
+//! Camera maths and the view frustum.
 
-use glam::{Mat4, Vec3, Vec4, Vec4Swizzles, camera::rh};
-use winit::keyboard::KeyCode;
+use glam::{Mat4, Vec2, Vec3, Vec4, Vec4Swizzles, camera::rh};
 
 const VERTICAL_FOV: f32 = 60f32.to_radians();
 const NEAR: f32 = 0.1;
@@ -52,6 +51,15 @@ impl Camera {
         );
     }
 
+    /// Flies for `dt` seconds. `movement` is right and forward along the view, `vertical` is up.
+    /// The speed is constant, so splitting the time into more frames ends at the same place.
+    pub fn fly(&mut self, movement: Vec2, vertical: f32, fast: bool, dt: f32) {
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let direction = right * movement.x + self.forward() * movement.y + Vec3::Y * vertical;
+        let speed = if fast { FAST_FLY_SPEED } else { FLY_SPEED };
+        self.position += direction.normalize_or_zero() * speed * dt;
+    }
+
     /// World to clip space with reverse-Z: depth 1 at the near plane, 0 at infinity.
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         rh::proj::directx::perspective_infinite_reverse(VERTICAL_FOV, aspect, NEAR)
@@ -82,47 +90,6 @@ impl Frustum {
             let farthest = Vec3::select(normal.cmpge(Vec3::ZERO), max, min);
             normal.dot(farthest) + plane.w >= 0.0
         })
-    }
-}
-
-/// Which fly keys are held down.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct FlyKeys {
-    forward: bool,
-    back: bool,
-    left: bool,
-    right: bool,
-    up: bool,
-    down: bool,
-    fast: bool,
-}
-
-impl FlyKeys {
-    pub fn set(&mut self, key: KeyCode, pressed: bool) {
-        let held = match key {
-            KeyCode::KeyW => &mut self.forward,
-            KeyCode::KeyS => &mut self.back,
-            KeyCode::KeyA => &mut self.left,
-            KeyCode::KeyD => &mut self.right,
-            KeyCode::Space => &mut self.up,
-            KeyCode::ControlLeft => &mut self.down,
-            KeyCode::ShiftLeft => &mut self.fast,
-            _ => return,
-        };
-        *held = pressed;
-    }
-
-    /// Moves the camera for `dt` seconds. The speed is constant, so splitting the time into
-    /// more frames ends at the same place.
-    pub fn fly(&self, camera: &mut Camera, dt: f32) {
-        let axis = |positive, negative| f32::from(i8::from(positive) - i8::from(negative));
-        let forward = camera.forward();
-        let right = Vec3::new(camera.yaw.cos(), 0.0, camera.yaw.sin());
-        let direction = forward * axis(self.forward, self.back)
-            + right * axis(self.right, self.left)
-            + Vec3::Y * axis(self.up, self.down);
-        let speed = if self.fast { FAST_FLY_SPEED } else { FLY_SPEED };
-        camera.position += direction.normalize_or_zero() * speed * dt;
     }
 }
 
@@ -175,33 +142,16 @@ mod tests {
 
     #[test]
     fn flying_does_not_depend_on_frame_rate() {
-        let mut keys = FlyKeys::default();
-        for key in [KeyCode::KeyW, KeyCode::KeyD, KeyCode::Space] {
-            keys.set(key, true);
-        }
         let end = |fps: u32| {
             let mut camera = Camera::new(Vec3::ZERO, 0.7, -0.3);
             for _ in 0..fps {
-                keys.fly(&mut camera, 1.0 / fps as f32);
+                camera.fly(Vec2::ONE, 1.0, false, 1.0 / fps as f32);
             }
             camera.position
         };
         assert!((end(1).length() - FLY_SPEED).abs() < 1e-3);
         assert!(end(30).distance(end(1)) < 1e-2);
         assert!(end(144).distance(end(1)) < 1e-2);
-    }
-
-    #[test]
-    fn opposite_and_released_keys_do_not_move() {
-        let mut keys = FlyKeys::default();
-        let mut camera = Camera::new(Vec3::ONE, 0.0, 0.0);
-        keys.set(KeyCode::KeyW, true);
-        keys.set(KeyCode::KeyS, true);
-        keys.fly(&mut camera, 1.0);
-        keys.set(KeyCode::KeyW, false);
-        keys.set(KeyCode::KeyS, false);
-        keys.fly(&mut camera, 1.0);
-        assert_eq!(camera.position, Vec3::ONE);
     }
 
     #[test]

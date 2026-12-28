@@ -101,7 +101,7 @@ pub struct GameState {
     pub pickups: Vec<Pickup>,
     pub enemies: Vec<Enemy>,
     pub bosses: Vec<Boss>,
-    next_id: u32,
+    pub(crate) next_id: u32,
 }
 
 impl GameState {

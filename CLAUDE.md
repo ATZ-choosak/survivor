@@ -1,5 +1,7 @@
 # Survivor
 
+**Start with `docs/STATUS.md`: current state, decisions already made, commands and next steps. Update it when a milestone closes or a decision changes.**
+
 First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code and comments in English. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
 
 ## Architecture

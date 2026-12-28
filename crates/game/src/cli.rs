@@ -9,7 +9,8 @@ use crate::camera::Camera;
 const USAGE: &str = "\
 options:
   --seed N              island to generate (default 1)
-  --pose X,Y,Z,YAW,PITCH  start camera in metres and degrees; yaw 0 looks along -Z
+  --pose X,Y,Z,YAW,PITCH  start with the fly camera there, in metres and degrees;
+                          yaw 0 looks along -Z, positive turns right
   --no-vsync            present frames as fast as possible
   --fullscreen          borderless window covering the screen
   --capture FILE.bmp    save one 1920x1080 frame and exit";

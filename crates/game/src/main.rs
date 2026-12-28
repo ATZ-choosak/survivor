@@ -1,9 +1,13 @@
-//! Window, input, rendering and physics. Game rules live in the `sim` crate.
+//! Window, input, rendering and collision queries. Game rules live in the `sim` crate.
 
 mod app;
 mod camera;
 mod cli;
+mod clock;
+mod collision;
+mod input;
 mod render;
+mod session;
 mod stats;
 
 use std::{env, error::Error, time::Instant};
@@ -24,9 +28,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ..WorldConfig::with_seed(options.seed)
     })?;
     log::info!(
-        "island {} generated in {:.0?}",
+        "island {} generated in {} ms",
         options.seed,
-        started.elapsed()
+        started.elapsed().as_millis()
     );
 
     let event_loop = EventLoop::new()?;

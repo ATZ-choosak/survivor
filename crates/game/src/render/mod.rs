@@ -115,6 +115,7 @@ impl Renderer {
         map: &Heightmap,
         vsync: bool,
     ) -> Result<Self, Box<dyn Error>> {
+        let start = Instant::now();
         let gpu = Gpu::new(window, display, vsync).await?;
         let device = &gpu.device;
 
@@ -155,10 +156,11 @@ impl Renderer {
             color_format: gpu.color_format(),
         };
         let water = Water::new(device, &pipelines);
+        log::info!("GPU ready in {} ms", start.elapsed().as_millis());
 
         let start = Instant::now();
         let mesh = TerrainMesh::build(map);
-        log::info!("terrain meshed in {:.0?}", start.elapsed());
+        log::info!("terrain meshed in {} ms", start.elapsed().as_millis());
         let start = Instant::now();
         let bytes = mesh.gpu_bytes();
         let terrain = Terrain::new(device, &pipelines, mesh);
@@ -166,8 +168,8 @@ impl Renderer {
         gpu.queue.submit([]);
         device.poll(wgpu::PollType::wait_indefinitely())?;
         log::info!(
-            "terrain uploaded in {:.0?}: {:.1} MB",
-            start.elapsed(),
+            "terrain uploaded in {} ms: {:.1} MB",
+            start.elapsed().as_millis(),
             bytes as f64 / 1e6
         );
 

@@ -56,13 +56,19 @@ survivor/
     └── game/
         └── src/
             ├── main.rs         เริ่ม event loop
-            ├── app.rs          หน้าต่าง, input, fixed timestep
+            ├── cli.rs          ตัวเลือก command line
+            ├── app.rs          หน้าต่างและ frame loop
+            ├── session.rs      เกมที่กำลังเล่นโดยไม่มีหน้าต่าง: GameState, กล้องที่ตาผู้เล่น, กล้องบิน
+            ├── clock.rs        แปลงเวลา frame เป็น fixed tick
+            ├── input.rs        ปุ่มที่กดค้างและการกดที่รอ tick
             ├── camera.rs       กล้องและ frustum
             ├── collision.rs    ตอบคำถามการชนให้ sim
+            ├── stats.rs        สรุป frame time ทุกวินาที
             └── render/
                 ├── mod.rs      ลำดับ render pass
                 ├── gpu.rs      device, queue, surface
                 ├── terrain.rs, water.rs, sky.rs, shadow.rs, hud.rs
+                ├── capture.rs  บันทึก frame เป็น BMP
                 └── shaders/    WGSL ฝังในโปรแกรมด้วย `include_wgsl!`
 ```
 
@@ -83,7 +89,7 @@ survivor/
 
 - แบ่ง 16 × 16 chunks, chunk ละ 64 m
 - 4 LOD (64/32/16/8 quads ต่อด้าน) สร้างทั้งหมดตอนโหลด แล้ว CPU เลือก LOD และทำ frustum culling ต่อ chunk ทุก frame มีแค่ 256 chunks จึงไม่ต้องทำ GPU culling
-- ระยะเริ่มต้น: LOD0 ถึง 128 m, LOD1 ถึง 256 m, LOD2 ถึง 512 m, ไกลกว่านั้น LOD3 ประเมินไว้ราว 400k triangles ก่อน culling และราว 50 MB สำหรับ position + normal + `u16` index
+- ระยะเริ่มต้น: LOD0 ถึง 128 m, LOD1 ถึง 256 m, LOD2 ถึง 512 m, ไกลกว่านั้น LOD3 วัดได้สูงสุด 416k triangles ก่อน culling (seed 1) และ 19 MB โดย vertex ละ 12 bytes (ลำดับ sample, ความสูง, normal) + `u16` index
 - ปิดรอยต่อระหว่าง LOD ด้วย skirt ส่วน normal คำนวณจาก heightmap รวม จึงไม่เห็นตะเข็บระหว่าง chunk ระยะ LOD ต้องทำให้ chunk ที่ติดกันต่างกันไม่เกิน 1 ระดับ เพราะ skirt ปิดได้แค่นั้น
 - รวม vertex ทุก chunk ไว้ใน buffer เดียว และใช้ index ร่วมกันต่อ LOD จึงวาดทั้งเกาะโดยไม่ต้องสลับ buffer หรือ pipeline สีทราย/หญ้า/หินเลือกใน shader จากความสูงและความชัน
 - Depth แบบ reverse-Z (`Depth32Float`) เพื่อไม่ให้ภาพไกลกะพริบ
@@ -99,7 +105,10 @@ survivor/
 - Simulation เดินที่ 64 Hz แบบคงที่ แล้วภาพ interpolate ระหว่างสอง tick ส่วนการหมุนกล้องอัปเดตทุก frame
 - `game` แปลงปุ่มและเมาส์เป็น `sim::PlayerInput` จึงใส่ rebinding หรือ replay ภายหลังได้โดยไม่แก้กติกา
 - การกดกระโดดต้องค้างไว้จน fixed tick ถัดไปอ่าน ไม่หายเมื่อ frame rate สูงกว่า 64
-- v0.1 ยังว่ายน้ำไม่ได้: เดินลุยน้ำตื้นได้และถูกกันไม่ให้ลงน้ำลึก
+- กล้องอยู่สูงจากเท้า 1.65 m `Session` ไม่รู้จักหน้าต่าง test จึงขับด้วยเวลาและปุ่มที่ frame rate ใดก็ได้
+- F1 สลับกล้องบิน (Space/Ctrl ขึ้นลง, Shift เร็ว) ระหว่างบินผู้เล่นยืนนิ่งแต่เวลาในเกมเดินต่อ `--pose X,Y,Z,YAW,PITCH` เริ่มในโหมดบิน ใช้คู่กับ `--capture`, `--no-vsync`, `--fullscreen`, `--seed`
+- ตำแหน่งเรือและบอสใน `session.rs` เป็นค่าชั่วคราวจนกว่าจะมีโซน
+- v0.1 ยังว่ายน้ำไม่ได้: เดินได้ถึงพื้นที่ต่ำกว่าระดับทะเลเฉลี่ย 1.2 m ไม่ว่าน้ำขึ้นหรือลง (ถ้าผูกกับน้ำขึ้นลง ผู้เล่นจะติดอยู่หลังแอ่งใต้น้ำ) ตอนน้ำขึ้นสุดน้ำจึงท่วมหัวได้
 
 ### น้ำและท้องฟ้า
 

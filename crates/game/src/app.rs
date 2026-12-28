@@ -1,12 +1,7 @@
 //! Window lifecycle, input and the frame loop.
 
-use std::{
-    error::Error,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{error::Error, sync::Arc, time::Instant};
 
-use glam::Vec3;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -18,16 +13,11 @@ use winit::{
 use worldgen::Heightmap;
 
 use crate::{
-    camera::{Camera, FlyKeys},
     cli::Options,
     render::{DrawStats, Renderer},
+    session::{Session, spawn_point},
     stats::FrameTimes,
 };
-
-/// Height of the start camera above the spawn point.
-const START_HEIGHT: f32 = 12.0;
-/// Longest time one frame may move the camera, so that a stall does not make it jump.
-const MAX_STEP: Duration = Duration::from_millis(100);
 
 pub struct App {
     options: Options,
@@ -41,8 +31,7 @@ pub struct App {
 struct Running {
     window: Arc<Window>,
     renderer: Renderer,
-    camera: Camera,
-    keys: FlyKeys,
+    session: Session,
     mouse_look: bool,
     last_frame: Instant,
     frame_times: FrameTimes,
@@ -72,8 +61,14 @@ impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
         let running = Running::new(event_loop, &self.options, &self.map)?;
         if let Some(path) = &self.options.capture {
-            let stats = running.renderer.capture(&running.camera, path)?;
-            log::info!("saved {}: {stats:?}", path.display());
+            let view = running.session.view(&self.map);
+            let stats = running.renderer.capture(&view, path)?;
+            let [x, y, z] = view.position.to_array();
+            log::info!(
+                "saved {}: {stats:?}, camera {:.1} m above ground",
+                path.display(),
+                y - self.map.height_at(x, z)
+            );
             event_loop.exit();
         } else {
             running.window.request_redraw();
@@ -107,8 +102,7 @@ impl Running {
         Ok(Self {
             window,
             renderer,
-            camera: options.pose.unwrap_or_else(|| start_camera(map)),
-            keys: FlyKeys::default(),
+            session: Session::new(map, spawn_point(map), options.pose),
             mouse_look: false,
             last_frame: Instant::now(),
             frame_times: FrameTimes::default(),
@@ -137,15 +131,16 @@ impl Running {
         self.mouse_look = on;
     }
 
-    /// Moves the camera and draws. Returns whether a frame was shown.
-    fn frame(&mut self) -> Result<bool, Box<dyn Error>> {
+    /// Advances the game and draws. Returns whether a frame was shown.
+    fn frame(&mut self, map: &Heightmap) -> Result<bool, Box<dyn Error>> {
         let now = Instant::now();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
-        self.keys
-            .fly(&mut self.camera, elapsed.min(MAX_STEP).as_secs_f32());
+        self.session.advance(elapsed, map);
 
-        let Some(DrawStats { triangles, chunks }) = self.renderer.render(&self.camera)? else {
+        let Some(DrawStats { triangles, chunks }) =
+            self.renderer.render(&self.session.view(map))?
+        else {
             return Ok(false);
         };
         if let Some(times) = self.frame_times.record(elapsed) {
@@ -154,20 +149,22 @@ impl Running {
                  {chunks} chunks",
                 times.fps, times.mean_ms, times.p95_ms, times.p99_ms, times.max_ms,
             );
+            let state = self.session.state();
+            let position = state.player.position;
+            let line = format!(
+                "{line}, player at {:.1} {:.1} {:.1}, day {} {:?} {:.0}%",
+                position.x,
+                position.y,
+                position.z,
+                state.day_night.day,
+                state.day_night.phase,
+                state.day_night.progress() * 100.0,
+            );
             self.window.set_title(&format!("Survivor - {line}"));
             log::info!("{line}");
         }
         Ok(true)
     }
-}
-
-/// Above the spawn point, facing the middle of the island.
-fn start_camera(map: &Heightmap) -> Camera {
-    let ground = map.find_spawn_point().unwrap_or_else(|| {
-        log::warn!("this island has no spawn point, starting at its centre");
-        [0.0, map.height_at(0.0, 0.0).max(worldgen::SEA_LEVEL), 0.0]
-    });
-    Camera::facing(Vec3::from(ground) + Vec3::Y * START_HEIGHT, Vec3::ZERO)
 }
 
 impl ApplicationHandler for App {
@@ -193,7 +190,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(false) => {
                 // Key releases go to another window from here on.
-                running.keys = FlyKeys::default();
+                running.session.release_keys();
                 running.set_mouse_look(false);
             }
             WindowEvent::MouseInput {
@@ -206,19 +203,25 @@ impl ApplicationHandler for App {
                     KeyEvent {
                         physical_key: PhysicalKey::Code(key),
                         state,
+                        repeat,
                         ..
                     },
+                is_synthetic,
                 ..
             } => {
-                if key == KeyCode::Escape {
-                    running.set_mouse_look(false);
+                let pressed = state.is_pressed();
+                // Synthetic presses report keys that were down before the window got focus.
+                let fresh = !repeat && !is_synthetic;
+                match key {
+                    KeyCode::Escape => running.set_mouse_look(false),
+                    KeyCode::F1 if pressed && fresh => running.session.toggle_fly(&self.map),
+                    _ => running.session.key(key, pressed, fresh),
                 }
-                running.keys.set(key, state.is_pressed());
             }
-            WindowEvent::RedrawRequested => match running.frame() {
+            WindowEvent::RedrawRequested => match running.frame(&self.map) {
                 Ok(shown) => {
                     if shown && let Some(started) = self.loading_since.take() {
-                        log::info!("first frame after {:.0?}", started.elapsed());
+                        log::info!("first frame after {} ms", started.elapsed().as_millis());
                     }
                     // A minimized window has nothing to draw; `Resized` restarts the loop.
                     if !running.renderer.is_minimized() {
@@ -235,7 +238,7 @@ impl ApplicationHandler for App {
         if let (Some(running), DeviceEvent::MouseMotion { delta }) = (&mut self.running, event)
             && running.mouse_look
         {
-            running.camera.look(delta);
+            running.session.look(delta);
         }
     }
 }
