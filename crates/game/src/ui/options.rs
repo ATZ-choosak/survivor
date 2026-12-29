@@ -6,8 +6,8 @@ use super::{Command, FAINT, Lang, Model, centered, title, wide_button};
 use crate::{
     screens::Action,
     settings::{
-        Level, PlantQuality, Preset, Quality, Settings, ShadowQuality, SurfaceQuality,
-        TerrainDetail, WaterQuality,
+        EffectQuality, Level, PlantQuality, Preset, Quality, Settings, ShadowQuality,
+        SurfaceQuality, TerrainDetail, WaterQuality,
     },
 };
 
@@ -133,6 +133,7 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
         water,
         plants,
         surfaces,
+        effects,
     } = &mut quality;
     row(
         ui,
@@ -167,6 +168,13 @@ fn rows(ui: &mut egui::Ui, lang: Lang, settings: &mut Settings, auto: Level) {
         lang.pick("ลายพื้นผิว", "Surfaces"),
         |ui| {
             choices(ui, surfaces, SurfaceQuality::ALL, |s| lang.surfaces(s));
+        },
+    );
+    row(
+        ui,
+        lang.pick("แสงฟุ้งและเลนส์", "Glow and lens"),
+        |ui| {
+            choices(ui, effects, EffectQuality::ALL, |e| lang.effects(e));
         },
     );
     if quality != shown {

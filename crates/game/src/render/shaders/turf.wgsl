@@ -124,5 +124,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let view = normalize(in.world - globals.camera.xyz);
     let through = in.leaf * pow(max(dot(view, to_light), 0.0), 4.0) * 1.2;
     let light = globals.light.rgb * direct * (1.0 + through) + ambient(normal) + lamp_light(in.world, normal);
-    return vec4<f32>(dithered(with_fog(in.color * light, in.world), in.clip.xy), 1.0);
+    return vec4<f32>(exposed(with_fog(in.color * light, in.world)), 1.0);
 }

@@ -324,3 +324,8 @@ fn dithered(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     let noise = hash(pixel) + hash(pixel + 71.7) - 1.0;
     return color + noise * step;
 }
+
+// What a pixel of the world sends out. Bright light is kept for post.wgsl.
+fn exposed(color: vec3<f32>) -> vec3<f32> {
+    return clamp(color, vec3<f32>(0.0), vec3<f32>(60.0));
+}

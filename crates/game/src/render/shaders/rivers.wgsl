@@ -63,7 +63,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let color = mix(vec3<f32>(0.16, 0.30, 0.33), vec3<f32>(0.86, 0.91, 0.93), white) * light;
         let alpha = mix(0.62, 0.98, white);
         let fogged = with_fog(color, in.world);
-        return vec4<f32>(dithered(fogged, in.clip.xy) * alpha, alpha);
+        return vec4<f32>(exposed(fogged) * alpha, alpha);
     }
 
     // Ripples along the current and across it.
@@ -103,5 +103,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     color = mix(color, FOAM * daylight, foam);
     alpha = mix(alpha, 1.0, foam);
     let fogged = with_fog(color / max(alpha, 0.001), in.world);
-    return vec4<f32>(dithered(fogged, in.clip.xy) * alpha, alpha);
+    return vec4<f32>(exposed(fogged) * alpha, alpha);
 }

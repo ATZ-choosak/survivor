@@ -402,7 +402,7 @@ impl Shapes {
             let pose = Pose::new(eye + offset, Vec2::NEG_Y);
             // Nothing pops up at the edge.
             let edge = 1.0 - (offset.length() / half).powi(4);
-            if edge <= 0.0 || offset.length() < 0.6 {
+            if edge <= 0.0 || offset.length() < 1.3 {
                 continue;
             }
             let mut drop = if flake {

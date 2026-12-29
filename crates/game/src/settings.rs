@@ -134,6 +134,21 @@ impl SurfaceQuality {
     pub const ALL: [Self; 2] = [Self::Plain, Self::Detailed];
 }
 
+/// What a camera adds to the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EffectQuality {
+    Off,
+    /// A glow around bright things.
+    Bloom,
+    /// Also shafts of light and reflections in the lens.
+    Lens,
+}
+
+impl EffectQuality {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Bloom, Self::Lens];
+}
+
 /// Everything that trades looks for speed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -145,6 +160,7 @@ pub struct Quality {
     pub water: WaterQuality,
     pub plants: PlantQuality,
     pub surfaces: SurfaceQuality,
+    pub effects: EffectQuality,
 }
 
 impl Quality {
@@ -159,6 +175,7 @@ impl Quality {
                 water: WaterQuality::Simple,
                 plants: PlantQuality::Few,
                 surfaces: SurfaceQuality::Plain,
+                effects: EffectQuality::Off,
             },
             Level::Medium => Self {
                 render_scale: 85,
@@ -167,6 +184,7 @@ impl Quality {
                 water: WaterQuality::Simple,
                 plants: PlantQuality::Some,
                 surfaces: SurfaceQuality::Detailed,
+                effects: EffectQuality::Bloom,
             },
             Level::High => Self {
                 render_scale: 100,
@@ -175,6 +193,7 @@ impl Quality {
                 water: WaterQuality::Full,
                 plants: PlantQuality::Many,
                 surfaces: SurfaceQuality::Detailed,
+                effects: EffectQuality::Lens,
             },
             Level::Ultra => Self {
                 // More pixels than the window has smooth the edges.
@@ -184,6 +203,7 @@ impl Quality {
                 water: WaterQuality::Full,
                 plants: PlantQuality::Lush,
                 surfaces: SurfaceQuality::Detailed,
+                effects: EffectQuality::Lens,
             },
         }
     }

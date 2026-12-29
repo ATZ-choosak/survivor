@@ -60,5 +60,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let grime = 0.72 + 0.56 * noise3(in.world * 0.8);
     let base = in.color * look.tint * grime * mix(1.0, 0.55, wet) * (0.72 + 0.56 * board) * (1.0 - seam);
     let color = lighting(in.world, look.normal, flat_normal, base, mix(look.rough, 0.38, wet), 0.0);
-    return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
+    return vec4<f32>(exposed(with_fog(color, in.world)), 1.0);
 }

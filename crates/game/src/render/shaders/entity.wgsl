@@ -197,7 +197,7 @@ fn pool(in: VertexOutput, up: vec3<f32>) -> vec4<f32> {
     let lamps = lamp_light_and_shine(in.world, normal, view, 0.16);
     let color = in.color.rgb * (lamps.light + ambient(normal)) * alpha + lamps.shine * 0.05
         + ambient(reflect(-view, normal)) * mirror;
-    return vec4<f32>(dithered(color, in.clip.xy), alpha);
+    return vec4<f32>(exposed(color), alpha);
 }
 
 @fragment
@@ -240,5 +240,5 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0)
     let base = look.color * in.shade;
     let color = lighting(in.world, normal, flat_normal, base, look.rough, look.metal) + base * in.look.z;
     // Premultiplied, which changes nothing for solid blocks.
-    return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy) * in.color.a, in.color.a);
+    return vec4<f32>(exposed(with_fog(color, in.world)) * in.color.a, in.color.a);
 }

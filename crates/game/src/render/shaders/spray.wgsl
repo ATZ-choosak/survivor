@@ -40,5 +40,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let light = globals.light.rgb * 0.45 + globals.sky_light.rgb;
     let fogged = with_fog(vec3<f32>(0.80, 0.86, 0.88) * light, in.world);
-    return vec4<f32>(dithered(fogged, in.clip.xy) * alpha, alpha);
+    return vec4<f32>(exposed(fogged) * alpha, alpha);
 }

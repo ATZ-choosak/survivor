@@ -95,5 +95,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // So little roughness stands for light given off, as by eyes.
     let bright = (1.0 - smoothstep(0.03, 0.12, texel.a)) * (1.0 - in.tool.y);
     color += texel.rgb * (bright * 5.0);
-    return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
+    return vec4<f32>(exposed(with_fog(color, in.world)), 1.0);
 }

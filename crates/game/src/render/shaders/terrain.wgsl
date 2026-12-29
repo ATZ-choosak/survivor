@@ -165,5 +165,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let glitter = smoothstep(0.985, 1.0, hash(floor(at * 45.0) + floor(globals.camera.xz * 1.5)).x);
         color += globals.light.rgb * (glitter * direct * 0.8 * (1.0 - distance / 40.0));
     }
-    return vec4<f32>(dithered(with_fog(color, in.world), in.clip.xy), 1.0);
+    return vec4<f32>(exposed(with_fog(color, in.world)), 1.0);
 }

@@ -7,6 +7,7 @@ mod gpu;
 mod lairs;
 mod overlay;
 mod plants;
+mod post;
 mod rivers;
 mod shadow;
 mod sky;
@@ -14,7 +15,6 @@ mod terrain;
 mod textures;
 mod timer;
 mod turf;
-mod upscale;
 mod water;
 
 use std::{
@@ -46,13 +46,13 @@ use lairs::Lairs;
 use overlay::Overlay;
 pub use overlay::UiFrame;
 use plants::{MeadowBuffer, Plants};
+use post::{LIGHT_FORMAT, Pictures, Post, scaled_size};
 use rivers::{RiverPipelines, Rivers};
 use shadow::{CASCADES, Caster, Due, Schedule, ShadowMaps};
 use sky::Sky;
 pub use terrain::TerrainMesh;
 use terrain::{LodChoice, Terrain, TerrainPipelines};
 use timer::GpuTimer;
-use upscale::{Scaled, Upscaler, scaled_size};
 use water::Water;
 
 /// The water animation repeats after this many seconds, which keeps time precise in `f32`.
@@ -265,7 +265,7 @@ pub struct Renderer {
     plants: Plants,
     materials: textures::Surfaces,
     surface_sampler: wgpu::Sampler,
-    upscaler: Upscaler,
+    post: Post,
     overlay: Overlay,
     timer: Option<GpuTimer>,
     gpu_ms: Option<f32>,
@@ -289,8 +289,7 @@ struct Targets {
     /// Size of the drawn world in pixels.
     size: [u32; 2],
     depth: wgpu::TextureView,
-    /// `None` if the world is drawn straight to the window.
-    scaled: Option<Scaled>,
+    pictures: Pictures,
 }
 
 impl Renderer {
@@ -354,12 +353,12 @@ impl Renderer {
                 bind_group_layouts: &[Some(&globals_layout)],
                 immediate_size: 0,
             }),
-            color_format: gpu.color_format(),
+            color_format: LIGHT_FORMAT,
         };
-        let upscaler = Upscaler::new(device, gpu.color_format());
+        let post = Post::new(device, gpu.color_format(), &globals_layout);
         let this = Self {
             quality,
-            targets: Targets::new(&gpu, &upscaler, gpu.size(), quality.render_scale),
+            targets: Targets::new(&gpu, &post, gpu.size(), quality.render_scale),
             globals,
             terrain: TerrainPipelines::new(device, &pipelines, &shadows.pipeline_layout),
             water: Water::new(device, &pipelines),
@@ -389,7 +388,7 @@ impl Renderer {
             globals_layout,
             shadows,
             schedule,
-            upscaler,
+            post,
             island: None,
             gpu,
         };
@@ -515,7 +514,7 @@ impl Renderer {
 
     fn resize_targets(&mut self) {
         let scale = self.quality.render_scale;
-        self.targets = Targets::new(&self.gpu, &self.upscaler, self.gpu.size(), scale);
+        self.targets = Targets::new(&self.gpu, &self.post, self.gpu.size(), scale);
     }
 
     pub fn is_minimized(&self) -> bool {
@@ -568,7 +567,7 @@ impl Renderer {
         });
         let color = texture.create_view(&Default::default());
         let scale = self.quality.render_scale;
-        self.targets = Targets::new(&self.gpu, &self.upscaler, CAPTURE_SIZE, scale);
+        self.targets = Targets::new(&self.gpu, &self.post, CAPTURE_SIZE, scale);
         self.overlay.update_textures(&self.gpu, ui);
         let stats = self.draw(scene, ui, &color, CAPTURE_SIZE);
         capture::save_bmp(&self.gpu.device, &self.gpu.queue, &texture, path)?;
@@ -686,15 +685,20 @@ impl Renderer {
             timer.begin(&mut encoder);
         }
         let mut stats = DrawStats::default();
-        let mut drawn = false;
-        let mut scaled = false;
+        let mut drawn = None;
         if let (Some(scene), Some(mut island)) = (scene, self.island.take()) {
             let buildings = &scene.state.buildings;
             island.meadow.make_room(&self.gpu.queue, buildings);
-            scaled = self.targets.scaled.is_some();
-            stats = self.draw_world(&scene, &island, &mut encoder, window);
-            self.island = Some(island);
-            drawn = true;
+            let sunny;
+            (stats, sunny) = self.draw_world(&scene, &island, &mut encoder);
+            (self.post).prepare(
+                &mut encoder,
+                &self.targets.pictures,
+                &island.bind_group,
+                self.quality.effects,
+                sunny,
+            );
+            drawn = Some(island);
         }
 
         self.overlay.prepare(&self.gpu, &mut encoder, ui, size);
@@ -706,19 +710,16 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: if drawn && !scaled {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(LOADING_COLOR)
-                        },
+                        load: wgpu::LoadOp::Clear(LOADING_COLOR),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             })
             .forget_lifetime();
-        if drawn && let Some(target) = &self.targets.scaled {
-            self.upscaler.draw(&mut pass, target);
+        if let Some(island) = &drawn {
+            let (pictures, effects) = (&self.targets.pictures, self.quality.effects);
+            (self.post).finish(&mut pass, pictures, &island.bind_group, effects);
         }
         self.overlay.draw(&mut pass, ui, size);
         drop(pass);
@@ -726,6 +727,7 @@ impl Renderer {
             timer.end(&mut encoder);
         }
         self.gpu.queue.submit([encoder.finish()]);
+        self.island = drawn.or(self.island.take());
         stats
     }
 
@@ -734,8 +736,7 @@ impl Renderer {
         scene: &Scene,
         island: &Island,
         encoder: &mut wgpu::CommandEncoder,
-        window: &wgpu::TextureView,
-    ) -> DrawStats {
+    ) -> (DrawStats, bool) {
         let camera = scene.camera;
         let [width, height] = self.targets.size;
         let below = sim::plan_at(camera.position);
@@ -801,7 +802,7 @@ impl Renderer {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("world"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: self.targets.scaled.as_ref().map_or(window, |s| &s.view),
+                view: &self.targets.pictures.world,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -815,7 +816,8 @@ impl Renderer {
                 depth_ops: Some(wgpu::Operations {
                     // Reverse-Z: 0 is infinitely far away.
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
+                    // Tells later where the sky is.
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),
@@ -831,11 +833,12 @@ impl Renderer {
             triangles += self.lairs.draw(&mut pass, plan);
             triangles += self.plants.draw_nodes(&mut pass);
             triangles += self.entities.draw_clear(&mut pass, blocks);
-            return DrawStats {
+            let stats = DrawStats {
                 triangles,
                 shadow_triangles,
                 ..DrawStats::default()
             };
+            return (stats, false);
         }
         let meadow = &island.meadow;
         triangles += (self.plants).draw(
@@ -852,23 +855,24 @@ impl Renderer {
         self.sky.draw(&mut pass);
         triangles += island.rivers.draw_spray(&mut pass, &self.rivers);
         triangles += self.entities.draw_clear(&mut pass, blocks);
-        DrawStats {
+        let stats = DrawStats {
             triangles: stats.triangles + triangles,
             shadow_triangles,
             ..stats
-        }
+        };
+        (stats, lit)
     }
 }
 
 impl Targets {
-    fn new(gpu: &Gpu, upscaler: &Upscaler, window: [u32; 2], render_scale: u32) -> Self {
+    fn new(gpu: &Gpu, post: &Post, window: [u32; 2], render_scale: u32) -> Self {
         let limit = gpu.device.limits().max_texture_dimension_2d;
         let size = scaled_size(window, render_scale, limit);
+        let depth = create_depth(&gpu.device, size);
         Self {
             size,
-            depth: create_depth(&gpu.device, size),
-            scaled: (size != window)
-                .then(|| upscaler.target(&gpu.device, gpu.color_format(), size)),
+            pictures: post.pictures(&gpu.device, size, &depth),
+            depth,
         }
     }
 }
@@ -882,7 +886,7 @@ fn create_depth(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })
         .create_view(&Default::default())
@@ -1048,9 +1052,13 @@ mod tests {
 
     #[test]
     fn shaders_are_valid() {
-        let upscale = include_str!("shaders/upscale.wgsl").to_string();
+        let post = [
+            post::BLOOM_SHADER.to_string(),
+            post::rays_shader(),
+            post::shader(),
+        ];
         let shadows = shadow_shaders().map(str::to_string);
-        for shader in world_shaders().into_iter().chain(shadows).chain([upscale]) {
+        for shader in world_shaders().into_iter().chain(shadows).chain(post) {
             let module = wgsl::parse_str(&shader).unwrap_or_else(|e| panic!("{e}"));
             valid::Validator::new(valid::ValidationFlags::all(), Default::default())
                 .validate(&module)

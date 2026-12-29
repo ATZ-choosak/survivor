@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::PathBuf, sync::Arc};
 
-use crate::settings::{PlantQuality, SurfaceQuality};
+use crate::settings::{EffectQuality, PlantQuality, SurfaceQuality};
 use egui::{FontData, FontDefinitions, FontFamily};
 use sim::{
     Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle,
@@ -184,6 +184,14 @@ impl Lang {
         match surfaces {
             SurfaceQuality::Plain => self.pick("เรียบ", "Plain"),
             SurfaceQuality::Detailed => self.pick("ละเอียด", "Detailed"),
+        }
+    }
+
+    pub fn effects(self, effects: EffectQuality) -> &'static str {
+        match effects {
+            EffectQuality::Off => self.pick("ปิด", "Off"),
+            EffectQuality::Bloom => self.pick("แสงฟุ้ง", "Glow"),
+            EffectQuality::Lens => self.pick("ครบ", "Full"),
         }
     }
 

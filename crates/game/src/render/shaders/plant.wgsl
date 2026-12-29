@@ -90,7 +90,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Rusty iron mirrors in its own color, black coal like glass.
         let metal = in.color.a * smoothstep(0.05, 0.25, in.color.r) * 0.75;
         let lit = lighting(in.world, normal, flat_normal, color, rough, metal);
-        return vec4<f32>(dithered(with_fog(lit, in.world), in.clip.xy), 1.0);
+        return vec4<f32>(exposed(with_fog(lit, in.world)), 1.0);
     }
     var color = in.color.rgb;
     var normal = flat_normal;
@@ -124,5 +124,5 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let glossy = leaf * f32(in.layer >= 0.0) * 0.05 * pow(max(dot(normal, normalize(to_light - view)), 0.0), 18.0);
     let light = globals.light.rgb * direct * (1.0 + through) + ambient(normal) * (1.0 + 0.45 * leaf) + lamp_light(in.world, normal);
     let lit = color * light + globals.light.rgb * direct * glossy;
-    return vec4<f32>(dithered(with_fog(lit, in.world), in.clip.xy), 1.0);
+    return vec4<f32>(exposed(with_fog(lit, in.world)), 1.0);
 }

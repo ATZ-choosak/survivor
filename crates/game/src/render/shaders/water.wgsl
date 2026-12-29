@@ -112,7 +112,7 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     if is_underwater() {
         // From below: a bright ceiling.
         let color = with_fog(SHALLOW * daylight * 1.5, world);
-        return vec4<f32>(dithered(color, pixel.xy), 1.0);
+        return vec4<f32>(exposed(color), 1.0);
     }
 
     let ground = seabed(at);
@@ -159,5 +159,5 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
 
     // Fog replaces the color of the water only; the seabed that shows through has its own.
     let fogged = with_fog(color / max(alpha, 0.001), world);
-    return vec4<f32>(dithered(fogged, pixel.xy) * alpha, alpha);
+    return vec4<f32>(exposed(fogged) * alpha, alpha);
 }
