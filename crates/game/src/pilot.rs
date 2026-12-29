@@ -843,6 +843,7 @@ mod tests {
                     GameEvent::LootPickedUp(_)
                         | GameEvent::NodeStruck { .. }
                         | GameEvent::Harvested(_)
+                        | GameEvent::Gathered(_)
                 );
                 if !loud {
                     println!("  {time} {event:?}");

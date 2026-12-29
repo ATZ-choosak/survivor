@@ -780,3 +780,72 @@ fn hills_have_ore_and_old_games_get_it_too() {
         assert!(at.distance(START.xz()) >= 10.0);
     }
 }
+
+#[test]
+fn bare_hands_get_hurt_on_wood_and_cannot_break_stone() {
+    let chop = PlayerInput {
+        attack: true,
+        ..Default::default()
+    };
+    let strike = |kind: NodeKind| {
+        let mut state = rich_game();
+        state.nodes.push(Node {
+            kind,
+            position: START + Vec3::NEG_Z * 1.8,
+            hp: kind.max_hp(),
+            back_on_day: 0,
+        });
+        let mut hurt = 0;
+        for _ in 0..200 {
+            state.nodes[0].hp = state.nodes[0].hp.max(kind.max_hp() / 2.0);
+            state.player.hp = PLAYER_MAX_HP;
+            state.player.stamina = PLAYER_MAX_STAMINA;
+            let events = run(&mut state, chop, ATTACK_TICKS);
+            let injury = |e: &&GameEvent| {
+                matches!(e, GameEvent::Damaged { target: Target::Player, amount }
+                    if *amount == BARE_HANDS_INJURY)
+            };
+            hurt += events.iter().filter(injury).count();
+            if !kind.yields_to_hands() {
+                let refused = GameEvent::CommandRejected(Rejection::NeedsPickaxe);
+                assert!(events.contains(&refused), "{kind:?}: {events:?}");
+            }
+        }
+        (state.nodes[0].hp < kind.max_hp(), hurt)
+    };
+    for kind in [NodeKind::Palm, NodeKind::Tree] {
+        let (damaged, hurt) = strike(kind);
+        assert!(damaged && (8..40).contains(&hurt), "{kind:?}: {hurt}");
+    }
+    for kind in [NodeKind::Rock, NodeKind::IronVein, NodeKind::CoalSeam] {
+        assert_eq!(strike(kind), (false, 0), "{kind:?}");
+    }
+}
+
+#[test]
+fn small_plants_give_fiber_once_and_grow_back() {
+    let mut state = rich_game();
+    state.player.inventory.resources.clear();
+    let patch = Patch::containing(START.xz() + Vec2::X * 1.5);
+    let gather = PlayerCommand::Gather(patch, HerbKind::Bush);
+    let events = order(&mut state, gather);
+    assert!(events.contains(&GameEvent::Gathered(HerbKind::Bush)));
+    let fiber = HerbKind::Bush.fiber();
+    assert_eq!(state.player.inventory.count(ResourceKind::Fiber), fiber);
+    let refused = |reason| [GameEvent::CommandRejected(reason)];
+    assert_eq!(order(&mut state, gather), refused(Rejection::NothingToDo));
+    let far = Patch {
+        x: patch.x + 5,
+        ..patch
+    };
+    let far = PlayerCommand::Gather(far, HerbKind::Grass);
+    assert_eq!(order(&mut state, far), refused(Rejection::OutOfReach));
+    assert_eq!(state.player.inventory.count(ResourceKind::Fiber), fiber);
+
+    for (day, bare) in [(HERB_DAYS, true), (HERB_DAYS + 1, false)] {
+        state.start_at(DayPhase::Night, NIGHT_TICKS - 1);
+        state.day_night.day = day - 1;
+        wait(&mut state, 1);
+        assert_eq!(state.is_picked(patch), bare, "day {day}");
+    }
+}

@@ -4,3 +4,5 @@
 *.fbx binary
 *.png binary
 *.mesh binary
+*.ogg binary
+*.wav binary

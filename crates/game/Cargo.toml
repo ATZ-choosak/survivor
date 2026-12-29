@@ -18,6 +18,7 @@ egui-winit.workspace = true
 env_logger.workspace = true
 # bytemuck: vectors go into GPU buffers as they are.
 glam = { workspace = true, features = ["bytemuck"] }
+kira.workspace = true
 log.workspace = true
 png.workspace = true
 pollster.workspace = true

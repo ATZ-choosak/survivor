@@ -461,6 +461,9 @@ impl Session {
                 Some(Action::Tend(id, ..)) => {
                     input.command.get_or_insert(PlayerCommand::Tend(id));
                 }
+                Some(Action::Gather(patch, kind)) => {
+                    (input.command).get_or_insert(PlayerCommand::Gather(patch, kind));
+                }
                 Some(Action::Open(station)) => self.open_crafting(station),
                 None => {}
             }

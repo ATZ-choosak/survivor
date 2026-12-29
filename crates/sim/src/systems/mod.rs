@@ -128,6 +128,7 @@ impl GameState {
             PlayerCommand::Throw => cave_env::throw_flare(self, events),
             PlayerCommand::PlantMarker => markers::plant(self, ground, events),
             PlayerCommand::TakeMarker(number) => markers::take(self, number, events),
+            PlayerCommand::Gather(patch, kind) => harvest::gather(self, patch, kind, events),
             PlayerCommand::Use(kind) => survival::use_supply(self, kind, events),
             PlayerCommand::Tend(id) => building_defense::tend(self, id, events),
             PlayerCommand::Build {

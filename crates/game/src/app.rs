@@ -24,6 +24,7 @@ use winit::{
 
 use crate::{
     aim,
+    audio::Audio,
     auto_quality::{AutoQuality, FrameCost},
     camera::Camera,
     cli::{Options, StillScreen},
@@ -75,6 +76,7 @@ struct Running {
     window: Arc<Window>,
     renderer: Renderer,
     ui: Ui,
+    audio: Audio,
     options: Options,
 
     settings: Settings,
@@ -400,6 +402,8 @@ impl Running {
         } else {
             (Start::Backdrop, Purpose::Backdrop)
         };
+        let mut audio = Audio::start();
+        audio.set_volume(settings.volume);
         let seed = match &saved {
             Some(state) => state.world_seed,
             None => options.seed.unwrap_or(DEFAULT_SEED),
@@ -409,6 +413,7 @@ impl Running {
             window,
             renderer,
             ui,
+            audio,
             options: options.clone(),
             applied: settings.clone(),
             stored_window,
@@ -617,6 +622,7 @@ impl Running {
                 session
             }
         };
+        self.audio.forget();
         self.session = Some(session);
         self.feed = Feed::default();
         self.act(if refused {
@@ -744,9 +750,16 @@ impl Running {
                 self.report_failed_save(&error);
             }
         }
+        let went_on = self.screen.is_playing();
         self.advance(elapsed);
 
         let camera = self.camera();
+        self.audio
+            .pause(self.screen.has_unfinished_game() && !self.screen.is_playing());
+        // The last thing to hear is how the player dies.
+        if went_on && let (Some(session), Some(world)) = (&self.session, &self.world) {
+            self.audio.hear(session, &camera, &world.map, elapsed);
+        }
         let playing = self.screen.is_playing();
         let mut view = None;
         let mut scene = None;
@@ -891,8 +904,13 @@ impl Running {
         if self.settings == self.applied {
             return;
         }
-        let before = mem::replace(&mut self.applied, self.settings.clone());
+        let mut before = mem::replace(&mut self.applied, self.settings.clone());
         let now = &self.settings;
+        self.audio.set_volume(now.volume);
+        before.volume = now.volume;
+        if before == *now {
+            return;
+        }
         self.renderer.set_quality(now.quality(self.auto.level()));
         if before.vsync != now.vsync {
             self.renderer.set_vsync(now.vsync);

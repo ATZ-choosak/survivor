@@ -5,6 +5,7 @@
 
 mod aim;
 mod app;
+mod audio;
 mod auto_quality;
 mod burrows;
 mod camera;

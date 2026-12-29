@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, harvest, survival, wildlife};
+use super::{Ground, harvest, random, survival, wildlife};
 use crate::{
     config,
     model::{
@@ -68,6 +68,15 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
     }
     if !connected && let Some(index) = state.node_ahead(facing) {
         let kind = state.nodes[index].kind;
+        if weapon.is_none() {
+            if !kind.yields_to_hands() {
+                events.push(GameEvent::CommandRejected(Rejection::NeedsPickaxe));
+                return;
+            }
+            if random(&mut state.rng) < config::BARE_HANDS_RISK {
+                wound(&mut state.player, config::BARE_HANDS_INJURY, events);
+            }
+        }
         let damage = tier.map_or(config::BLUNT_HARVEST, |(tool, tier)| {
             tool.harvest(tier, kind) * sharpness
         });

@@ -231,6 +231,8 @@ pub struct Settings {
     pub field_of_view: f32,
     /// 1 is the default speed.
     pub mouse_sensitivity: f32,
+    /// Of all sounds, in percent.
+    pub volume: u32,
     pub show_fps: bool,
 }
 
@@ -245,6 +247,7 @@ impl Default for Settings {
             fullscreen: false,
             field_of_view: 60.0,
             mouse_sensitivity: 1.0,
+            volume: 80,
             show_fps: false,
         }
     }
@@ -252,6 +255,8 @@ impl Default for Settings {
 
 impl Settings {
     pub const FPS_LIMIT: std::ops::RangeInclusive<u32> = 30..=360;
+    /// The loudest, in percent.
+    pub const VOLUME: u32 = 100;
     pub const FIELD_OF_VIEW: std::ops::RangeInclusive<f32> = 45.0..=90.0;
     pub const MOUSE_SENSITIVITY: std::ops::RangeInclusive<f32> = 0.1..=5.0;
 
@@ -267,6 +272,7 @@ impl Settings {
         };
         settings.field_of_view = clamp(settings.field_of_view, Self::FIELD_OF_VIEW);
         settings.mouse_sensitivity = clamp(settings.mouse_sensitivity, Self::MOUSE_SENSITIVITY);
+        settings.volume = settings.volume.min(Self::VOLUME);
         settings.fps_limit =
             (settings.fps_limit).map(|l| l.clamp(*Self::FPS_LIMIT.start(), *Self::FPS_LIMIT.end()));
         let scale = Quality::RENDER_SCALE;
@@ -324,12 +330,13 @@ mod tests {
 
     #[test]
     fn values_out_of_range_are_moved_into_it() {
-        let json = r#"{"field_of_view":500,"mouse_sensitivity":-3,"fps_limit":1,
+        let json = r#"{"field_of_view":500,"mouse_sensitivity":-3,"fps_limit":1,"volume":900,
                        "custom":{"render_scale":4000}}"#;
         let settings = Settings::from_json(json).unwrap();
         assert_eq!(settings.field_of_view, 90.0);
         assert_eq!(settings.mouse_sensitivity, 0.1);
         assert_eq!(settings.fps_limit, Some(30));
+        assert_eq!(settings.volume, 100);
         assert_eq!(settings.custom.render_scale, 150);
     }
 

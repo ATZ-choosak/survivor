@@ -5,13 +5,13 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, Loot, Marker,
-    Operation, RunState, ShipWork, Station, ToolKind,
+    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, HerbKind, Loot,
+    Marker, Operation, Patch, RunState, ShipWork, Station, ToolKind,
     config::{self, BUILD_RANGE, BUILDING_CELL, Cost},
 };
 use worldgen::Heightmap;
 
-use crate::camera::Camera;
+use crate::{camera::Camera, meadow};
 
 /// The cell under the crosshair, or the furthest one in reach along the view.
 pub fn cell(camera: &Camera, map: &Heightmap) -> GridCell {
@@ -101,6 +101,7 @@ pub enum Action {
     Repair(EntityId, BuildingKind),
     Tend(EntityId, BuildingKind, Operation, Cost),
     Open(Station),
+    Gather(Patch, HerbKind),
 }
 
 /// What interacting does in the simulation.
@@ -147,6 +148,42 @@ pub fn action(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<Act
         }
     }
     near.map(Action::Interact)
+        .or_else(|| herb(camera, state, map).map(|(patch, kind)| Action::Gather(patch, kind)))
+}
+
+/// The small plant next to the crosshair, if it is in reach and has not been picked.
+fn herb(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<(Patch, HerbKind)> {
+    /// How far from the middle of the view a plant may be, in metres.
+    const NEAR: f32 = 0.55;
+    if state.below().is_some() {
+        return None;
+    }
+    let feet = state.player.position.xz();
+    let here = Patch::containing(feet);
+    let ahead = camera.forward();
+    let mut best = None;
+    let mut nearest = NEAR;
+    for i in 0..25 {
+        let patch = Patch {
+            x: here.x + i % 5 - 2,
+            z: here.z + i / 5 - 2,
+        };
+        let Some((kind, place)) = meadow::herb_in(map, state.shipyard.position, patch) else {
+            continue;
+        };
+        let offset = place + Vec3::Y * 0.25 - camera.position;
+        let aside = (offset - ahead * offset.dot(ahead).max(0.0)).length();
+        let covered = || {
+            let mut cells = state.buildings.iter().map(|building| building.cell);
+            cells.any(|cell| cell.distance(place.xz()) < meadow::MARGIN)
+        };
+        let far = place.xz().distance(feet) > config::GATHER_REACH;
+        if aside < nearest && !far && !state.is_picked(patch) && !covered() {
+            nearest = aside;
+            best = Some((patch, kind));
+        }
+    }
+    best
 }
 
 /// The same order as in `sim`: pickups first, then handles, then the ship.
@@ -283,6 +320,42 @@ mod tests {
 
         state.player.position.x += 20.0;
         assert_eq!(interaction(&state), None);
+    }
+
+    #[test]
+    fn plants_can_be_picked_once_until_they_are_back() {
+        let map = &WORLD.map;
+        let mut state = state();
+        let ship = state.shipyard.position;
+        let here = Patch::containing(ship.xz());
+        let (patch, kind, place) = (0..40_000)
+            .map(|i| Patch {
+                x: here.x + i % 200 - 100,
+                z: here.z + i / 200 - 100,
+            })
+            .find_map(|patch| {
+                let (kind, place) = meadow::herb_in(map, ship, patch)?;
+                Some((patch, kind, place))
+            })
+            .expect("something grows around the ship");
+        state.player.position = place + Vec3::X * 1.5;
+        let eye = state.player.position + Vec3::Y * 1.65;
+        let target = place + Vec3::Y * 0.25;
+        let pitch = (target - eye).normalize().y.asin();
+        let camera = Camera::new(eye, Camera::facing(eye, target).yaw, pitch);
+        let aimed = action(&camera, &state, map);
+        assert_eq!(aimed, Some(Action::Gather(patch, kind)));
+
+        let input = PlayerInput {
+            command: Some(sim::PlayerCommand::Gather(patch, kind)),
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        state.step(&input, &Terrain(map), &mut events);
+        assert!(events.contains(&GameEvent::Gathered(kind)));
+        assert_ne!(action(&camera, &state, map), aimed);
+        let level = Camera::new(eye, camera.yaw, 0.0);
+        assert_eq!(action(&level, &state, map), None, "only what is looked at");
     }
 
     #[test]

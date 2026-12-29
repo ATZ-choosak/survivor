@@ -693,6 +693,7 @@ impl Renderer {
         if let (Some(scene), Some(mut island)) = (scene, self.island.take()) {
             let buildings = &scene.state.buildings;
             island.meadow.make_room(&self.gpu.queue, buildings);
+            island.meadow.pick(&self.gpu.queue, &scene.state.picked);
             let sunny;
             (stats, sunny) = self.draw_world(&scene, &island, &mut encoder);
             (self.post).prepare(

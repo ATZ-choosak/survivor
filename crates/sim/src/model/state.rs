@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Animal, Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell,
-    Inventory, Lair, Landmark, Loot, Marker, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe,
-    Rockfall, Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
+    HerbKind, Inventory, Lair, Landmark, Loot, Marker, Node, NodeGrid, NoteId, Patch, Phantom,
+    Picked, Pickup, Recipe, Rockfall, Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
 };
 use crate::config;
 
@@ -134,6 +134,8 @@ pub enum PlayerCommand {
     PlantMarker,
     /// Pulls the marker with this number out.
     TakeMarker(u32),
+    /// Picks a small plant. Which one grows where is decoration, so whoever draws it says so.
+    Gather(Patch, HerbKind),
     Build {
         kind: BuildingKind,
         cell: GridCell,
@@ -221,6 +223,9 @@ pub struct GameState {
     pub flares: Vec<Flare>,
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Where no small plants grow at the moment.
+    #[serde(default)]
+    pub picked: Vec<Picked>,
     #[serde(default)]
     pub rocks: Vec<Rockfall>,
     #[serde(default)]
@@ -294,6 +299,7 @@ impl GameState {
             notes: BTreeSet::new(),
             flares: Vec::new(),
             markers: Vec::new(),
+            picked: Vec::new(),
             rocks: Vec::new(),
             phantom: None,
             sound: None,

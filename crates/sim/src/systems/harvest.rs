@@ -12,7 +12,10 @@ use super::{
 };
 use crate::{
     config,
-    model::{GameEvent, GameState, Loot, Node, NodeGrid, NodeKind},
+    model::{
+        GameEvent, GameState, HerbKind, Loot, Node, NodeGrid, NodeKind, Patch, Picked, Rejection,
+        ResourceKind,
+    },
 };
 
 /// Places tried over the whole map; those in the sea, on cliffs or in clearings stay empty.
@@ -156,6 +159,7 @@ impl GameState {
     /// Brings back what was felled long enough ago, unless something stands there now.
     pub(super) fn regrow_nodes(&mut self) {
         let day = self.day_night.day;
+        self.picked.retain(|picked| picked.back_on_day > day);
         let player = self.player.position.xz();
         for node in &mut self.nodes {
             let at = node.position.xz();
@@ -165,6 +169,10 @@ impl GameState {
                 node.hp = node.kind.max_hp();
             }
         }
+    }
+
+    pub fn is_picked(&self, patch: Patch) -> bool {
+        self.picked.iter().any(|picked| picked.patch == patch)
     }
 
     /// The nearest standing node that a swing towards `facing` would hit.
@@ -227,6 +235,34 @@ fn kind_at(place: Vec3, steep: f32, choice: f32, salvage: bool) -> Option<NodeKi
     } else {
         NodeKind::Tree
     })
+}
+
+/// Picks a small plant by hand.
+pub fn gather(
+    state: &mut GameState,
+    patch: Patch,
+    kind: HerbKind,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), Rejection> {
+    let feet = state.player.position;
+    if patch.distance(feet.xz()) > config::GATHER_REACH {
+        return Err(Rejection::OutOfReach);
+    }
+    if state.is_picked(patch) || lair_at(feet).is_some() {
+        return Err(Rejection::NothingToDo);
+    }
+    state.picked.push(Picked {
+        patch,
+        back_on_day: state.day_night.day + config::HERB_DAYS,
+    });
+    let loot = Loot::Resource {
+        kind: ResourceKind::Fiber,
+        amount: kind.fiber(),
+    };
+    (state.player.inventory).add(ResourceKind::Fiber, kind.fiber());
+    events.push(GameEvent::Gathered(kind));
+    events.push(GameEvent::LootPickedUp(loot));
+    Ok(())
 }
 
 pub fn strike(state: &mut GameState, index: usize, damage: f32, events: &mut Vec<GameEvent>) {

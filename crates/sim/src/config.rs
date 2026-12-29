@@ -4,8 +4,8 @@
 use glam::Vec2;
 
 use crate::model::{
-    AnimalKind, BossAttack, BossKind, BuildingKind, EnemyKind, LandmarkKind, Loot, NodeKind,
-    ResourceKind, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
+    AnimalKind, BossAttack, BossKind, BuildingKind, EnemyKind, HerbKind, LandmarkKind, Loot,
+    NodeKind, ResourceKind, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
 };
 
 pub const TICK_HZ: u32 = 64;
@@ -119,6 +119,15 @@ pub const BLUNT_HARVEST: f32 = 2.0;
 pub const HARVEST_REACH: f32 = 2.0;
 /// Days until something harvested is back.
 pub const REGROW_DAYS: u32 = 3;
+/// How often a blow with bare hands against wood hurts the player, and how much.
+pub const BARE_HANDS_RISK: f32 = 0.10;
+pub const BARE_HANDS_INJURY: f32 = 4.0;
+/// Side of the squares that hold one small plant each.
+pub const PATCH_SIZE: f32 = 16.0 / 12.0;
+/// How far away a small plant can be picked.
+pub const GATHER_REACH: f32 = 2.6;
+/// Days until a small plant is back.
+pub const HERB_DAYS: u32 = 2;
 
 pub const CROSSBOW_RANGE: f32 = 32.0;
 /// Bolts hit within this distance of their line.
@@ -643,7 +652,25 @@ impl LandmarkKind {
     }
 }
 
+impl HerbKind {
+    /// Fiber that one plant gives.
+    pub const fn fiber(self) -> u32 {
+        match self {
+            Self::Grass | Self::Fern | Self::BroadLeaf | Self::Flowers | Self::Hibiscus => 1,
+            Self::TallGrass | Self::Creeper | Self::Bush => 2,
+        }
+    }
+}
+
 impl NodeKind {
+    /// Whether bare hands can break it at all.
+    pub const fn yields_to_hands(self) -> bool {
+        match self {
+            Self::Palm | Self::Tree | Self::Wreck => true,
+            Self::Rock | Self::IronVein | Self::CoalSeam => false,
+        }
+    }
+
     pub const fn max_hp(self) -> f32 {
         match self {
             Self::Palm | Self::Wreck => 40.0,

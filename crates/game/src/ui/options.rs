@@ -184,6 +184,13 @@ fn rows(ui: &mut egui::Ui, settings: &mut Settings, auto: Level) {
                 .suffix(" ×"),
         );
     });
+    row(ui, "Sound volume", |ui| {
+        ui.add(
+            Slider::new(&mut settings.volume, 0..=Settings::VOLUME)
+                .step_by(5.0)
+                .suffix(" %"),
+        );
+    });
     row(ui, "Show FPS", |ui| {
         skin::checkbox(ui, "Show FPS", &mut settings.show_fps);
     });

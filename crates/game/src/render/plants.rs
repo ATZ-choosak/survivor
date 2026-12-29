@@ -2,8 +2,8 @@
 
 use std::mem::offset_of;
 
-use glam::{Vec3, Vec3Swizzles};
-use sim::{Building, GridCell, Node};
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use sim::{Building, GridCell, Node, Patch, Picked};
 use wgpu::util::DeviceExt;
 
 use super::{
@@ -15,7 +15,7 @@ use crate::{
     camera::Frustum,
     felling::Felling,
     flora::{self, DETAILS, Plant},
-    meadow::{CELL, KINDS, Meadow, Sprout},
+    meadow::{CELL, KINDS, MARGIN, Meadow, Sprout},
     models,
     settings::PlantQuality,
 };
@@ -193,6 +193,8 @@ pub struct MeadowBuffer {
     sprouts: wgpu::Buffer,
     /// Where buildings stand and nothing grows.
     covered: Vec<GridCell>,
+    /// Where the player has picked them.
+    picked: Vec<Picked>,
     ground: Covered,
 }
 
@@ -216,6 +218,7 @@ impl MeadowBuffer {
             }),
             meadow,
             covered: Vec::new(),
+            picked: Vec::new(),
         }
     }
 
@@ -240,8 +243,6 @@ impl MeadowBuffer {
     }
 
     fn show(&self, queue: &wgpu::Queue, cell: GridCell, visible: bool) {
-        /// Leaves hang over the edge.
-        const MARGIN: f32 = 0.35;
         self.ground.set(queue, cell, !visible);
         let centre = cell.centre();
         for square in &self.meadow.cells {
@@ -252,9 +253,46 @@ impl MeadowBuffer {
             for i in square.ends[0]..square.ends[KINDS.len()] {
                 let sprout = &self.meadow.sprouts[i as usize];
                 if cell.distance(sprout.place.xz()) < MARGIN {
-                    let scale = if visible { sprout.scale } else { 0.0 };
-                    let at = i as usize * size_of::<Sprout>() + offset_of!(Sprout, scale);
-                    queue.write_buffer(&self.sprouts, at as u64, bytemuck::bytes_of(&scale));
+                    let shown = visible && !self.is_picked(sprout.place.xz());
+                    self.resize(queue, i, shown);
+                }
+            }
+        }
+    }
+
+    fn resize(&self, queue: &wgpu::Queue, index: u32, visible: bool) {
+        let sprout = &self.meadow.sprouts[index as usize];
+        let scale = if visible { sprout.scale } else { 0.0 };
+        let at = index as usize * size_of::<Sprout>() + offset_of!(Sprout, scale);
+        queue.write_buffer(&self.sprouts, at as u64, bytemuck::bytes_of(&scale));
+    }
+
+    fn is_picked(&self, at: Vec2) -> bool {
+        let patch = Patch::containing(at);
+        self.picked.iter().any(|picked| picked.patch == patch)
+    }
+
+    /// Removes the plants that were picked and brings back those that have grown again.
+    pub fn pick(&mut self, queue: &wgpu::Queue, picked: &[Picked]) {
+        if picked == self.picked {
+            return;
+        }
+        let before = std::mem::replace(&mut self.picked, picked.to_vec());
+        let has = |list: &[Picked], patch: Patch| list.iter().any(|p| p.patch == patch);
+        let changed = (before.iter().filter(|p| !has(picked, p.patch)))
+            .chain(picked.iter().filter(|p| !has(&before, p.patch)));
+        for &Picked { patch, .. } in changed {
+            for square in &self.meadow.cells {
+                let middle = (square.min.xz() + square.max.xz()) / 2.0;
+                if patch.distance(middle) > CELL {
+                    continue;
+                }
+                for i in square.ends[0]..square.ends[KINDS.len()] {
+                    let at = self.meadow.sprouts[i as usize].place.xz();
+                    if Patch::containing(at) == patch {
+                        let covered = self.covered.iter().any(|cell| cell.distance(at) < MARGIN);
+                        self.resize(queue, i, !covered && !self.is_picked(at));
+                    }
                 }
             }
         }

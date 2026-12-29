@@ -23,6 +23,8 @@ egui-wgpu = { version = "=0.38.1", default-features = false }
 egui-winit = { version = "=0.38.1", default-features = false }
 # Reads the pictures of the UI, so that they can be painted with any program.
 png = "0.18.1"
+# Plays sounds. Made for games: volumes that glide, groups of sounds and filters. Only reads Ogg and WAV.
+kira = { version = "=0.12.6", default-features = false, features = ["cpal", "vorbis", "ogg", "wav", "pcm"] }
 # 30 rather than 31: egui-wgpu 0.38 requires it.
 wgpu = "30.0"
 winit = "0.30.13"

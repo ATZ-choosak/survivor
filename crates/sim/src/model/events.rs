@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, LandmarkKind,
-    Loot, NodeKind, NoteId, Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
-    Zone,
+    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, HerbKind,
+    LandmarkKind, Loot, NodeKind, NoteId, Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind,
+    ToolTier, Zone,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +50,8 @@ pub enum Rejection {
     NoMarkers,
     /// One has to be pulled out first.
     TooManyMarkers,
+    /// Stone does not give way to bare hands.
+    NeedsPickaxe,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -117,6 +119,8 @@ pub enum GameEvent {
         id: EntityId,
         kind: EnemyKind,
     },
+    /// A small plant was picked. What it gave follows as loot.
+    Gathered(HerbKind),
     BuildingDestroyed {
         id: EntityId,
         kind: BuildingKind,

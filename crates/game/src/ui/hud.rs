@@ -833,6 +833,7 @@ fn prompt(pen: &Pen, game: &GameView) {
             ("E", format!("Repair {name}"), kind.spec().repair)
         }
         Action::Tend(_, kind, operation, cost) => ("E", text::operation(kind, operation), cost),
+        Action::Gather(_, kind) => ("E", format!("Gather {}", text::herb(kind)), nothing),
         Action::Open(station) => ("E", format!("Use {}", text::station(station)), nothing),
     });
     if what.is_none()
@@ -853,7 +854,11 @@ fn prompt(pen: &Pen, game: &GameView) {
                 NodeKind::Wreck => "an axe or pickaxe",
             };
             let left = node.hp / node.kind.max_hp() * 100.0;
-            let text = format!("{name} {left:.0}% - use {tool}");
+            let text = match (state.player.weapon(), node.kind.yields_to_hands()) {
+                (Some(_), _) => format!("{name} {left:.0}% - use {tool}"),
+                (None, true) => format!("{name} {left:.0}% - use {tool}, bare hands get hurt"),
+                (None, false) => format!("{name} - needs {tool}"),
+            };
             ("L-CLICK", text, nothing)
         });
     }

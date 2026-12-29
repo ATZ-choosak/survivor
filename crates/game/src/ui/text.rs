@@ -5,7 +5,7 @@ use std::{env, fs, path::PathBuf, sync::Arc};
 use crate::settings::{EffectQuality, PlantQuality, SurfaceQuality};
 use egui::{FontData, FontDefinitions, FontFamily, FontTweak, epaint::text::VariationCoords};
 use sim::{
-    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle,
+    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle, HerbKind,
     LandmarkKind, Loot, NodeKind, Operation, Puzzle, Recipe, Rejection, ResourceKind, ShipPart,
     ShipUpgrade, ShipWork, Station, SupplyKind, ToolKind, ToolTier, Zone,
 };
@@ -352,6 +352,19 @@ pub fn node(kind: NodeKind) -> &'static str {
     }
 }
 
+pub fn herb(kind: HerbKind) -> &'static str {
+    match kind {
+        HerbKind::Grass => "grass",
+        HerbKind::TallGrass => "tall grass",
+        HerbKind::Fern => "fern",
+        HerbKind::BroadLeaf => "leaves",
+        HerbKind::Creeper => "vines",
+        HerbKind::Bush => "bush",
+        HerbKind::Flowers => "flowers",
+        HerbKind::Hibiscus => "hibiscus",
+    }
+}
+
 pub fn rejection(reason: Rejection) -> &'static str {
     match reason {
         Rejection::NotEnoughResources => "Not enough resources",
@@ -385,6 +398,7 @@ pub fn rejection(reason: Rejection) -> &'static str {
         Rejection::TideTooHigh => "The mouth is flooded. Wait for low tide",
         Rejection::NoMarkers => "No markers left. Make some at a campfire",
         Rejection::TooManyMarkers => "Too many markers. Pull one out first",
+        Rejection::NeedsPickaxe => "Bare hands cannot break this. Use a pickaxe",
         Rejection::NotUsable => "Cannot be used now",
     }
 }
@@ -446,6 +460,8 @@ pub fn event(event: &GameEvent) -> Option<String> {
             GameEvent::SlipwayBuilt => "The slipway stands".into(),
             // The death and escape screens tell these.
             GameEvent::PlayerDied | GameEvent::Escaped => return None,
+            // The loot tells it.
+            GameEvent::Gathered(_) => return None,
             GameEvent::LootPickedUp(loot) => format!("+ {}", self::loot(loot)),
             GameEvent::PhaseChanged { day, phase } => match phase {
                 DayPhase::Day => format!("Morning of day {day}"),

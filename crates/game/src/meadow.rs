@@ -2,6 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use sim::{HerbKind, Patch, config::PATCH_SIZE};
 use worldgen::Heightmap;
 
 use crate::{flora::Plant, models::chance};
@@ -48,10 +49,10 @@ pub const KINDS: [Plant; 15] = [
 ];
 /// Side of a cell in metres.
 pub const CELL: f32 = 16.0;
-/// Average distance between two places where something may grow.
-const SPACING: f32 = 1.25;
 /// Heights between which corals and sea grass grow.
 const REEF: std::ops::Range<f32> = -15.0..-2.0;
+/// Plants this close to a building make room for it, because leaves hang over the edge.
+pub const MARGIN: f32 = 0.35;
 /// Kept free around the ship.
 const SHIPYARD: f32 = 7.0;
 
@@ -110,10 +111,9 @@ impl Meadow {
     }
 
     fn grow_cells(map: &Heightmap, ship: Vec3, cells: std::ops::Range<u32>) -> Self {
-        let seed = map.config().seed;
         let half = map.config().half_size();
         let side = (2.0 * half / CELL) as u32;
-        let steps = (CELL / SPACING) as u32;
+        let steps = (CELL / PATCH_SIZE).round() as u32;
         let mut meadow = Self {
             ship,
             ..Self::default()
@@ -130,36 +130,15 @@ impl Meadow {
             for i in 0..steps * steps {
                 // Goes through the places in a scattered order.
                 let i = (i * 37) % (steps * steps);
-                let id = cell.wrapping_mul(steps * steps).wrapping_add(i);
-                let random = |k: u32| chance(seed.wrapping_add(k), id);
-                let spacing = CELL / steps as f32;
-                let x = corner.x + ((i % steps) as f32 + random(1)) * spacing;
-                let z = corner.z + ((i / steps) as f32 + random(2)) * spacing;
-                let place = Vec3::new(x, map.height_at(x, z), z);
-                if place.distance(ship) < SHIPYARD {
-                    continue;
-                }
-                let rise = Vec3::new(
-                    map.height_at(x + 0.5, z) - place.y,
-                    0.0,
-                    map.height_at(x, z + 0.5) - place.y,
-                );
-                let steep = rise.length() * 2.0;
-                if map.river_at(x, z).is_some() {
-                    continue;
-                }
-                let Some((kind, scale)) = kind_at(place, steep, random(3)) else {
-                    continue;
+                let patch = Patch {
+                    x: ((cell % side) * steps + i % steps) as i32
+                        - (half / PATCH_SIZE).round() as i32,
+                    z: ((cell / side) * steps + i / steps) as i32
+                        - (half / PATCH_SIZE).round() as i32,
                 };
-                let (sin, cos) = (random(4) * std::f32::consts::TAU).sin_cos();
-                found[kind].push(Sprout {
-                    place: place - Vec3::Y * (0.02 + 0.10 * steep * scale),
-                    scale: scale * (0.7 + 0.6 * random(5)),
-                    turn: [cos, sin],
-                    tint: 0.75 + 0.5 * random(6),
-                    lean: 0.0,
-                    state: SMALL,
-                });
+                if let Some((kind, sprout)) = plant_in(map, ship, patch) {
+                    found[kind].push(sprout);
+                }
             }
             let first = meadow.sprouts.len() as u32;
             let mut ends = [first; KINDS.len() + 1];
@@ -183,6 +162,69 @@ impl Meadow {
         }
         meadow
     }
+}
+
+/// The plant that grows in a patch: its index in [`KINDS`] and how it stands.
+fn plant_in(map: &Heightmap, ship: Vec3, patch: Patch) -> Option<(usize, Sprout)> {
+    let steps = (CELL / PATCH_SIZE).round() as u32;
+    let half = map.config().half_size();
+    let side = (2.0 * half / CELL) as u32;
+    let edge = (half / PATCH_SIZE).round() as i32;
+    let [column, row] = [patch.x + edge, patch.z + edge].map(|i| u32::try_from(i).ok());
+    let (column, row) = (column?, row?);
+    if column >= side * steps || row >= side * steps {
+        return None;
+    }
+    let cell = row / steps * side + column / steps;
+    let id = (cell.wrapping_mul(steps * steps)).wrapping_add(row % steps * steps + column % steps);
+    let seed = map.config().seed;
+    let random = |k: u32| chance(seed.wrapping_add(k), id);
+    // Never on the line between two patches, where rounding could count it to the other one.
+    let within = |k: u32| random(k).clamp(0.001, 0.999);
+    let x = (patch.x as f32 + within(1)) * PATCH_SIZE;
+    let z = (patch.z as f32 + within(2)) * PATCH_SIZE;
+    let place = Vec3::new(x, map.height_at(x, z), z);
+    if place.distance(ship) < SHIPYARD {
+        return None;
+    }
+    let rise = Vec3::new(
+        map.height_at(x + 0.5, z) - place.y,
+        0.0,
+        map.height_at(x, z + 0.5) - place.y,
+    );
+    let steep = rise.length() * 2.0;
+    if map.river_at(x, z).is_some() {
+        return None;
+    }
+    let (kind, scale) = kind_at(place, steep, random(3))?;
+    let (sin, cos) = (random(4) * std::f32::consts::TAU).sin_cos();
+    let sprout = Sprout {
+        place: place - Vec3::Y * (0.02 + 0.10 * steep * scale),
+        scale: scale * (0.7 + 0.6 * random(5)),
+        turn: [cos, sin],
+        tint: 0.75 + 0.5 * random(6),
+        lean: 0.0,
+        state: SMALL,
+    };
+    Some((kind, sprout))
+}
+
+/// What can be picked in a patch, and where it stands.
+pub fn herb_in(map: &Heightmap, ship: Vec3, patch: Patch) -> Option<(HerbKind, Vec3)> {
+    let (kind, sprout) = plant_in(map, ship, patch)?;
+    let herb = match KINDS[kind] {
+        Plant::Grass => HerbKind::Grass,
+        Plant::Reed => HerbKind::TallGrass,
+        Plant::Fern => HerbKind::Fern,
+        Plant::BroadLeaf => HerbKind::BroadLeaf,
+        Plant::Creeper => HerbKind::Creeper,
+        Plant::Bush => HerbKind::Bush,
+        Plant::Flowers => HerbKind::Flowers,
+        Plant::Hibiscus => HerbKind::Hibiscus,
+        // Pebbles, and what grows in the sea.
+        _ => return None,
+    };
+    Some((herb, sprout.place))
 }
 
 /// How thick the forest is, from about -1.5 to 1.5. The same waves decide in `sim` where trees
@@ -273,6 +315,7 @@ fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
 mod tests {
     use super::*;
     use crate::world::Generated;
+    use glam::Vec3Swizzles;
 
     #[test]
     fn plants_grow_inside_their_cells_and_out_of_the_surf() {
@@ -292,6 +335,9 @@ mod tests {
                 assert!(sprout.place.cmpge(cell.min).all() && sprout.place.cmple(cell.max).all());
                 assert!(sprout.place.y > 1.4 || sprout.place.y < -1.9);
                 assert!(sprout.scale > 0.0);
+                let patch = Patch::containing(sprout.place.xz());
+                let (_, found) = plant_in(&world.map, world.sites.ship, patch).unwrap();
+                assert_eq!(found, *sprout);
             }
         }
         assert_eq!(next as usize, meadow.sprouts.len());

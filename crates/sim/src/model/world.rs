@@ -2,7 +2,7 @@ use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{BossKind, Loot};
-use crate::config::BUILDING_CELL;
+use crate::config::{BUILDING_CELL, PATCH_SIZE};
 
 /// Identifies one enemy, building or pickup for the lifetime of a save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -169,6 +169,51 @@ impl GridCell {
             .max(Vec2::ZERO)
             .length()
     }
+}
+
+/// Small plants that can be picked by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HerbKind {
+    Grass,
+    TallGrass,
+    Fern,
+    BroadLeaf,
+    Creeper,
+    Bush,
+    Flowers,
+    Hibiscus,
+}
+
+/// A square of [`crate::config::PATCH_SIZE`] on the ground, with room for one small plant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Patch {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl Patch {
+    pub fn containing(at: Vec2) -> Self {
+        let at = (at / PATCH_SIZE).floor();
+        Self {
+            x: at.x as i32,
+            z: at.y as i32,
+        }
+    }
+
+    /// Horizontal distance from world `(x, z)` to the nearest point of the square.
+    pub fn distance(self, xz: Vec2) -> f32 {
+        let middle = (Vec2::new(self.x as f32, self.z as f32) + 0.5) * PATCH_SIZE;
+        ((xz - middle).abs() - PATCH_SIZE / 2.0)
+            .max(Vec2::ZERO)
+            .length()
+    }
+}
+
+/// A patch that was picked bare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    pub patch: Patch,
+    pub back_on_day: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
