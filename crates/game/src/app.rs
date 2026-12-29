@@ -325,7 +325,7 @@ fn capture(
         felling: session.felling(),
     };
     let loading = matches!(screen, Some(Screen::Loading(_)));
-    let stats = renderer.capture((!loading).then_some(scene), &overlay, path)?;
+    let stats = renderer.capture((!loading).then_some(scene), overlay, path)?;
     let [x, y, z] = camera.position.to_array();
     log::info!(
         "saved {}: {stats:?}, camera {:.1} m above ground",
@@ -820,7 +820,7 @@ impl Running {
                 commands: &mut self.commands,
             },
         );
-        let shown = self.renderer.render(scene, &ui)?;
+        let shown = self.renderer.render(scene, ui)?;
         if let Some(Shown { stats, waited }) = shown {
             // What the CPU did, without waiting for the display.
             let cpu_ms = now.elapsed().saturating_sub(waited).as_secs_f32() * 1000.0;

@@ -530,20 +530,23 @@ impl Renderer {
     pub fn render(
         &mut self,
         scene: Option<Scene>,
-        ui: &UiFrame,
+        mut ui: UiFrame,
     ) -> Result<Option<Shown>, Box<dyn Error>> {
-        self.overlay.update_textures(&self.gpu, ui);
+        self.overlay.update_textures(&self.gpu, &mut ui);
         let start = Instant::now();
-        let frame = self.gpu.acquire()?;
+        let acquired = self.gpu.acquire();
         let waited = start.elapsed();
-        let Some(frame) = frame else {
-            self.overlay.free_textures(ui);
-            return Ok(None);
+        let frame = match acquired {
+            Ok(Some(frame)) => frame,
+            Ok(None) | Err(_) => {
+                self.overlay.free_textures(&mut ui);
+                return acquired.map(|_| None);
+            }
         };
         let window = frame.texture.create_view(&Default::default());
-        let stats = self.draw(scene, ui, &window, self.gpu.size());
+        let stats = self.draw(scene, &ui, &window, self.gpu.size());
         self.gpu.present(frame);
-        self.overlay.free_textures(ui);
+        self.overlay.free_textures(&mut ui);
         let latest = self
             .timer
             .as_mut()
@@ -556,7 +559,7 @@ impl Renderer {
     pub fn capture(
         &mut self,
         scene: Option<Scene>,
-        ui: &UiFrame,
+        mut ui: UiFrame,
         path: &Path,
     ) -> Result<DrawStats, Box<dyn Error>> {
         let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -572,8 +575,9 @@ impl Renderer {
         let color = texture.create_view(&Default::default());
         let scale = self.quality.render_scale;
         self.targets = Targets::new(&self.gpu, &self.post, CAPTURE_SIZE, scale);
-        self.overlay.update_textures(&self.gpu, ui);
-        let stats = self.draw(scene, ui, &color, CAPTURE_SIZE);
+        self.overlay.update_textures(&self.gpu, &mut ui);
+        let stats = self.draw(scene, &ui, &color, CAPTURE_SIZE);
+        self.overlay.free_textures(&mut ui);
         capture::save_bmp(&self.gpu.device, &self.gpu.queue, &texture, path)?;
         Ok(stats)
     }

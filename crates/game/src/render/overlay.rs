@@ -2,7 +2,8 @@
 
 use egui_wgpu::{RendererOptions, ScreenDescriptor};
 
-/// What `egui` wants on screen in one frame.
+/// What `egui` wants on screen in one frame. Its texture changes must be taken out by
+/// [`Overlay`] before it is dropped, or `egui` panics in debug builds.
 #[derive(Default)]
 pub struct UiFrame {
     pub shapes: Vec<egui::ClippedPrimitive>,
@@ -24,19 +25,19 @@ impl Overlay {
 
     /// Applies texture changes. They are only sent once, so call this even for a frame that is
     /// skipped.
-    pub fn update_textures(&mut self, gpu: &super::Gpu, frame: &UiFrame) {
-        for (id, deltas) in &frame.textures.set {
-            for delta in deltas {
+    pub fn update_textures(&mut self, gpu: &super::Gpu, frame: &mut UiFrame) {
+        for (id, deltas) in frame.textures.set.drain() {
+            for delta in &deltas {
                 self.renderer
-                    .update_texture(&gpu.device, &gpu.queue, *id, delta);
+                    .update_texture(&gpu.device, &gpu.queue, id, delta);
             }
         }
     }
 
     /// Call after the frame that used them was submitted or skipped.
-    pub fn free_textures(&mut self, frame: &UiFrame) {
-        for id in &frame.textures.free {
-            self.renderer.free_texture(id);
+    pub fn free_textures(&mut self, frame: &mut UiFrame) {
+        for id in frame.textures.free.drain() {
+            self.renderer.free_texture(&id);
         }
     }
 
