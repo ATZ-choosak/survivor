@@ -578,6 +578,52 @@ mod tests {
         assert_eq!(session.state.player.held, Some(ToolKind::Axe));
     }
 
+    #[test]
+    fn a_diver_reaches_a_sunken_ship_opens_its_chest_and_comes_up_alive() {
+        let tick = Duration::from_secs(1) / 64;
+        for map in ISLANDS.iter() {
+            let mut session = start(map, 0.0);
+            let kind = sim::LandmarkKind::SunkenShip;
+            let mut chest = Vec3::ZERO;
+            session.arrange(|state, _| {
+                let ship = state.landmarks.iter().find(|l| l.kind == kind).unwrap();
+                chest = ship.chest().extend(ship.position.y).xzy();
+                // Behind the open stern, at the surface.
+                let from = ship.place([0.0, 7.0]);
+                state.player.position = Vec3::new(from.x, -1.5, from.y);
+            });
+            session.key(KeyCode::KeyW, true, false);
+            for i in 0..64 * 20 {
+                let eye = session.state.player.position + Vec3::Y * 1.6;
+                let target = chest + Vec3::Y * 0.6;
+                let way = (target - eye).normalize();
+                session.look = Camera::new(eye, Camera::facing(eye, target).yaw, way.y.asin());
+                if i % 16 == 0 {
+                    session.key(KeyCode::KeyE, true, true);
+                    session.key(KeyCode::KeyE, false, false);
+                }
+                session.advance(tick, map);
+                if session.state.landmarks.iter().any(|l| l.searched) {
+                    break;
+                }
+            }
+            let seed = map.config().seed;
+            let at = session.state.player.position;
+            assert!(
+                session.state.landmarks.iter().any(|l| l.searched),
+                "{seed}: {at} {chest}"
+            );
+            session.key(KeyCode::KeyW, false, false);
+            session.key(KeyCode::Space, true, true);
+            for _ in 0..64 * 15 {
+                session.advance(tick, map);
+            }
+            let player = &session.state.player;
+            assert!(player.position.y > -2.6, "{seed}: {}", player.position);
+            assert_eq!(player.hp, sim::config::PLAYER_MAX_HP, "{seed}");
+        }
+    }
+
     fn start(map: &Heightmap, yaw: f32) -> Session {
         let mut session = Session::new(map, &SITES[map.config().seed as usize - 1], None);
         session.look.yaw = yaw;
