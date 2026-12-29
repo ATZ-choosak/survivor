@@ -829,7 +829,7 @@ impl Running {
             return;
         }
         let cost = match self.renderer.gpu_ms() {
-            Some(gpu_ms) => FrameCost::Work(gpu_ms.max(cpu_ms)),
+            Some(gpu) => FrameCost::Work { cpu: cpu_ms, gpu },
             None => {
                 let interval = elapsed.saturating_sub(held_back).as_secs_f32() * 1000.0;
                 // Waiting for a display slower than 60 Hz is not the fault of the quality.

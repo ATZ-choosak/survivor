@@ -3,10 +3,14 @@
 //! Frames are judged in windows of a second or two. Slow windows step down soon; stepping up
 //! takes a long time with a lot of room to spare. A level that turned out too slow is tried
 //! again only after ever longer waits, so the level settles instead of going back and forth.
+//!
+//! The GPU is judged by its slow frames, the CPU by its typical ones. Other programs hold up
+//! single frames on the CPU, which a lower level cannot help; a CPU that is too slow for the
+//! game is slow in every frame.
 
 use crate::settings::Level;
 
-/// 95% of the frames should take at most this long, in milliseconds.
+/// Longest acceptable frame, in milliseconds.
 pub const TARGET_MS: f32 = 16.6;
 /// Length of one window in seconds.
 const WINDOW: f32 = 1.5;
@@ -14,6 +18,8 @@ const SLOW_WINDOWS: u32 = 2;
 const FAST_WINDOWS: u32 = 6;
 /// The next level up can cost more than twice as much, so it takes this much room.
 const FAST_SHARE: f32 = 0.35;
+/// The CPU has less to do with the level than the GPU.
+const FAST_CPU_SHARE: f32 = 0.5;
 /// Upward attempts at a level that failed this often are given up.
 const MAX_FAILURES: u32 = 4;
 /// Frames right after a change also pay for the change itself.
@@ -22,8 +28,8 @@ const SETTLE: f32 = 1.0;
 /// What one frame cost.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FrameCost {
-    /// Milliseconds of real work, whichever of CPU and GPU was slower.
-    Work(f32),
+    /// Milliseconds that each of them was busy.
+    Work { cpu: f32, gpu: f32 },
     /// Only the time between two frames is known. It includes waiting for the display, so it
     /// can show that a machine is too slow, but never that it has room to spare.
     Interval(f32),
@@ -32,8 +38,10 @@ pub enum FrameCost {
 #[derive(Debug, Clone)]
 pub struct AutoQuality {
     level: Level,
-    /// Costs of the current window in milliseconds; reused.
+    /// Costs of the current window in milliseconds; reused. GPU work or frame intervals.
     window: Vec<f32>,
+    /// The CPU work of the frames for which it is known.
+    cpu_window: Vec<f32>,
     window_seconds: f32,
     /// Whether every cost in the window was [`FrameCost::Work`].
     exact: bool,
@@ -49,6 +57,7 @@ impl AutoQuality {
         Self {
             level,
             window: Vec::new(),
+            cpu_window: Vec::new(),
             window_seconds: 0.0,
             exact: true,
             settling: SETTLE,
@@ -72,6 +81,7 @@ impl AutoQuality {
 
     fn start_window(&mut self) {
         self.window.clear();
+        self.cpu_window.clear();
         self.window_seconds = 0.0;
         self.exact = true;
     }
@@ -83,7 +93,10 @@ impl AutoQuality {
             return None;
         }
         self.window.push(match cost {
-            FrameCost::Work(ms) => ms,
+            FrameCost::Work { cpu, gpu } => {
+                self.cpu_window.push(cpu);
+                gpu
+            }
             FrameCost::Interval(ms) => {
                 self.exact = false;
                 ms
@@ -93,13 +106,13 @@ impl AutoQuality {
         if self.window_seconds < WINDOW {
             return None;
         }
-        self.window.sort_unstable_by(f32::total_cmp);
-        let p95 = self.window[(self.window.len() * 95).div_ceil(100) - 1];
+        let p95 = percentile(&mut self.window, 95);
+        let cpu = percentile(&mut self.cpu_window, 50);
         let exact = self.exact;
         self.start_window();
-        let level = self.judge(p95, exact)?;
+        let level = self.judge(p95, cpu, exact)?;
         log::info!(
-            "automatic quality: {:?} -> {level:?}, p95 {p95:.1} ms",
+            "automatic quality: {:?} -> {level:?}, p95 {p95:.1} ms, CPU median {cpu:.1} ms",
             self.level
         );
         self.level = level;
@@ -108,15 +121,16 @@ impl AutoQuality {
     }
 
     /// Judges one window. Returns the level to change to, if any.
-    fn judge(&mut self, p95: f32, exact: bool) -> Option<Level> {
+    fn judge(&mut self, p95: f32, cpu: f32, exact: bool) -> Option<Level> {
         // Waiting for a 60 Hz display takes 16.7 ms and a bit, which is not slow.
         let slow_from = if exact { TARGET_MS } else { TARGET_MS * 1.25 };
-        self.slow = if p95 > slow_from { self.slow + 1 } else { 0 };
-        self.fast = if exact && p95 < TARGET_MS * FAST_SHARE {
-            self.fast + 1
+        self.slow = if p95 > slow_from || cpu > TARGET_MS {
+            self.slow + 1
         } else {
             0
         };
+        let room = p95 < TARGET_MS * FAST_SHARE && cpu < TARGET_MS * FAST_CPU_SHARE;
+        self.fast = if exact && room { self.fast + 1 } else { 0 };
         if self.slow >= SLOW_WINDOWS {
             let lower = self.level.lower()?;
             self.failures[self.level as usize] += 1;
@@ -129,9 +143,21 @@ impl AutoQuality {
     }
 }
 
+/// The nearest-rank percentile, or 0 without samples. Sorts the samples.
+fn percentile(samples: &mut [f32], percent: usize) -> f32 {
+    samples.sort_unstable_by(f32::total_cmp);
+    let rank = (samples.len() * percent).div_ceil(100);
+    samples.get(rank.saturating_sub(1)).copied().unwrap_or(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame that keeps CPU and GPU equally busy.
+    fn both(ms: f32) -> FrameCost {
+        FrameCost::Work { cpu: ms, gpu: ms }
+    }
 
     /// Plays on a machine where each level takes a fixed time per frame. Returns every change
     /// with the time it happened.
@@ -142,7 +168,7 @@ mod tests {
             let cost = costs[auto.level() as usize];
             let frame = cost.max(8.3) / 1000.0;
             time += frame;
-            if let Some(level) = auto.record(frame, FrameCost::Work(cost)) {
+            if let Some(level) = auto.record(frame, both(cost)) {
                 changes.push((time, level));
             }
         }
@@ -190,7 +216,36 @@ mod tests {
         let mut auto = AutoQuality::new(Level::High);
         for i in 0..20_000 {
             let cost = if i % 200 == 0 { 80.0 } else { 9.0 };
-            assert_eq!(auto.record(0.0083, FrameCost::Work(cost)), None);
+            assert_eq!(auto.record(0.0083, both(cost)), None);
+        }
+    }
+
+    #[test]
+    fn other_programs_on_the_cpu_do_not_lower_the_level() {
+        // Measured on a GTX 1050: 9 ms on the GPU, with a third of the frames held up.
+        let mut auto = AutoQuality::new(Level::Medium);
+        for i in 0..20_000 {
+            let cpu = if i % 3 == 0 { 25.0 } else { 5.0 };
+            assert_eq!(auto.record(0.012, FrameCost::Work { cpu, gpu: 9.0 }), None);
+        }
+    }
+
+    #[test]
+    fn other_programs_on_the_cpu_do_not_keep_the_level_low() {
+        let mut auto = AutoQuality::new(Level::Low);
+        let stepped = (0..2000).find_map(|i| {
+            let cpu = if i % 3 == 0 { 25.0 } else { 5.0 };
+            auto.record(0.012, FrameCost::Work { cpu, gpu: 3.0 })
+        });
+        assert_eq!(stepped, Some(Level::Medium));
+    }
+
+    #[test]
+    fn either_processor_can_be_too_slow() {
+        for (cpu, gpu) in [(25.0, 2.0), (2.0, 25.0)] {
+            let mut auto = AutoQuality::new(Level::High);
+            let stepped = (0..200).find_map(|_| auto.record(0.025, FrameCost::Work { cpu, gpu }));
+            assert_eq!(stepped, Some(Level::Medium), "CPU {cpu}, GPU {gpu}");
         }
     }
 
@@ -200,7 +255,7 @@ mod tests {
         for _ in 0..100 {
             // Just short of two slow windows, then a menu opens.
             for _ in 0..110 {
-                assert_eq!(auto.record(0.03, FrameCost::Work(30.0)), None);
+                assert_eq!(auto.record(0.03, both(30.0)), None);
             }
             auto.interrupt();
         }
