@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, harvest, survival};
+use super::{Ground, harvest, survival, wildlife};
 use crate::{
     config,
     model::{
@@ -43,6 +43,13 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
             config::ATTACK_RANGE,
         ) {
             hurt_enemy(enemy, damage, events);
+            connected = true;
+        }
+    }
+    for animal in &mut state.animals {
+        let reach = config::ATTACK_RANGE + config::ANIMAL_RADIUS;
+        if in_arc(player.position, facing, animal.position, reach) {
+            wildlife::hurt(animal, damage, events);
             connected = true;
         }
     }
@@ -114,6 +121,19 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
         .filter(|(_, boss)| boss.state != BossState::Defeated)
         .filter_map(|(i, boss)| Some((i, ahead(boss.position, config::BOSS_RADIUS)?)))
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    let animal = (state.animals.iter().enumerate())
+        .filter(|(_, animal)| animal.hp > 0.0)
+        .filter_map(|(i, animal)| Some((i, ahead(animal.position, config::ANIMAL_RADIUS)?)))
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let first = [enemy, boss].into_iter().flatten().map(|(_, at)| at);
+    let first = first.fold(f32::INFINITY, f32::min);
+    if let Some((index, at)) = animal
+        && at < first
+    {
+        wildlife::hurt(&mut state.animals[index], damage, events);
+        wear(state, ToolKind::Crossbow, events);
+        return;
+    }
     let sea = state.sea_at(from);
     match (enemy, boss) {
         (Some((index, near)), other) if other.is_none_or(|(_, far)| near <= far) => {

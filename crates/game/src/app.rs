@@ -600,6 +600,7 @@ impl Running {
             (Start::Saved, Some(state)) => {
                 let mut state = state.clone();
                 // Saves from before there were trees get theirs now.
+                state.settle(&world.sites.places);
                 state.grow_nodes(&Terrain(&world.map));
                 state.open_lairs();
                 Session::resume(state)

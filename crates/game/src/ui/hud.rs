@@ -26,6 +26,8 @@ const MESSAGES: usize = 6;
 const ALERT_SECONDS: f32 = 5.0;
 /// Half the width of the compass in radians.
 const COMPASS_REACH: f32 = 1.4;
+/// How far away an old place or a cave is noticed, in metres.
+const PLACE_SIGHT: f32 = 130.0;
 /// A zone is named within this distance of its middle.
 const ZONE_RADIUS: f32 = 70.0;
 
@@ -70,7 +72,7 @@ impl Feed {
             if let GameEvent::Damaged { target, .. } = event {
                 match target {
                     Target::Player => self.hurt = 1.0,
-                    Target::Enemy(_) | Target::Boss(_) => self.hit = 1.0,
+                    Target::Enemy(_) | Target::Boss(_) | Target::Animal(_) => self.hit = 1.0,
                     Target::Building(_) | Target::Ship => {}
                 }
                 continue;
@@ -789,6 +791,18 @@ fn objective(pen: &Pen, game: &GameView) {
         }
         Weather::Clear { .. } => {}
     }
+    if state.below().is_none() {
+        if state.frost() > 0.0 {
+            let text = lang.pick(
+                "หนาวจัด อยู่ใกล้ไฟหรือลงจากเขา",
+                "Freezing. Find a fire or go down",
+            );
+            lines.push((text.into(), BAD));
+        } else if state.is_showering() && !state.is_sheltered() {
+            let text = lang.pick("ฝนตก ตัวเปียกและหนาว", "Rain. You are wet and cold");
+            lines.push((text.into(), FAINT));
+        }
+    }
     let costs = goal.cost();
     let height = 20.0 + 27.0 * lines.len() as f32 + 27.0 * costs.len() as f32;
     let back = Rect::from_min_max(
@@ -932,7 +946,7 @@ fn compass(pen: &Pen, game: &GameView, center: Pos2) {
         let color = match zone {
             _ if defeated => FAINT,
             Zone::Beach => GOOD,
-            Zone::Forest | Zone::TidalCave | Zone::Ruins => ACCENT,
+            Zone::Forest | Zone::TidalCave | Zone::Ruins | Zone::Caverns => ACCENT,
         };
         let x = place(bearing(camera.yaw, camera.position, site));
         pen.painter.line_segment(
@@ -948,7 +962,7 @@ fn compass(pen: &Pen, game: &GameView, center: Pos2) {
             Zone::Beach => 0.0,
             Zone::Forest => 1.0,
             Zone::TidalCave => 2.0,
-            Zone::Ruins => 3.0,
+            Zone::Ruins | Zone::Caverns => 3.0,
         };
         let distance = (site - camera.position).with_y(0.0).length();
         let mut text = pen.lang.zone(zone).to_string();
@@ -957,6 +971,22 @@ fn compass(pen: &Pen, game: &GameView, center: Pos2) {
         }
         let at = pos2(x, strip.bottom() + 2.0 + line * 17.0);
         pen.text(at, Align2::CENTER_TOP, &text, 14.0, color);
+    }
+    // Old places and caves show up once they are close.
+    let caves = (state.caverns.iter()).map(|at| (*at, pen.lang.zone(Zone::Caverns)));
+    let old = (state.landmarks.iter())
+        .filter(|landmark| !landmark.searched)
+        .map(|landmark| (landmark.position, pen.lang.landmark(landmark.kind)));
+    let away = |at: Vec3| (at - camera.position).with_y(0.0).length();
+    let nearest = (caves.chain(old))
+        .filter(|(at, _)| (12.0..PLACE_SIGHT).contains(&away(*at)))
+        .min_by(|a, b| away(a.0).total_cmp(&away(b.0)));
+    if let Some((at, name)) = nearest.filter(|_| !fighting) {
+        let x = place(bearing(camera.yaw, camera.position, at));
+        pen.painter
+            .circle_filled(pos2(x, center.y), 4.0, TEXT.gamma_multiply(0.8));
+        let above = pos2(x, strip.top() - 3.0);
+        pen.text(above, Align2::CENTER_BOTTOM, name, 14.0, TEXT);
     }
     // The chart knows where to look for what is missing.
     if state.player.inventory.gear.contains(&Gear::Chart)

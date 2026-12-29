@@ -297,6 +297,7 @@ pub(super) fn surroundings<'a, G: Ground>(
         // Bosses break through any undergrowth.
         nodes: &[],
         grid: &state.grid,
+        landmarks: &[],
     }
 }
 

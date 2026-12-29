@@ -10,6 +10,6 @@ pub mod systems;
 
 pub use model::*;
 pub use systems::{
-    Depths, Doors, Goal, Ground, Handle, Mark, Operation, Plan, ShipWork, TILE, TILES, Tile, keel,
-    lair_at, mend_cost, plan,
+    CAVERNS, Depths, Doors, Goal, Ground, Handle, Mark, Operation, Plan, ShipWork, TILE, TILES,
+    Tile, keel, lair_at, mend_cost, plan, plan_at, plans,
 };

@@ -174,6 +174,7 @@ pub fn lair(lang: Lang, zone: Zone) -> &'static str {
         Zone::Forest => lang.pick("ในซากเรือกลางป่า", "INSIDE THE WRECK"),
         Zone::TidalCave => lang.pick("ถ้ำน้ำขึ้นน้ำลง", "THE TIDAL CAVE"),
         Zone::Ruins => lang.pick("วิหารใต้ดิน", "THE BURIED TEMPLE"),
+        Zone::Caverns => lang.pick("ถ้ำแร่", "ORE CAVE"),
     }
 }
 
@@ -212,6 +213,10 @@ pub fn alert(lang: Lang, event: &GameEvent) -> Option<(&'static str, &'static st
                 }
                 Zone::TidalCave => lang.pick("น้ำยังไหลซึมเข้ามา", "Water is still seeping in"),
                 Zone::Ruins => lang.pick("อากาศหนักและเย็น", "The air is heavy and cold"),
+                Zone::Caverns => lang.pick(
+                    "สายแร่โผล่ออกมาจากผนัง ใช้อีเต้อขุด",
+                    "Ore shows in the walls. Bring a pickaxe",
+                ),
             },
             false,
         ),

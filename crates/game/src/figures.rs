@@ -37,10 +37,12 @@ pub enum Model {
     WoodenHammer,
     StoneHammer,
     IronHammer,
+    Deer,
+    Boar,
 }
 
 impl Model {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -60,9 +62,15 @@ impl Model {
         Self::WoodenHammer,
         Self::StoneHammer,
         Self::IronHammer,
+        Self::Deer,
+        Self::Boar,
     ];
     /// The first of the tools, which are ordered by kind and then by tier.
     const TOOLS: usize = Self::WoodenAxe as usize;
+
+    fn is_tool(self) -> bool {
+        (Self::TOOLS..=Self::IronHammer as usize).contains(&(self as usize))
+    }
 
     /// Layer of the texture. The order of `ORDER` in tools/blender/build.py.
     pub fn skin(self) -> u32 {
@@ -76,6 +84,7 @@ impl Model {
             Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::WoodenPickaxe => 6,
             Self::StonePickaxe | Self::IronPickaxe | Self::WoodenSpear | Self::StoneSpear => 7,
             Self::IronSpear | Self::WoodenHammer | Self::StoneHammer | Self::IronHammer => 8,
+            Self::Deer | Self::Boar => 9,
         }
     }
 
@@ -99,6 +108,8 @@ impl Model {
             Self::WoodenHammer => include_bytes!("../assets/wooden_hammer.model"),
             Self::StoneHammer => include_bytes!("../assets/stone_hammer.model"),
             Self::IronHammer => include_bytes!("../assets/iron_hammer.model"),
+            Self::Deer => include_bytes!("../assets/deer.model"),
+            Self::Boar => include_bytes!("../assets/boar.model"),
         }
     }
 
@@ -125,6 +136,7 @@ impl Model {
             Self::Crawler => 2.2,
             Self::Brute => 1.9,
             Self::Warden | Self::Golem | Self::Lord => 3.0,
+            Self::Deer | Self::Boar => 2.4,
             Self::RightHand
             | Self::LeftHand
             | Self::WoodenAxe
@@ -142,7 +154,7 @@ impl Model {
         }
     }
 
-    /// Between the eyes, at rest.
+    /// Between the eyes, at rest. Only of those whose eyes shine.
     pub fn eyes(self) -> Vec3 {
         match self {
             Self::Crawler => Vec3::new(0.0, 1.185, -0.56),
@@ -163,7 +175,9 @@ impl Model {
             | Self::IronSpear
             | Self::WoodenHammer
             | Self::StoneHammer
-            | Self::IronHammer => Vec3::ZERO,
+            | Self::IronHammer
+            | Self::Deer
+            | Self::Boar => Vec3::ZERO,
         }
     }
 }
@@ -427,6 +441,7 @@ pub enum Who {
     /// Its place in `GameState::bosses`.
     Boss(usize),
     Phantom,
+    Animal(EntityId),
 }
 
 /// What a creature does right now.
@@ -615,7 +630,8 @@ impl Figures {
                 continue;
             }
             let mut track = self.tracks.swap_remove(i);
-            let falls = matches!(track.who, Who::Enemy(_)) && track.at.distance(camera) < 90.0;
+            let falls = matches!(track.who, Who::Enemy(_) | Who::Animal(_))
+                && track.at.distance(camera) < 90.0;
             if falls && self.fallen.len() < CAPACITY / 3 {
                 track.become_clip(Clip::Die);
                 self.fallen.push(Fallen { track, age: 0.0 });
@@ -651,7 +667,7 @@ impl Figures {
                 fade: look.fade,
                 wear: look.wear,
                 glow: look.glow,
-                metal: f32::from(model as usize >= Model::TOOLS),
+                metal: f32::from(model.is_tool()),
             },
             at,
             reach,
@@ -723,12 +739,14 @@ fn gait(model: Model, speed: f32, standing: Clip) -> Clip {
 mod tests {
     use super::*;
 
-    const CREATURES: [Model; 5] = [
+    const CREATURES: [Model; 7] = [
         Model::Crawler,
         Model::Brute,
         Model::Warden,
         Model::Golem,
         Model::Lord,
+        Model::Deer,
+        Model::Boar,
     ];
 
     #[test]

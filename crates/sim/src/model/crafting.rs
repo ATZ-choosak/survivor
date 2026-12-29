@@ -56,6 +56,8 @@ pub enum SupplyKind {
     Tonic,
     /// Thrown to light the way, and to blind what lives in the dark.
     Flare,
+    /// Meat from the fire: fills better than anything else.
+    Roast,
 }
 
 /// Things that work by being owned.
@@ -98,7 +100,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 37] = {
+    pub const ALL: [Self; 38] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -107,6 +109,7 @@ impl Recipe {
             Tool(ToolKind::Pickaxe, ToolTier::Wood),
             Tool(ToolKind::PhosphorTorch, ToolTier::Wood),
             Supply(SupplyKind::Meal),
+            Supply(SupplyKind::Roast),
             Supply(SupplyKind::Bandage),
             Supply(SupplyKind::Water),
             Supply(SupplyKind::Antidote),

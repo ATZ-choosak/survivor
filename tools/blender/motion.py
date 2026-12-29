@@ -13,6 +13,9 @@ FPS = 30
 
 
 class Skeleton:
+    # Which way the joints of leg and arm point: 1 is forward.
+    bends = (1.0, -1.0)
+
     def __init__(self, joints):
         """`joints` has places on the right side for paired bones."""
         middle = ["pelvis", "spine", "chest", "neck", "head", "jaw"]
@@ -62,8 +65,8 @@ class Skeleton:
             at[i] = at[p] + turn[p] @ (self.head[i] - self.head[p])
         for s, _ in SIDES:
             for upper, lower, end, key, bend in [
-                ("thigh", "shin", "foot", "step", 1.0),
-                ("arm", "forearm", "hand", "reach", -1.0),
+                ("thigh", "shin", "foot", "step", self.bends[0]),
+                ("arm", "forearm", "hand", "reach", self.bends[1]),
             ]:
                 goal = pose.get(f"{key}.{s}")
                 if goal is None:

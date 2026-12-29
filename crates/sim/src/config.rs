@@ -4,8 +4,8 @@
 use glam::Vec2;
 
 use crate::model::{
-    BossAttack, BossKind, BuildingKind, EnemyKind, Loot, NodeKind, ResourceKind, ShipPart, Station,
-    SupplyKind, ToolKind, ToolTier,
+    AnimalKind, BossAttack, BossKind, BuildingKind, EnemyKind, LandmarkKind, Loot, NodeKind,
+    ResourceKind, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
 };
 
 pub const TICK_HZ: u32 = 64;
@@ -87,6 +87,12 @@ pub const FIRST_STORM_TICKS: u32 = seconds(18 * 60);
 pub const CLEAR_MIN_TICKS: u32 = seconds(9 * 60);
 pub const CLEAR_MAX_TICKS: u32 = seconds(16 * 60);
 pub const STORM_TICKS: u32 = seconds(70);
+/// Harmless rain comes much more often.
+pub const FIRST_SHOWER_TICKS: u32 = seconds(5 * 60);
+pub const DRY_TICKS: (u32, u32) = (seconds(3 * 60), seconds(8 * 60));
+pub const SHOWER_TICKS: (u32, u32) = (seconds(60), seconds(150));
+/// Share of the usual cold that goes through wet clothes by day.
+pub const RAIN_CHILL: f32 = 0.45;
 /// Dealt once per second without shelter.
 pub const ACID_DAMAGE: f32 = 0.4;
 
@@ -440,6 +446,81 @@ pub const NODE_RADIUS: f32 = 1.0;
 pub const TREE_LINE: f32 = 92.0;
 pub const SNOW_LINE: f32 = 118.0;
 
+/// How many ore veins are found under the open sky, and how many of them near the ship.
+pub const SURFACE_ORE: (u32, u32) = (22, 7);
+/// Ground without trees around the mouths of caves and around old places.
+pub const PLACE_CLEARING: f32 = 8.5;
+
+// Wildlife.
+
+/// Animals around the player at the same time.
+pub const ANIMALS: usize = 10;
+/// They appear between these distances from the player, and are forgotten beyond the last.
+pub const ANIMAL_NEAR: f32 = 45.0;
+pub const ANIMAL_FAR: f32 = 85.0;
+pub const ANIMAL_GONE: f32 = 130.0;
+/// They keep this far away from the ship.
+pub const ANIMAL_SHY: f32 = 45.0;
+/// Share of their speed when nothing is wrong.
+pub const ANIMAL_WALK: f32 = 0.16;
+pub const BOAR_WARNING_TICKS: u32 = seconds(2);
+pub const BOAR_CHASE: f32 = 22.0;
+/// How wide an animal is for a blow or a bolt.
+pub const ANIMAL_RADIUS: f32 = 0.5;
+/// Thirst that one mouthful from a river quenches.
+pub const RIVER_DRINK: f32 = 25.0;
+
+impl AnimalKind {
+    pub const fn spec(self) -> CreatureSpec {
+        match self {
+            Self::Deer => CreatureSpec {
+                max_hp: 32.0,
+                speed: 8.6,
+                damage: 0.0,
+            },
+            Self::Boar => CreatureSpec {
+                max_hp: 60.0,
+                speed: 7.0,
+                damage: 14.0,
+            },
+        }
+    }
+
+    /// It minds whoever comes closer than this.
+    pub const fn shyness(self) -> f32 {
+        match self {
+            Self::Deer => 15.0,
+            Self::Boar => 5.5,
+        }
+    }
+
+    pub const fn remains(self) -> Cost {
+        match self {
+            Self::Deer => &[(ResourceKind::Meat, 3), (ResourceKind::Bone, 1)],
+            Self::Boar => &[(ResourceKind::Meat, 4), (ResourceKind::Bone, 2)],
+        }
+    }
+}
+
+impl LandmarkKind {
+    /// What its chest holds.
+    pub const fn treasure(self) -> (Cost, &'static [(SupplyKind, u32)]) {
+        use ResourceKind::*;
+        match self {
+            Self::Shrine => (
+                &[(PhosphorGland, 2), (Resin, 4)],
+                &[(SupplyKind::Tonic, 1), (SupplyKind::Flare, 2)],
+            ),
+            Self::Tower => (&[(Iron, 2), (Nails, 6)], &[(SupplyKind::Bolt, 6)]),
+            Self::Camp => (
+                &[(Canvas, 2), (Rope, 2)],
+                &[(SupplyKind::Bandage, 2), (SupplyKind::Water, 1)],
+            ),
+            Self::StoneCircle => (&[(VenomGland, 2), (Herb, 3)], &[(SupplyKind::Antidote, 1)]),
+        }
+    }
+}
+
 impl NodeKind {
     pub const fn max_hp(self) -> f32 {
         match self {
@@ -782,6 +863,12 @@ impl SupplyKind {
                 hunger: 50.0,
                 thirst: 5.0,
                 warmth: 15.0,
+                ..NOTHING
+            }),
+            Self::Roast => Some(Remedy {
+                hp: 25.0,
+                hunger: 70.0,
+                warmth: 20.0,
                 ..NOTHING
             }),
             Self::Bandage => Some(Remedy {

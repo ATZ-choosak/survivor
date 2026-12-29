@@ -15,6 +15,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+import animals
 import creatures
 import hand
 import kit
@@ -264,13 +265,14 @@ def save(name, baked):
     np.savez(os.path.join(WORK, name + ".npz"), **{k: v.astype(np.float16) for k, v in shaded(baked).items()})
 
 
-def make_creature(make):
+def make_creature(make, cell=None):
+    """With a `cell`, four of them share a layer of the texture."""
     c = make()
     start = time.time()
     kit.reset()
     high = sculpt(c)
     low = kit.lighter(high, c["triangles"])
-    baked = kit.bake(high, low, SIZE, c["reach"])
+    baked = kit.bake(high, low, SIZE if cell is None else SIZE // 2, c["reach"])
     mesh = kit.triangles(low)
     # With the same texture, for creatures that are small on the screen.
     far = low.copy()
@@ -282,6 +284,9 @@ def make_creature(make):
     bpy.ops.object.modifier_apply(modifier="fewer")
     small = kit.triangles(far)
     bpy.data.objects.remove(far)
+    if cell is not None:
+        for m in (mesh, small):
+            m["uv"] = (np.clip(m["uv"], 0, 1) + [cell % 2, cell // 2]) / 2
     pairs = [(m, weights(c, m["at"])) for m in (mesh, small)]
     write_model(os.path.join(OUT, c["name"] + ".model"), pairs, c["skeleton"], c["clips"])
     save(c["name"], baked)
@@ -291,7 +296,9 @@ def make_creature(make):
     tall = max(p[2] for p in c["skeleton"].head)
     n = c["name"]
     frames = [(f"{n}.idle", 0, 28), (f"{n}.idle", 0, 90), (f"{n}.idle", 0, 205), (f"{n}.walk", 4, 90), (f"{n}.run", 5, 62), (f"{n}.swipe", 15, 28), (f"{n}.swipe", 20, 40), (f"{n}.slam", 24, 60), (f"{n}.die", 54, 62), (f"{n}.stagger", 10, 60)]
-    picture(low, baked, os.path.join(WORK, n), ob, frames, tall * 2.7, tall * 0.55)
+    heads = np.array(c["skeleton"].head)
+    wide = max(tall * 2.7, np.ptp(heads[:, 1]) * 2.6)
+    picture(low, baked, os.path.join(WORK, n), ob, frames, wide, tall * 0.55)
     high.hide_set(True)
     bpy.data.objects.remove(high)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, n + ".blend"), compress=True)
@@ -334,6 +341,7 @@ def pack():
     layers = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in ORDER]
     layers = [{k: v.astype(np.float32) for k, v in layer.items()} for layer in layers]
     names = [f"{tools.TIERS[tier]}_{kind.__name__}" for kind, tier in tools.ALL]
+    names += [make.__name__ for make in animals.ALL]
     cells = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in names]
     for i in range(0, len(cells), 4):
         join = lambda k: np.concatenate([np.concatenate([c[k] for c in cells[j : j + 2]], 1) for j in (i, i + 2)], 0)
@@ -350,6 +358,9 @@ if __name__ == "__main__":
     for make in creatures.ALL:
         if make.__name__ in wanted:
             make_creature(make)
+    for i, make in enumerate(animals.ALL):
+        if make.__name__ in wanted or wanted[0] == ORDER[0]:
+            make_creature(make, i)
     if "hand" in wanted:
         make_hand()
     for i, (kind, tier) in enumerate(tools.ALL):

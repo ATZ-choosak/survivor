@@ -85,6 +85,7 @@ pub struct Ghost {
 struct Previous {
     player: Vec3,
     enemies: Vec<(EntityId, Vec3)>,
+    animals: Vec<(EntityId, Vec3)>,
     /// In the order of `GameState::bosses`.
     bosses: Vec<Vec3>,
 }
@@ -94,6 +95,7 @@ impl Previous {
         let mut previous = Self {
             player: Vec3::ZERO,
             enemies: Vec::with_capacity(sim::config::WAVE_MAX as usize),
+            animals: Vec::with_capacity(sim::config::ANIMALS),
             bosses: Vec::with_capacity(state.bosses.len()),
         };
         previous.update(state);
@@ -105,6 +107,9 @@ impl Previous {
         self.enemies.clear();
         self.enemies
             .extend(state.enemies.iter().map(|enemy| (enemy.id, enemy.position)));
+        self.animals.clear();
+        self.animals
+            .extend((state.animals.iter()).map(|animal| (animal.id, animal.position)));
         self.bosses.clear();
         self.bosses
             .extend(state.bosses.iter().map(|boss| boss.position));
@@ -118,6 +123,7 @@ impl Session {
         let mut state = GameState::new(map.config().seed, sites.spawn, sites.ship, |kind| {
             sites.boss(kind)
         });
+        state.settle(&sites.places);
         state.scatter_resources(&Terrain(map));
         state.open_lairs();
         Self {
@@ -489,6 +495,17 @@ impl Session {
         let previous = self.previous.enemies.iter().find(|(id, _)| *id == enemy.id);
         previous.map_or(enemy.position, |(_, before)| {
             between(*before, enemy.position, self.clock.fraction())
+        })
+    }
+
+    pub fn animal_position(&self, animal: &sim::Animal) -> Vec3 {
+        let previous = self
+            .previous
+            .animals
+            .iter()
+            .find(|(id, _)| *id == animal.id);
+        previous.map_or(animal.position, |(_, before)| {
+            between(*before, animal.position, self.clock.fraction())
         })
     }
 

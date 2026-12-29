@@ -5,9 +5,9 @@ use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell, Inventory,
-    Lair, Loot, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe, Rockfall, Shipyard, Sound,
-    SupplyKind, ToolKind, Vitals,
+    Animal, Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell,
+    Inventory, Lair, Landmark, Loot, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe, Rockfall,
+    Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
 };
 use crate::config;
 
@@ -189,10 +189,20 @@ pub struct GameState {
     pub(crate) grid: NodeGrid,
     #[serde(default)]
     pub weather: Weather,
+    #[serde(default)]
+    pub shower: Shower,
     /// In the order of [`super::Zone::LAIRS`]. Empty until [`Self::open_lairs`]; without them, the
     /// bosses live in the open and carry the parts themselves.
     #[serde(default)]
     pub lairs: Vec<Lair>,
+    /// The mouths of the ore caves, on the island. Empty until [`Self::settle`].
+    #[serde(default)]
+    pub caverns: Vec<Vec3>,
+    #[serde(default)]
+    pub landmarks: Vec<Landmark>,
+    /// Those around the player.
+    #[serde(default)]
+    pub animals: Vec<Animal>,
     /// The pages that have been read.
     #[serde(default)]
     pub notes: BTreeSet<NoteId>,
@@ -262,7 +272,11 @@ impl GameState {
             nodes: Vec::new(),
             grid: NodeGrid::default(),
             weather: Weather::default(),
+            shower: Shower::default(),
             lairs: Vec::new(),
+            caverns: Vec::new(),
+            landmarks: Vec::new(),
+            animals: Vec::new(),
             notes: BTreeSet::new(),
             flares: Vec::new(),
             rocks: Vec::new(),

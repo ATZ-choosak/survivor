@@ -18,14 +18,17 @@ pub enum Zone {
     TidalCave,
     /// Temple ruins in the middle of the island.
     Ruins,
+    /// The caves in the mountains, where the ore is.
+    Caverns,
 }
 
 impl Zone {
+    /// Those that the story leads to.
     pub const ALL: [Self; 4] = [Self::Beach, Self::Forest, Self::TidalCave, Self::Ruins];
 
     pub const fn boss(self) -> Option<BossKind> {
         match self {
-            Self::Beach => None,
+            Self::Beach | Self::Caverns => None,
             Self::Forest => Some(BossKind::WreckWarden),
             Self::TidalCave => Some(BossKind::CoralGolem),
             Self::Ruins => Some(BossKind::IslandLord),

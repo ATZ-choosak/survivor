@@ -143,6 +143,9 @@ fn the_whole_tree_grows_from_loot_without_a_dead_end() {
         found.extend(node.yields().iter().map(|y| y.0));
     }
     found.extend((0..3).map(|id| EnemyKind::Crawler.remains(id).0));
+    for kind in AnimalKind::ALL {
+        found.extend(kind.remains().iter().map(|r| r.0));
+    }
     let mut stations = BTreeSet::from([Station::Slipway]);
     loop {
         let before = (found.len(), stations.len());
@@ -756,7 +759,8 @@ fn hills_have_ore_and_old_games_get_it_too() {
     let state = grown();
     for kind in [NodeKind::IronVein, NodeKind::CoalSeam] {
         let count = state.nodes.iter().filter(|n| n.kind == kind).count();
-        assert!(count > 20, "{kind:?}: {count}");
+        // Enough for the first iron; the rest is in the caves.
+        assert!((5..20).contains(&count), "{kind:?}: {count}");
     }
     // Ore comes last, and a game from before there was any gets the same.
     let mut old = grown();

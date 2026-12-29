@@ -6,7 +6,7 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use super::Ground;
 use crate::{
     config,
-    model::{Building, Node, NodeGrid},
+    model::{Building, Landmark, Node, NodeGrid},
 };
 
 /// Distance over which the steepness of the ground is measured, in metres.
@@ -21,6 +21,7 @@ pub struct Surroundings<'a, G> {
     pub ship: Vec2,
     pub nodes: &'a [Node],
     pub grid: &'a NodeGrid,
+    pub landmarks: &'a [Landmark],
 }
 
 impl<G: Ground> Surroundings<'_, G> {
@@ -80,6 +81,13 @@ impl<G: Ground> Surroundings<'_, G> {
             && distance < from.distance(nearest) - TOLERANCE
         {
             return Some(nearest);
+        }
+        let ruin = (self.landmarks.iter())
+            .filter(|landmark| landmark.position.xz().distance(to) < Landmark::REACH)
+            .flat_map(|landmark| landmark.solids())
+            .find(|&(middle, radius)| enters(middle, radius));
+        if let Some((middle, _)) = ruin {
+            return Some(middle);
         }
         let reach = config::NODE_RADIUS + config::BODY_RADIUS;
         (self.grid.near(to, reach, self.nodes.len()))

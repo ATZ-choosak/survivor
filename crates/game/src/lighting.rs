@@ -145,6 +145,29 @@ impl Lighting {
     }
 }
 
+impl Lighting {
+    /// The same moment below a closed layer of clouds. `thick` runs from 0 to 1.
+    pub fn overcast(self, thick: f32) -> Self {
+        let gray = |color: Vec3, tint: Vec3, share: f32| {
+            let bright = color.dot(Vec3::new(0.25, 0.60, 0.15));
+            color.lerp(tint * bright, share * thick)
+        };
+        let cloud = Vec3::new(0.95, 1.0, 1.07);
+        Self {
+            light: self.light * (1.0 - 0.80 * thick),
+            sun_disc: self.sun_disc * (1.0 - thick),
+            sky: SkyColors {
+                zenith: gray(self.sky.zenith, cloud * 1.25, 0.9),
+                horizon: gray(self.sky.horizon, cloud * 0.80, 0.9),
+                glow: self.sky.glow * (1.0 - 0.9 * thick),
+                sky_light: gray(self.sky.sky_light, cloud, 0.8),
+                ground_light: self.sky.ground_light,
+            },
+            ..self
+        }
+    }
+}
+
 impl SkyColors {
     fn at(sun_height: f32) -> Self {
         let above = SKY.partition_point(|&(height, _)| height < sun_height);

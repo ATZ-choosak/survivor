@@ -26,7 +26,7 @@ use std::{
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use sim::{GameState, Weather, Zone};
+use sim::{GameState, Shower, Weather};
 use wgpu::util::DeviceExt;
 use winit::{dpi::PhysicalSize, event_loop::OwnedDisplayHandle, window::Window};
 use worldgen::Heightmap;
@@ -593,7 +593,7 @@ impl Renderer {
             WaterQuality::Simple => 0.0,
             WaterQuality::Full => 1.0,
         };
-        let below = sim::lair_at(camera.position).is_some();
+        let below = sim::plan_at(camera.position).is_some();
         // By day nobody sees torch light, so it costs nothing either.
         let dusk = if below {
             1.0
@@ -615,14 +615,7 @@ impl Renderer {
                 used[1] = i + 1;
             }
         }
-        let cover = match state.weather {
-            Weather::Clear { ticks_left } => {
-                // Gathers during the last minute before a storm.
-                let calm = ticks_left as f32 / sim::config::seconds(60) as f32;
-                0.38 + 0.62 * (1.0 - calm.min(1.0))
-            }
-            Weather::AcidRain { .. } => 1.0,
-        };
+        let cover = cover(state);
         let detailed = match self.quality.surfaces {
             SurfaceQuality::Plain => 0.0,
             SurfaceQuality::Detailed => 1.0,
@@ -654,7 +647,12 @@ impl Renderer {
                 island.spacing,
                 island.half_size,
                 state.sea_at(camera.position),
-                if below { FOG_BELOW } else { FOG },
+                if below {
+                    FOG_BELOW
+                } else {
+                    // Rain takes the view.
+                    FOG * (1.0 - 0.72 * overcast(state))
+                },
             ],
             shadow_from_world: due.cascades.map(|c| c.from_world.to_cols_array_2d()),
             shadow_size: [near, middle, far, self.schedule.distance()],
@@ -740,13 +738,14 @@ impl Renderer {
     ) -> DrawStats {
         let camera = scene.camera;
         let [width, height] = self.targets.size;
-        let below: Option<Zone> = sim::lair_at(camera.position);
+        let below = sim::plan_at(camera.position);
         let light = match below {
             Some(_) => Lighting::underground(),
             None => Lighting::at(
                 scene.state.day_night.phase,
                 scene.state.day_night.progress(),
-            ),
+            )
+            .overcast(overcast(scene.state)),
         };
         // Sun and moon swap at the horizon, where both are dark and cast nothing.
         let lit = light.light != Vec3::ZERO;
@@ -827,9 +826,10 @@ impl Renderer {
         let mut triangles = self.entities.draw_solid(&mut pass, blocks);
         let figures = &scene.shapes.figures;
         triangles += (self.figures).draw(&mut pass, figures, &view, camera.position);
-        if let Some(zone) = below {
+        if let Some(plan) = below {
             // Nothing of the island can be seen from there.
-            triangles += self.lairs.draw(&mut pass, zone);
+            triangles += self.lairs.draw(&mut pass, plan);
+            triangles += self.plants.draw_nodes(&mut pass);
             triangles += self.entities.draw_clear(&mut pass, blocks);
             return DrawStats {
                 triangles,
@@ -949,6 +949,27 @@ fn upload_heights(gpu: &Gpu, map: &Heightmap) -> wgpu::TextureView {
             bytemuck::cast_slice(&texels),
         )
         .create_view(&Default::default())
+}
+
+/// Share of the sky that clouds cover. They gather before a storm or a shower.
+fn cover(state: &GameState) -> f32 {
+    let still = |ticks_left: u32, seconds: u32| {
+        (ticks_left as f32 / sim::config::seconds(seconds) as f32).min(1.0)
+    };
+    let storm = match state.weather {
+        Weather::Clear { ticks_left } => 0.38 + 0.62 * (1.0 - still(ticks_left, 60)),
+        Weather::AcidRain { .. } => 1.0,
+    };
+    let shower = match state.shower {
+        Shower::Dry { ticks_left } => 0.38 + 0.52 * (1.0 - still(ticks_left, 40)),
+        Shower::Falling { ticks_left } => 0.38 + 0.52 * still(ticks_left, 30),
+    };
+    storm.max(shower)
+}
+
+/// How far the clouds have closed, from 0 to 1.
+fn overcast(state: &GameState) -> f32 {
+    ((cover(state) - 0.5) / 0.38).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]

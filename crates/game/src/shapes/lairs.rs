@@ -55,6 +55,31 @@ fn wall_at(plan: &Plan, at: Vec3) -> (Vec2, Vec3) {
     (way, Vec3::new(point.x, at.y, point.y))
 }
 
+/// Boulders around a black mouth. No two with another `seed` look alike.
+pub(super) fn cave_mouth(casters: &mut Vec<Block>, pose: &Pose, seed: i32) {
+    for i in 0..11 {
+        let angle = PI * i as f32 / 10.0;
+        let own = |k| chance(i, k, 3 + seed * 5);
+        let at = v(-angle.cos() * 2.6, angle.sin() * 2.9 - 0.2, 0.5 * own(1));
+        let size = v(1.9, 1.7, 2.6) * (0.8 + 0.5 * own(2));
+        let turn = Quat::from_rotation_y(own(3) * 6.0);
+        let turn = turn * Quat::from_rotation_x(own(4) * 2.0);
+        let rock = pose.joint(at, turn);
+        let rock = rock.block(Vec3::ZERO, size, CAVE_ROCK * (0.8 + 0.4 * own(5)));
+        casters.push(rock.shaped(Shape::Rock).stone());
+    }
+    for i in 0..7 {
+        let own = |k| chance(i, k, 4 + seed * 5);
+        let at = v(-3.4 + 1.15 * i as f32, 0.4 + 1.2 * own(1), 2.2 + own(2));
+        let size = v(2.4, 3.0, 2.4) * (0.8 + 0.5 * own(3));
+        let rock = pose.joint(at, Quat::from_rotation_y(own(4) * 6.0));
+        let rock = rock.block(Vec3::ZERO, size, CAVE_ROCK * 0.9);
+        casters.push(rock.shaped(Shape::Rock).stone());
+    }
+    let dark = pose.block(v(0.0, 1.0, 0.9), v(4.0, 3.4, 0.1), PITCH * 0.3);
+    casters.push(dark);
+}
+
 impl Shapes {
     /// The ways down, where the wind has uncovered them.
     pub(super) fn entrances(&mut self, state: &GameState, map: &Heightmap, time: f32) {
@@ -129,28 +154,7 @@ impl Shapes {
                     casters.push(cloth.cloth().worn(0.5));
                 }
                 Zone::TidalCave => {
-                    // Boulders around a black mouth.
-                    for i in 0..11 {
-                        let angle = PI * i as f32 / 10.0;
-                        let own = |k| chance(i, k, 3);
-                        let at = v(-angle.cos() * 2.6, angle.sin() * 2.9 - 0.2, 0.5 * own(1));
-                        let size = v(1.9, 1.7, 2.6) * (0.8 + 0.5 * own(2));
-                        let turn = Quat::from_rotation_y(own(3) * 6.0);
-                        let turn = turn * Quat::from_rotation_x(own(4) * 2.0);
-                        let rock = pose.joint(at, turn);
-                        let rock = rock.block(Vec3::ZERO, size, CAVE_ROCK * (0.8 + 0.4 * own(5)));
-                        casters.push(rock.shaped(Shape::Rock).stone());
-                    }
-                    for i in 0..7 {
-                        let own = |k| chance(i, k, 4);
-                        let at = v(-3.4 + 1.15 * i as f32, 0.4 + 1.2 * own(1), 2.2 + own(2));
-                        let size = v(2.4, 3.0, 2.4) * (0.8 + 0.5 * own(3));
-                        let rock = pose.joint(at, Quat::from_rotation_y(own(4) * 6.0));
-                        let rock = rock.block(Vec3::ZERO, size, CAVE_ROCK * 0.9);
-                        casters.push(rock.shaped(Shape::Rock).stone());
-                    }
-                    let dark = pose.block(v(0.0, 1.0, 0.9), v(4.0, 3.4, 0.1), PITCH * 0.3);
-                    casters.push(dark);
+                    cave_mouth(casters, &pose, 0);
                     if !lair.open {
                         // Somebody has nailed it shut.
                         for (i, x) in [-1.2, -0.5, 0.25, 0.95].into_iter().enumerate() {
@@ -162,6 +166,8 @@ impl Shapes {
                         casters.push(pose.board(from, to, 0.24, 0.08, DARK_WOOD));
                     }
                 }
+                // They have no lair.
+                Zone::Caverns => {}
                 Zone::Ruins => {
                     // A gate at the edge of a shaft.
                     let block = |at: Vec3, size: Vec3, i: i32| {
@@ -228,13 +234,15 @@ impl Shapes {
         }
     }
 
-    /// Everything inside a lair except for its walls.
-    pub(super) fn lair(&mut self, zone: Zone, state: &GameState, time: f32) {
-        let (Some(plan), Some(lair)) = (sim::plan(zone), state.lair(zone)) else {
-            return;
-        };
+    /// Everything inside a lair or an ore cave except for its walls.
+    pub(super) fn lair(&mut self, plan: &Plan, state: &GameState, time: f32) {
+        let zone = plan.zone;
         self.furnish(plan, time);
-        self.doors(plan, lair.doors());
+        // An ore cave has no doors and nothing to solve.
+        let puzzle = state.lair(zone).map_or(Puzzle::Solved, |lair| lair.puzzle);
+        if let Some(lair) = state.lair(zone) {
+            self.doors(plan, lair.doors());
+        }
         let ceiling = plan.base + burrows::height(zone);
         for (mark, at) in plan.marks() {
             let (wall, foot) = wall_at(plan, at);
@@ -244,10 +252,10 @@ impl Shapes {
                 Mark::Entry => self.way_out(zone, &pose, ceiling - at.y, time),
                 Mark::Device(index) => {
                     let pose = Pose::new(foot - v(wall.x, 0.0, wall.y) * 0.42, -wall);
-                    self.device(&pose, index, lair.puzzle, time);
+                    self.device(&pose, index, puzzle, time);
                 }
-                Mark::Hoist => self.hoist(plan, &pose, lair.puzzle, ceiling, time),
-                Mark::Part => self.held_part(zone, state, lair.puzzle, at, ceiling, time),
+                Mark::Hoist => self.hoist(plan, &pose, puzzle, ceiling, time),
+                Mark::Part => self.held_part(zone, state, puzzle, at, ceiling, time),
                 Mark::Den => self.den(at),
                 Mark::Lamp => self.light(zone, foot, wall, time),
                 Mark::Note(_) => {}
@@ -311,13 +319,15 @@ impl Shapes {
             crack: true,
         };
         let tall = burrows::height(plan.zone);
+        // Every ore cave has stones of its own.
+        let salt = plan.cavern().map_or(0, |index| 50 * (index as i32 + 1));
         for z in 0..TILES as i32 {
             for x in 0..TILES as i32 {
                 if plan.is_solid((x, z), open) {
                     continue;
                 }
                 let middle = plan.centre((x, z));
-                let own = |k| chance(x, z, k);
+                let own = |k| chance(x, z, k + salt);
                 let floor = plan.floor_at(middle);
                 let pose = Pose::new(Vec3::new(middle.x, floor, middle.y), Vec2::NEG_Y);
                 let sides = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y];
@@ -360,9 +370,9 @@ impl Shapes {
                             }
                         }
                     }
-                    Zone::TidalCave => {
+                    Zone::TidalCave | Zone::Caverns => {
                         for i in 0..3 {
-                            let own = |k| chance(x * 3 + i, z, k);
+                            let own = |k| chance(x * 3 + i, z, k + salt);
                             if own(1) > 0.55 {
                                 continue;
                             }
@@ -386,7 +396,7 @@ impl Shapes {
                             let rock = pose.joint(at, Quat::from_rotation_y(own(7) * TAU));
                             let rock = rock.block(Vec3::ZERO, size, CAVE_ROCK * 0.95);
                             casters.push(rock.shaped(Shape::Rock).stone());
-                            if own(8) < 0.35 {
+                            if own(8) < 0.35 && plan.zone == Zone::TidalCave {
                                 for i in 0..5 {
                                     let sway = 0.06 * (time * 1.1 + i as f32).sin();
                                     let from = at + v(0.08 * i as f32 - 0.16, 0.1, 0.0) - out * 0.2;
@@ -456,7 +466,7 @@ impl Shapes {
                             casters.push(band.metal().worn(0.8));
                         }
                     }
-                    Zone::TidalCave => {
+                    Zone::TidalCave | Zone::Caverns => {
                         // Loose stones with dark gaps in between.
                         for i in 0..22 {
                             let own = |k| chance(x * 31 + i, z, k) - 0.5;
@@ -518,7 +528,7 @@ impl Shapes {
                 let hole = pose.block(v(0.0, tall - 0.03, 0.4), v(1.3, 0.04, 1.3), day);
                 self.marks.push(hole.shaped(Shape::Cylinder).glowing(0.8));
             }
-            Zone::TidalCave => {
+            Zone::TidalCave | Zone::Caverns => {
                 let hole = pose.block(v(0.0, 1.3, 0.95), v(2.0, 2.8, 0.1), day);
                 self.marks.push(hole.shaped(Shape::Ball).glowing(0.8));
             }
@@ -770,7 +780,7 @@ impl Shapes {
         // Far enough from the wall for each kind.
         let away = match zone {
             Zone::Beach | Zone::Forest => 0.35,
-            Zone::TidalCave => 0.65,
+            Zone::TidalCave | Zone::Caverns => 0.65,
             Zone::Ruins => 0.80,
         };
         let at = at - v(wall.x, 0.0, wall.y) * away;
@@ -806,7 +816,7 @@ impl Shapes {
                 let lamp = lantern.origin + lantern.turn * v(0.0, -0.3, -0.35);
                 self.lamp(lamp, 0.9, 11.0, FIRE_LIGHT, time);
             }
-            Zone::TidalCave => {
+            Zone::TidalCave | Zone::Caverns => {
                 // Mushrooms that shine by themselves.
                 for i in 0..9 {
                     let own = |k| chance((at.x * 7.0) as i32 + i, (at.z * 7.0) as i32, k);

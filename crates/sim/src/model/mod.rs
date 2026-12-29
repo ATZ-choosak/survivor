@@ -8,6 +8,7 @@ mod items;
 mod lairs;
 mod state;
 mod survival;
+mod wild;
 mod world;
 
 pub use crafting::*;
@@ -18,4 +19,5 @@ pub use items::*;
 pub use lairs::*;
 pub use state::*;
 pub use survival::*;
+pub use wild::*;
 pub use world::*;

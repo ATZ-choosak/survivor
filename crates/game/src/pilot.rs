@@ -24,6 +24,7 @@ impl Pilot {
     /// The input for the next tick.
     pub fn steer(&mut self, state: &GameState, map: &Heightmap) -> PlayerInput {
         let mut input = match state.below() {
+            Some(Zone::Caverns) => leave_cavern(state),
             Some(zone) => self.explore(state, zone),
             None => self.decide(state, map),
         };
@@ -611,6 +612,10 @@ impl Route {
             let reach = node.kind.radius() + BODY_RADIUS;
             mark(middle, reach, &|at| at.distance(middle) < reach);
         }
+        for (middle, radius) in state.landmarks.iter().flat_map(|l| l.solids()) {
+            let reach = radius + BODY_RADIUS;
+            mark(middle, reach, &|at| at.distance(middle) < reach);
+        }
         for building in &state.buildings {
             if building.kind.spec().solid_height.is_some() {
                 let reach = BUILDING_CELL / 2.0 + BODY_RADIUS;
@@ -727,6 +732,28 @@ impl Route {
     }
 }
 
+/// Back to the daylight. There is nothing in an ore cave that the pilot needs.
+fn leave_cavern(state: &GameState) -> PlayerInput {
+    let at = state.player.position;
+    let Some(plan) = sim::plan_at(at) else {
+        return PlayerInput::default();
+    };
+    let exit = plan.mark(Mark::Entry);
+    let doors = sim::Doors {
+        gate: true,
+        crack: true,
+    };
+    let next = plan.next_step(at.xz(), exit.xz(), doors);
+    PlayerInput {
+        movement: Vec2::Y,
+        interact: matches!(state.handle(), Some(Handle::WayOut(_))),
+        ..facing(
+            state,
+            next.map_or(exit, |next| Vec3::new(next.x, at.y, next.y)),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,6 +765,7 @@ mod tests {
         let ground = Terrain(&world.map);
         let sites = &world.sites;
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
+        state.settle(&sites.places);
         state.scatter_resources(&ground);
         state.open_lairs();
         let mut pilot = Pilot::default();
@@ -776,6 +804,7 @@ mod tests {
         let ground = Terrain(&world.map);
         let sites = &world.sites;
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
+        state.settle(&sites.places);
         state.scatter_resources(&ground);
         state.open_lairs();
         let mut pilot = Pilot::default();

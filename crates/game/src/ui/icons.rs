@@ -434,6 +434,12 @@ fn resource(brush: &Brush, kind: ResourceKind) {
                 brush.line(&[(x - 0.09, 0.22), (x + 0.09, 0.22)], 0.07, METAL);
             }
         }
+        ResourceKind::Meat => {
+            brush.line(&[(0.30, 0.70), (0.86, 0.18)], 0.09, BONE);
+            brush.dot((0.86, 0.16), 0.08, BONE);
+            brush.dot((0.38, 0.62), 0.30, Color32::from_rgb(168, 58, 48));
+            brush.dot((0.33, 0.58), 0.12, Color32::from_rgb(222, 168, 146));
+        }
         ResourceKind::Herb => {
             for (x, y) in [(0.24, 0.30), (0.76, 0.24), (0.18, 0.60), (0.80, 0.56)] {
                 brush.line(&[(0.5, 0.82), (x, y)], 0.03, DARK);
@@ -510,6 +516,12 @@ fn supply(brush: &Brush, kind: SupplyKind) {
             brush.dot((0.5, 0.52), 0.36, Color32::from_rgb(112, 74, 44));
             brush.dot((0.5, 0.48), 0.27, BONE);
             brush.dot((0.5, 0.48), 0.15, CLOTH);
+        }
+        SupplyKind::Roast => {
+            brush.line(&[(0.30, 0.70), (0.86, 0.18)], 0.09, BONE);
+            brush.dot((0.86, 0.16), 0.08, BONE);
+            brush.dot((0.38, 0.62), 0.31, Color32::from_rgb(122, 66, 30));
+            brush.dot((0.33, 0.57), 0.14, Color32::from_rgb(176, 104, 52));
         }
         SupplyKind::Bandage => {
             brush.line(&[(0.22, 0.5), (0.78, 0.5)], 0.42, CLOTH);

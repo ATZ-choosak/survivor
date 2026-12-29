@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::{
     Ground,
     cave_env::{self, Handle, Mark},
-    combat, random,
+    combat, explore, random,
 };
 use crate::{
     config,
@@ -49,6 +49,10 @@ pub fn work(
         }
         Handle::Entrance(zone) => cave_env::enter(state, zone, events),
         Handle::Exit(zone) => cave_env::leave(state, zone, events),
+        Handle::Cavern(index) => explore::enter(state, index, events),
+        Handle::WayOut(index) => explore::leave(state, index, events),
+        Handle::Chest(index) => explore::search(state, index, events),
+        Handle::Drink => explore::drink(state, events),
         Handle::Crack(zone) => {
             if let Some(lair) = state.lair_mut(zone) {
                 lair.cracked = false;

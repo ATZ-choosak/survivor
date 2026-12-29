@@ -3,7 +3,13 @@
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 
-use super::{Ground, combat, movement::slope, random};
+use super::{
+    Ground,
+    cave_env::{cavern, lair_at},
+    combat,
+    movement::slope,
+    random,
+};
 use crate::{
     config,
     model::{GameEvent, GameState, Loot, Node, NodeGrid, NodeKind},
@@ -15,7 +21,6 @@ const ATTEMPTS: u32 = 120_000;
 const REACH: f32 = 1000.0;
 const SPACING: f32 = 2.6;
 const ORE_ATTEMPTS: u32 = 1200;
-const ORE_NODES: u32 = 130;
 /// Kept free around the ship, the start and the home of every boss.
 const CLEARING: f32 = 10.0;
 
@@ -30,6 +35,10 @@ impl GameState {
         if !(self.nodes.iter()).any(|node| node.kind == NodeKind::IronVein) {
             self.grow_ore(ground);
         }
+        let below = |node: &Node| lair_at(node.position).is_some();
+        if !self.nodes.iter().any(below) {
+            self.grow_caverns();
+        }
         self.grid = NodeGrid::new(&self.nodes);
     }
 
@@ -40,7 +49,18 @@ impl GameState {
             .filter(|node| node.stands())
     }
 
-    /// Iron and coal come to light where the ground rises, some of it not far from the ship.
+    /// Most of the ore is in the caves, along their walls.
+    fn grow_caverns(&mut self) {
+        for index in 0..self.caverns.len() {
+            let Some(plan) = cavern(index) else { continue };
+            for (nth, position) in plan.ore_places().into_iter().enumerate() {
+                self.nodes.push(ore(nth as u32, position));
+            }
+        }
+    }
+
+    /// A little iron and coal comes to light where the ground rises, some of it near the ship:
+    /// enough for the first tools.
     fn grow_ore(&mut self, ground: &impl Ground) {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(self.world_seed) ^ 0x0052_4F43);
         let ship = self.shipyard.position.xz();
@@ -60,7 +80,9 @@ impl GameState {
             let at = middle + offset * spread;
             let place = Vec3::new(at.x, ground.height_at(at.x, at.y), at.y);
             let steep = slope(ground, place).length();
-            if place.y < 4.5 || !(0.12..0.75).contains(&steep) || found >= ORE_NODES {
+            let (most, near) = config::SURFACE_ORE;
+            let enough = found >= if close { near } else { most };
+            if place.y < 4.5 || !(0.12..0.75).contains(&steep) || enough || self.is_settled(at) {
                 continue;
             }
             let crowded = (self.nodes.iter()).any(|node| {
@@ -74,19 +96,8 @@ impl GameState {
             if crowded || built || free.iter().any(|middle| middle.distance(at) < CLEARING) {
                 continue;
             }
-            // One coal goes with two of iron ore.
-            let kind = if found % 5 < 3 {
-                NodeKind::IronVein
-            } else {
-                NodeKind::CoalSeam
-            };
+            self.nodes.push(ore(found, place));
             found += 1;
-            self.nodes.push(Node {
-                kind,
-                position: place,
-                hp: kind.max_hp(),
-                back_on_day: 0,
-            });
         }
     }
 
@@ -128,7 +139,8 @@ impl GameState {
                 .filter_map(|(x, z)| taken[z * side + x])
                 .any(|other| other.distance(at) < SPACING);
             let built = (self.buildings.iter()).any(|b| b.cell.distance(at) < kind.radius());
-            if crowded || built || free.iter().any(|middle| middle.distance(at) < CLEARING) {
+            let kept = free.iter().any(|middle| middle.distance(at) < CLEARING);
+            if crowded || built || kept || self.is_settled(at) {
                 continue;
             }
             taken[cell.y * side + cell.x] = Some(at);
@@ -169,6 +181,21 @@ impl GameState {
             .map(|(index, node)| (index, node.position.distance_squared(at)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(index, _)| index)
+    }
+}
+
+fn ore(nth: u32, position: Vec3) -> Node {
+    // One coal goes with two of iron ore.
+    let kind = if nth % 5 < 3 {
+        NodeKind::IronVein
+    } else {
+        NodeKind::CoalSeam
+    };
+    Node {
+        kind,
+        position,
+        hp: kind.max_hp(),
+        back_on_day: 0,
     }
 }
 

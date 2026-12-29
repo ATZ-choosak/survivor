@@ -240,7 +240,7 @@ impl GameState {
             return Goal::Leave(zone);
         }
         let hint = match zone {
-            Zone::Beach => None,
+            Zone::Beach | Zone::Caverns => None,
             Zone::Forest => Some(NoteId::Purser),
             Zone::TidalCave => Some(NoteId::Diver),
             Zone::Ruins => Some(NoteId::Scholar),

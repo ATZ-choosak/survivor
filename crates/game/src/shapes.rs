@@ -5,6 +5,7 @@ mod buildings;
 mod creatures;
 mod hands;
 mod lairs;
+mod places;
 mod ship;
 
 use bytemuck::{Pod, Zeroable};
@@ -346,11 +347,13 @@ impl Shapes {
         if show_hands && !session.is_flying() {
             self.hands(camera, session, time);
         }
-        match sim::lair_at(camera.position) {
-            Some(zone) => self.lair(zone, state, time),
+        match sim::plan_at(camera.position) {
+            Some(plan) => self.lair(plan, state, time),
             None => {
                 self.ship(state, map, time);
                 self.entrances(state, map, time);
+                self.places(state, map, camera.position, time);
+                self.weather(state, camera, time);
             }
         }
         self.pages(state, map, camera.position, time);
@@ -368,6 +371,12 @@ impl Shapes {
             let at = session.enemy_position(enemy);
             if near(at) {
                 self.enemy(enemy, at, state, time);
+            }
+        }
+        for animal in &state.animals {
+            let at = session.animal_position(animal);
+            if near(at) {
+                self.animal(animal, at, state);
             }
         }
         for building in &state.buildings {
@@ -648,6 +657,25 @@ fn resource_blocks(kind: ResourceKind, pose: &Pose, add: &mut dyn FnMut(Block)) 
                     .shaped(Shape::Ball)
                     .hide());
             }
+        }
+        ResourceKind::Meat => {
+            // A haunch with its bone.
+            let (from, to) = (v(-0.10, 0.10, 0.0), v(0.30, 0.09, 0.0));
+            add(pose.bar(from, to, 0.05, BONE).stone());
+            for (x, size, shade) in [(-0.12, 0.28, 1.0), (0.02, 0.21, 0.85)] {
+                let meat = pose.block(
+                    v(x, 0.12, 0.0),
+                    v(size * 1.2, size * 0.8, size),
+                    v(0.42, 0.075, 0.055) * shade,
+                );
+                add(meat.shaped(Shape::Ball).hide());
+            }
+            let fat = pose.block(
+                v(-0.14, 0.19, 0.0),
+                v(0.24, 0.09, 0.20),
+                v(0.62, 0.42, 0.33),
+            );
+            add(fat.shaped(Shape::Ball));
         }
         ResourceKind::Bone => {
             for (from, to) in [

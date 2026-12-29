@@ -1,0 +1,302 @@
+//! Ore caves, old places, animals, rain and the cold of the mountains.
+
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use sim::{
+    config::{self, seconds},
+    *,
+};
+
+/// Flat, with a mountain in the far west and a river in the east.
+struct Land;
+
+impl Ground for Land {
+    fn height_at(&self, x: f32, _: f32) -> f32 {
+        if x < -500.0 { 130.0 } else { 6.0 }
+    }
+
+    fn river_at(&self, x: f32, _: f32) -> Option<f32> {
+        (400.0..420.0).contains(&x).then_some(6.8)
+    }
+}
+
+const PLACES: [Vec3; 9] = {
+    [
+        Vec3::new(60.0, 6.0, 0.0),
+        Vec3::new(0.0, 6.0, 80.0),
+        Vec3::new(-90.0, 6.0, 0.0),
+        Vec3::new(0.0, 6.0, -100.0),
+        Vec3::new(120.0, 6.0, 0.0),
+        Vec3::new(0.0, 6.0, 150.0),
+        Vec3::new(-150.0, 6.0, 0.0),
+        Vec3::new(0.0, 6.0, -170.0),
+        Vec3::new(190.0, 6.0, 0.0),
+    ]
+};
+
+fn island() -> GameState {
+    let spot = Vec3::new(10.0, 6.0, 10.0);
+    let mut state = GameState::new(7, spot, Vec3::new(0.0, 6.0, 0.0), |_| {
+        Vec3::new(300.0, 6.0, 300.0)
+    });
+    state.settle(&PLACES);
+    state.scatter_resources(&Land);
+    state.open_lairs();
+    state
+}
+
+fn run(state: &mut GameState, input: PlayerInput, ticks: u32) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        state.step(&input, &Land, &mut events);
+    }
+    events
+}
+
+const USE: PlayerInput = PlayerInput {
+    interact: true,
+    movement: Vec2::ZERO,
+    yaw: 0.0,
+    sprint: false,
+    jump: false,
+    dodge: false,
+    attack: false,
+    hold_breath: false,
+    command: None,
+};
+
+#[test]
+fn most_ore_is_in_caves_that_can_be_walked_through() {
+    let state = island();
+    assert_eq!(state.caverns.len(), 2);
+    let is_ore = |node: &&Node| matches!(node.kind, NodeKind::IronVein | NodeKind::CoalSeam);
+    let (below, above): (Vec<_>, Vec<_>) =
+        (state.nodes.iter().filter(is_ore)).partition(|node| lair_at(node.position).is_some());
+    assert!(below.len() >= 20, "{}", below.len());
+    assert!(above.len() as u32 <= config::SURFACE_ORE.0);
+    let open = Doors {
+        gate: true,
+        crack: true,
+    };
+    for plan in &plans()[Zone::LAIRS.len()..] {
+        assert_eq!(plan.zone, Zone::Caverns);
+        let entry = plan.mark(Mark::Entry);
+        assert!(!plan.is_solid(plan.tile_at(entry.xz()), open));
+        for (mark, at) in plan.marks() {
+            assert!(
+                plan.next_step(at.xz(), entry.xz(), open).is_some(),
+                "{mark:?}"
+            );
+        }
+    }
+    for node in &below {
+        let plan = plan_at(node.position).unwrap();
+        let entry = plan.mark(Mark::Entry).xz();
+        assert!(plan.next_step(entry, node.position.xz(), open).is_some());
+        assert!(node.position.xz().distance(entry) > 2.5);
+    }
+    // Nothing grows in front of the mouths.
+    for place in PLACES {
+        let near = |node: &&Node| node.position.xz().distance(place.xz()) < 6.0;
+        assert_eq!(state.nodes.iter().filter(near).count(), 0);
+    }
+}
+
+#[test]
+fn a_cave_is_entered_mined_and_left() {
+    let mut state = island();
+    let mouth = state.caverns[0];
+    state.player.position = mouth;
+    assert_eq!(state.handle(), Some(Handle::Cavern(0)));
+    let events = run(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::LairEntered(Zone::Caverns)));
+    assert_eq!(state.below(), Some(Zone::Caverns));
+    assert_eq!(state.cavern(), Some(0));
+    assert!(state.is_dark() && state.is_sheltered());
+    assert_eq!(state.handle(), Some(Handle::WayOut(0)));
+    let vein = (state.nodes.iter())
+        .find(|n| plan_at(n.position).and_then(Plan::cavern) == Some(0))
+        .unwrap()
+        .clone();
+    let towards = plan_at(vein.position).unwrap();
+    // From the open side, which is where the middle of its tile lies.
+    let tile = towards.centre(towards.tile_at(vein.position.xz()));
+    let out = (tile - vein.position.xz()).normalize();
+    let at = vein.position.xz() + out * 1.6;
+    state.player.position = Vec3::new(at.x, towards.floor_at(at), at.y);
+    assert!(state.node_ahead(-out).is_some());
+    state.player.position = towards.mark(Mark::Entry);
+    run(&mut state, PlayerInput::default(), 1);
+    let events = run(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::LairLeft(Zone::Caverns)));
+    assert!(state.player.position.distance(mouth) < 1.0);
+    let saved = save::to_json(&state, 0).unwrap();
+    assert_eq!(save::from_json(&saved, 0).unwrap(), state);
+}
+
+#[test]
+fn a_chest_is_emptied_once_and_walls_stand_in_the_way() {
+    let mut state = island();
+    for index in 0..state.landmarks.len() {
+        let landmark = state.landmarks[index];
+        let chest = landmark.chest();
+        // Nobody is kept from the chest.
+        for (middle, radius) in landmark.solids() {
+            assert!(middle.distance(chest) > radius + 0.3, "{:?}", landmark.kind);
+            assert!(middle.distance(landmark.position.xz()) + radius < Landmark::REACH);
+        }
+        state.player.position = Vec3::new(chest.x, 6.0, chest.y);
+        assert_eq!(state.handle(), Some(Handle::Chest(index)));
+        let events = run(&mut state, USE, 1);
+        assert!(events.contains(&GameEvent::LandmarkSearched(landmark.kind)));
+        assert!(!state.player.inventory.supplies.is_empty());
+        assert!(state.handle().is_none());
+    }
+    let (pillar, radius) = state.landmarks[0].solids().next().unwrap();
+    state.player.position = Vec3::new(pillar.x, 6.0, pillar.y + 3.0);
+    let ahead = PlayerInput {
+        movement: Vec2::Y,
+        ..PlayerInput::default()
+    };
+    let mut events = Vec::new();
+    for _ in 0..200 {
+        state.step(&ahead, &Land, &mut events);
+        assert!(state.player.position.xz().distance(pillar) >= radius + 0.3);
+    }
+}
+
+fn animal(state: &mut GameState, kind: AnimalKind, position: Vec3) {
+    let id = state.allocate_id();
+    state.animals = vec![Animal {
+        id,
+        kind,
+        position,
+        facing: Vec2::X,
+        hp: kind.spec().max_hp,
+        mood: Mood::Graze { ticks_left: 640 },
+    }];
+}
+
+#[test]
+fn deer_run_away_and_boars_defend_themselves() {
+    let mut state = island();
+    state.nodes.clear();
+    let at = state.player.position + Vec3::new(0.0, 0.0, -10.0);
+    animal(&mut state, AnimalKind::Deer, at);
+    run(&mut state, PlayerInput::default(), seconds(4));
+    let away = |state: &GameState| state.animals[0].position.distance(state.player.position);
+    assert!(away(&state) > 25.0, "{}", away(&state));
+
+    let at = state.player.position + Vec3::new(0.0, 0.0, -20.0);
+    animal(&mut state, AnimalKind::Boar, at);
+    run(&mut state, PlayerInput::default(), seconds(3));
+    assert_eq!(state.player.hp, config::PLAYER_MAX_HP);
+    state.animals[0].position = state.player.position + Vec3::new(0.0, 0.0, -4.0);
+    let events = run(&mut state, PlayerInput::default(), seconds(4));
+    let bitten = |event: &GameEvent| {
+        let target = Target::Player;
+        matches!(event, GameEvent::Damaged { target: t, .. } if *t == target)
+    };
+    assert_eq!(events.iter().filter(|event| bitten(event)).count(), 1);
+}
+
+#[test]
+fn hunting_gives_meat_that_is_roasted() {
+    let mut state = island();
+    state.nodes.clear();
+    state.pickups.clear();
+    let beside = state.player.position + Vec3::new(0.0, 0.0, -2.0);
+    animal(&mut state, AnimalKind::Deer, beside);
+    state.animals[0].hp = 1.0;
+    let attack = PlayerInput {
+        attack: true,
+        ..PlayerInput::default()
+    };
+    let mut events = run(&mut state, attack, 1);
+    events.extend(run(&mut state, PlayerInput::default(), 20));
+    let killed = |event: &GameEvent| matches!(event, GameEvent::AnimalKilled { .. });
+    assert!(events.iter().any(killed));
+    let meat = |p: &&Pickup| {
+        matches!(
+            p.loot,
+            Loot::Resource {
+                kind: ResourceKind::Meat,
+                ..
+            }
+        )
+    };
+    assert_eq!(state.pickups.iter().filter(meat).count(), 1);
+    let roast = Recipe::Supply(SupplyKind::Roast).spec().unwrap();
+    assert_eq!(roast.cost, &[(ResourceKind::Meat, 1)]);
+}
+
+#[test]
+fn animals_live_around_the_player_but_not_at_the_ship() {
+    let mut state = island();
+    state.player.position = Vec3::new(-250.0, 6.0, 200.0);
+    run(&mut state, PlayerInput::default(), seconds(60));
+    assert!((4..=config::ANIMALS).contains(&state.animals.len()));
+    let ship = state.shipyard.position;
+    assert!(
+        state
+            .animals
+            .iter()
+            .all(|a| a.position.distance(ship) > 20.0)
+    );
+    let saved = save::to_json(&state, 0).unwrap();
+    assert_eq!(save::from_json(&saved, 0).unwrap(), state);
+    state.player.position = Vec3::new(250.0, 6.0, -200.0);
+    run(&mut state, PlayerInput::default(), 1);
+    assert!(state.animals.is_empty());
+}
+
+#[test]
+fn it_rains_now_and_then_and_never_for_long() {
+    let mut state = island();
+    let mut wet = 0;
+    let mut changes = 0;
+    let mut before = false;
+    for _ in 0..config::DAY_TICKS * 3 {
+        state.player.hp = config::PLAYER_MAX_HP;
+        state.enemies.clear();
+        state.animals.clear();
+        run(&mut state, PlayerInput::default(), 1);
+        wet += u32::from(state.is_showering());
+        changes += u32::from(before != state.is_showering());
+        before = state.is_showering();
+    }
+    let share = wet as f32 / (config::DAY_TICKS * 3) as f32;
+    assert!((0.08..0.45).contains(&share), "{share}");
+    assert!(changes >= 4);
+}
+
+#[test]
+fn it_is_cold_on_the_mountain_unless_one_is_dressed_for_it() {
+    let mut state = island();
+    let top = Vec3::new(-700.0, 130.0, 0.0);
+    state.player.position = top;
+    assert_eq!(state.frost(), 2.0);
+    assert!(state.is_cold());
+    run(&mut state, PlayerInput::default(), seconds(60));
+    let freezing = state.player.vitals.warmth;
+    assert!((30.0..70.0).contains(&freezing), "{freezing}");
+    state.player.vitals.warmth = 100.0;
+    state.player.inventory.gear.insert(Gear::WarmCoat);
+    run(&mut state, PlayerInput::default(), seconds(60));
+    assert!(state.player.vitals.warmth > 99.0);
+    assert!(!state.is_cold());
+}
+
+#[test]
+fn a_river_quenches_thirst() {
+    let mut state = island();
+    state.player.position = Vec3::new(410.0, 6.0, 0.0);
+    state.player.vitals.thirst = 40.0;
+    run(&mut state, PlayerInput::default(), 1);
+    assert!(state.player.depth > 0.5);
+    assert_eq!(state.handle(), Some(Handle::Drink));
+    let events = run(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::Drank));
+    assert!(state.player.vitals.thirst > 60.0);
+    state.player.vitals.thirst = 99.0;
+    assert_eq!(state.handle(), None);
+}

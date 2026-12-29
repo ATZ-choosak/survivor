@@ -4,13 +4,15 @@ use std::{collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use crate::{
     config,
     model::{
-        Boss, BossState, Condition, GameState, Lair, PlayerAction, Puzzle, RunState, Weather, Zone,
+        Animal, Boss, BossState, Condition, GameState, Lair, Mood, PlayerAction, Puzzle, RunState,
+        Shower, Weather, Zone,
     },
+    systems::CAVERNS,
 };
 
 /// Bump whenever a change to [`GameState`] makes older saves unreadable.
@@ -149,6 +151,7 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         (state.buildings.iter().map(|b| b.id))
             .chain(state.pickups.iter().map(|p| p.id))
             .chain(state.enemies.iter().map(|e| e.id))
+            .chain(state.animals.iter().map(|a| a.id))
     };
     let unique_ids: BTreeSet<_> = ids().collect();
     let unique_cells: BTreeSet<_> = state.buildings.iter().map(|b| b.cell).collect();
@@ -169,6 +172,25 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             ticks_left <= config::FIRST_STORM_TICKS.max(config::CLEAR_MAX_TICKS)
         }
         Weather::AcidRain { ticks_left } => ticks_left <= config::STORM_TICKS,
+    };
+    let shower_fits = match state.shower {
+        Shower::Dry { ticks_left } => {
+            ticks_left <= config::DRY_TICKS.1.max(config::FIRST_SHOWER_TICKS)
+        }
+        Shower::Falling { ticks_left } => ticks_left <= config::SHOWER_TICKS.1,
+    };
+    let is_way = |way: Vec2| (way.length() - 1.0).abs() < 1e-3;
+    let animal_fits = |a: &Animal| {
+        let mood = match a.mood {
+            Mood::Roam { to, ticks_left } => {
+                to.abs().max_element() <= MAX_COORDINATE && ticks_left <= config::DAY_TICKS
+            }
+            Mood::Graze { ticks_left }
+            | Mood::Flee { ticks_left }
+            | Mood::Threaten { ticks_left }
+            | Mood::Charge { ticks_left } => ticks_left <= config::DAY_TICKS,
+        };
+        mood && is_way(a.facing) && a.hp > 0.0 && a.hp <= a.kind.spec().max_hp
     };
     let inventory = &player.inventory;
     let vitals = &player.vitals;
@@ -191,6 +213,9 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         .chain(state.enemies.iter().map(|e| e.position))
         .chain(state.nodes.iter().map(|n| n.position))
         .chain(state.lairs.iter().map(|l| l.entrance))
+        .chain(state.caverns.iter().copied())
+        .chain(state.landmarks.iter().map(|l| l.position))
+        .chain(state.animals.iter().map(|a| a.position))
         .chain(state.flares.iter().flat_map(|f| [f.position, f.velocity]))
         .chain(state.rocks.iter().map(|r| r.at))
         .chain(state.phantom.iter().map(|p| p.position))
@@ -246,7 +271,15 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
                 .all(|n| (0.0..=n.kind.max_hp()).contains(&n.hp) && n.back_on_day <= MAX_COUNT),
             "node",
         ),
-        (weather_fits, "weather"),
+        (weather_fits && shower_fits, "weather"),
+        (
+            state.caverns.len() <= CAVERNS && state.landmarks.iter().all(|l| is_way(l.facing)),
+            "place",
+        ),
+        (
+            state.animals.len() <= config::ANIMALS && state.animals.iter().all(animal_fits),
+            "animal",
+        ),
         (
             player.light.is_none_or(|tool| tool.is_light())
                 && player.held.is_none_or(|tool| !tool.is_light()),

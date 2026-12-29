@@ -1,14 +1,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Ailment, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, Loot, NodeKind, NoteId,
-    Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind, ToolTier, Zone,
+    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, LandmarkKind,
+    Loot, NodeKind, NoteId, Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
+    Zone,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Player,
     Enemy(EntityId),
+    Animal(EntityId),
     Boss(BossKind),
     Building(EntityId),
     Ship,
@@ -95,6 +97,14 @@ pub enum GameEvent {
         index: usize,
     },
     Harvested(NodeKind),
+    AnimalKilled {
+        id: EntityId,
+        kind: AnimalKind,
+    },
+    /// The chest of an old place is empty now.
+    LandmarkSearched(LandmarkKind),
+    /// From a river.
+    Drank,
     StormStarted,
     StormEnded,
     SlipwayBuilt,

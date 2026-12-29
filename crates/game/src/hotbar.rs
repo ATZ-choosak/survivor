@@ -47,6 +47,9 @@ impl Slot {
 
     fn supply(self, state: &GameState) -> Option<SupplyKind> {
         match self {
+            Self::Food if state.player.inventory.supply(SupplyKind::Roast) > 0 => {
+                Some(SupplyKind::Roast)
+            }
             Self::Food => Some(SupplyKind::Meal),
             Self::Water => Some(SupplyKind::Water),
             Self::Medicine => Some(medicine(state)),

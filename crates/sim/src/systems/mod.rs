@@ -8,6 +8,7 @@ mod crafting;
 mod day_night;
 mod departure;
 mod enemies;
+mod explore;
 mod forage;
 mod guide;
 mod harvest;
@@ -19,13 +20,16 @@ mod stalker;
 mod survival;
 mod wave;
 mod weather;
+mod wildlife;
 
 use glam::Vec3Swizzles;
 use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
 use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
 pub use building_defense::Operation;
-pub use cave_env::{Depths, Doors, Handle, Mark, Plan, TILE, TILES, Tile, lair_at, plan};
+pub use cave_env::{
+    CAVERNS, Depths, Doors, Handle, Mark, Plan, TILE, TILES, Tile, lair_at, plan, plan_at, plans,
+};
 pub use crafting::mend_cost;
 pub use departure::ShipWork;
 pub use guide::Goal;
@@ -71,6 +75,7 @@ impl GameState {
             ship: self.shipyard.position.xz(),
             nodes: &self.nodes,
             grid: &self.grid,
+            landmarks: &self.landmarks,
         };
         let recovery = self.recovery();
         player::step(&mut self.player, input, recovery, &around);
@@ -94,8 +99,10 @@ impl GameState {
         enemies::step(self, ground, events);
         boss::step(self, ground, events);
         building_defense::step(self, events);
+        wildlife::step(self, ground, events);
         combat::suffer(self, events);
         combat::remove_destroyed(self, events);
+        wildlife::remove_dead(self, events);
         departure::step(self, events);
     }
 

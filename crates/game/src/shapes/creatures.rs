@@ -5,8 +5,8 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Boss, BossAttack, BossKind, BossState, Enemy, EnemyKind, EnemyTarget, GameState, Phantom,
-    config,
+    Animal, AnimalKind, Boss, BossAttack, BossKind, BossState, Enemy, EnemyKind, EnemyTarget,
+    GameState, Mood, Phantom, config,
 };
 
 use super::*;
@@ -67,6 +67,30 @@ impl Shapes {
                 self.marks.push(bubble.shaped(Shape::Ball).glowing(1.0));
             }
         }
+    }
+
+    pub(super) fn animal(&mut self, animal: &Animal, at: Vec3, state: &GameState) {
+        let model = match animal.kind {
+            AnimalKind::Deer => Model::Deer,
+            AnimalKind::Boar => Model::Boar,
+        };
+        let act = match animal.mood {
+            // It eats.
+            Mood::Graze { .. } => Act::Look { speed: 0.0 },
+            Mood::Roam { .. } | Mood::Flee { .. } => Act::Go { speed: 0.0 },
+            Mood::Threaten { .. } => Act::Play(Clip::Charge),
+            Mood::Charge { .. } if at.distance(state.player.position) < 2.2 => {
+                Act::Play(Clip::Swipe)
+            }
+            Mood::Charge { .. } => Act::Go { speed: 5.0 },
+        };
+        let look = Look {
+            scale: 0.88 + 0.20 * (animal.id.0 as f32 * 0.618).fract(),
+            ..Look::default()
+        };
+        self.figures
+            .show(Who::Animal(animal.id), model, at, animal.facing, act, look);
+        self.shades.push((at + Vec3::Y * 0.7).extend(0.5));
     }
 
     /// The glow of the air in front of the eyes.

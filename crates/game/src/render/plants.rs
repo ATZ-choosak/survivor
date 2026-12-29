@@ -443,16 +443,9 @@ impl Plants {
         self.casting.iter().flatten().for_each(&mut write);
     }
 
-    /// Expects the globals bind group to be set. Returns the triangles drawn.
-    pub fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        meadow: &MeadowBuffer,
-        camera: Vec3,
-        ground: f32,
-        view: &Frustum,
-        plan: &PlantPlan,
-    ) -> u32 {
+    /// Only trees and rocks. Expects the globals bind group to be set. Returns the triangles
+    /// drawn.
+    pub fn draw_nodes(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
         pass.set_pipeline(&self.view);
         pass.set_bind_group(1, &self.leaves, &[]);
         self.library.bind(pass);
@@ -466,7 +459,20 @@ impl Plants {
                 at = end;
             }
         }
+        triangles
+    }
 
+    /// Expects the globals bind group to be set. Returns the triangles drawn.
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        meadow: &MeadowBuffer,
+        camera: Vec3,
+        ground: f32,
+        view: &Frustum,
+        plan: &PlantPlan,
+    ) -> u32 {
+        let mut triangles = self.draw_nodes(pass);
         pass.set_vertex_buffer(1, meadow.sprouts.slice(..));
         for cell in &meadow.meadow.cells {
             let nearest = camera.clamp(cell.min, cell.max);

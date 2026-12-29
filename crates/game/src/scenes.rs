@@ -4,9 +4,10 @@ use std::f32::consts::FRAC_PI_8;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy, EnemyKind,
-    EnemyTarget, Flare, GameState, Gear, GridCell, Loot, NodeKind, Phantom, Puzzle, ResourceKind,
-    Rockfall, RunState, ShipPart, SupplyKind, ToolKind, ToolTier, Zone, config,
+    Animal, AnimalKind, BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy,
+    EnemyKind, EnemyTarget, Flare, GameState, Gear, GridCell, LandmarkKind, Loot, Mark, Mood,
+    NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower, SupplyKind,
+    ToolKind, ToolTier, Zone, config,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
@@ -70,10 +71,25 @@ pub enum Scene {
     Waterfall,
     /// Snow on the highest ground.
     Peak,
+    /// Inside an ore cave.
+    Cavern,
+    /// The mouth of one.
+    CavernDoor,
+    /// The old places.
+    Shrine,
+    Tower,
+    OldCamp,
+    StoneCircle,
+    /// Deer and boar.
+    Animals,
+    /// A warm rain in the forest.
+    Shower,
+    /// The same on the peak.
+    Snowfall,
 }
 
 impl Scene {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 40] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -105,6 +121,15 @@ impl Scene {
         Self::River,
         Self::Waterfall,
         Self::Peak,
+        Self::Cavern,
+        Self::CavernDoor,
+        Self::Shrine,
+        Self::Tower,
+        Self::OldCamp,
+        Self::StoneCircle,
+        Self::Animals,
+        Self::Shower,
+        Self::Snowfall,
     ];
 
     pub fn name(self) -> &'static str {
@@ -140,6 +165,15 @@ impl Scene {
             Self::River => "river",
             Self::Waterfall => "waterfall",
             Self::Peak => "peak",
+            Self::Cavern => "cavern",
+            Self::CavernDoor => "cavern-door",
+            Self::Shrine => "shrine",
+            Self::Tower => "tower",
+            Self::OldCamp => "old-camp",
+            Self::StoneCircle => "stone-circle",
+            Self::Animals => "animals",
+            Self::Shower => "shower",
+            Self::Snowfall => "snowfall",
         }
     }
 }
@@ -257,7 +291,7 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             Scene::Mine => work(state, look, map, NodeKind::Rock, 1.0, 2.1),
             Scene::IronOre => work(state, look, map, NodeKind::IronVein, 1.0, 2.4),
             Scene::CoalOre => work(state, look, map, NodeKind::CoalSeam, 0.85, 2.4),
-            Scene::Forest => {
+            Scene::Forest | Scene::Shower => {
                 let spots = (state.nodes.iter()).filter(|n| n.kind == NodeKind::Tree);
                 let crowd = |at: Vec3| {
                     let near = state
@@ -274,6 +308,9 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 state.player.grounded = true;
                 *look = Camera::facing(state.player.position, ground(map, from + Vec2::X * 9.0));
                 look.pitch = 0.02;
+                if scene == Scene::Shower {
+                    state.shower = rain();
+                }
             }
             Scene::River => {
                 // Of the widest river, a calm stretch above the beach.
@@ -305,7 +342,7 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 stand(state, look, map, foot, Vec2::from(fall[1].at));
                 look.pitch = 0.16;
             }
-            Scene::Peak => {
+            Scene::Peak | Scene::Snowfall => {
                 let side = map.samples_per_side();
                 let (top, _) = (map.samples().iter().enumerate())
                     .max_by(|a, b| a.1.total_cmp(b.1))
@@ -323,6 +360,73 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                     .unwrap_or(at);
                 stand(state, look, map, from, at);
                 look.pitch = 0.12;
+                if scene == Scene::Snowfall {
+                    look.pitch = 0.35;
+                    state.shower = rain();
+                }
+            }
+            Scene::Cavern => {
+                let Some(plan) = sim::plans().iter().find(|plan| plan.cavern() == Some(0)) else {
+                    return;
+                };
+                let entry = plan.mark(Mark::Entry);
+                // Towards the vein with the best view.
+                let doors = sim::Doors {
+                    gate: true,
+                    crack: true,
+                };
+                let vein = (state.nodes.iter())
+                    .filter(|n| sim::plan_at(n.position).is_some_and(|p| p.cavern() == Some(0)))
+                    .map(|n| n.position)
+                    .filter(|at| plan.is_clear(entry.xz(), at.xz().lerp(entry.xz(), 0.3), doors))
+                    .max_by(|a, b| a.distance(entry).total_cmp(&b.distance(entry)))
+                    .unwrap_or(entry + Vec3::X);
+                let from = vein.xz() + (entry.xz() - vein.xz()).normalize_or(Vec2::X) * 3.2;
+                state.player.position = Vec3::new(from.x, plan.floor_at(from), from.y);
+                state.player.grounded = true;
+                state.player.light = Some(ToolKind::Torch);
+                state.player.held = Some(ToolKind::Pickaxe);
+                *look = Camera::facing(state.player.position, vein);
+                look.pitch = -0.12;
+            }
+            Scene::CavernDoor => {
+                let Some(mouth) = state.caverns.first().map(|at| at.xz()) else {
+                    return;
+                };
+                let way = (state.shipyard.position.xz() - mouth).normalize_or(Vec2::X);
+                stand(state, look, map, mouth + way * 8.0, mouth);
+                look.pitch += 0.12;
+            }
+            Scene::Shrine => landmark(state, look, map, LandmarkKind::Shrine),
+            Scene::Tower => landmark(state, look, map, LandmarkKind::Tower),
+            Scene::OldCamp => landmark(state, look, map, LandmarkKind::Camp),
+            Scene::StoneCircle => landmark(state, look, map, LandmarkKind::StoneCircle),
+            Scene::Animals => {
+                landmark(state, look, map, LandmarkKind::StoneCircle);
+                let forward = Vec2::new(look.yaw.sin(), -look.yaw.cos());
+                let at = state.player.position.xz();
+                for (kind, ahead, across, mood) in [
+                    (AnimalKind::Deer, 4.6, -1.7, Mood::Graze { ticks_left: 900 }),
+                    (AnimalKind::Deer, 6.5, 0.4, Mood::Flee { ticks_left: 300 }),
+                    (
+                        AnimalKind::Boar,
+                        4.0,
+                        1.9,
+                        Mood::Threaten { ticks_left: 90 },
+                    ),
+                ] {
+                    let id = state.allocate_id();
+                    let place = at + forward * ahead + forward.perp() * across;
+                    state.animals.push(Animal {
+                        id,
+                        kind,
+                        position: ground(map, place),
+                        facing: Vec2::from_angle(0.5 + across * 0.4).rotate(-forward.perp()),
+                        hp: 1.0,
+                        mood,
+                    });
+                }
+                look.pitch = -0.18;
             }
             Scene::Departure => {
                 state.shipyard.installed.extend(ShipPart::ALL);
@@ -405,6 +509,22 @@ fn lair_boss(state: &mut GameState, index: usize, at: (f32, f32), doing: BossSta
     boss.position = Vec3::new(at.x, plan.floor_at(at), at.y);
     boss.facing = (state.player.position.xz() - at).normalize_or(Vec2::X);
     boss.state = doing;
+}
+
+fn rain() -> Shower {
+    Shower::Falling {
+        ticks_left: config::seconds(60),
+    }
+}
+
+/// In front of an old place.
+fn landmark(state: &mut GameState, look: &mut Camera, map: &Heightmap, kind: LandmarkKind) {
+    let Some(landmark) = state.landmarks.iter().find(|l| l.kind == kind).copied() else {
+        return;
+    };
+    let from = landmark.place([2.5, -10.0]);
+    stand(state, look, map, from, landmark.place([0.0, 2.0]));
+    look.pitch += 0.10;
 }
 
 fn door(state: &mut GameState, look: &mut Camera, map: &Heightmap, index: usize) {

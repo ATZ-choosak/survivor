@@ -5,9 +5,9 @@ use std::{env, fs, path::PathBuf, sync::Arc};
 use crate::settings::{PlantQuality, SurfaceQuality};
 use egui::{FontData, FontDefinitions, FontFamily};
 use sim::{
-    Ailment, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle, Loot, NodeKind,
-    Operation, Puzzle, Recipe, Rejection, ResourceKind, ShipPart, ShipUpgrade, ShipWork, Station,
-    SupplyKind, ToolKind, ToolTier, Zone,
+    Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, GameEvent, Gear, Goal, Handle,
+    LandmarkKind, Loot, NodeKind, Operation, Puzzle, Recipe, Rejection, ResourceKind, ShipPart,
+    ShipUpgrade, ShipWork, Station, SupplyKind, ToolKind, ToolTier, Zone,
 };
 
 use super::{Problem, story};
@@ -75,6 +75,7 @@ impl Lang {
             ResourceKind::Pulley => self.pick("รอก", "Pulley"),
             ResourceKind::IronOre => self.pick("แร่เหล็ก", "Iron ore"),
             ResourceKind::Coal => self.pick("ถ่านหิน", "Coal"),
+            ResourceKind::Meat => self.pick("เนื้อดิบ", "Raw meat"),
             ResourceKind::Herb => self.pick("สมุนไพร", "Herb"),
         }
     }
@@ -143,6 +144,23 @@ impl Lang {
             Zone::Forest => self.pick("ป่า", "Forest"),
             Zone::TidalCave => self.pick("ถ้ำ", "Cave"),
             Zone::Ruins => self.pick("วิหาร", "Ruins"),
+            Zone::Caverns => self.pick("ถ้ำแร่", "Ore cave"),
+        }
+    }
+
+    pub fn landmark(self, kind: LandmarkKind) -> &'static str {
+        match kind {
+            LandmarkKind::Shrine => self.pick("ศาลเก่า", "Old shrine"),
+            LandmarkKind::Tower => self.pick("หอคอยร้าง", "Ruined tower"),
+            LandmarkKind::Camp => self.pick("แคมป์ร้าง", "Lost camp"),
+            LandmarkKind::StoneCircle => self.pick("วงหินตั้ง", "Stone circle"),
+        }
+    }
+
+    pub fn animal(self, kind: AnimalKind) -> &'static str {
+        match kind {
+            AnimalKind::Deer => self.pick("กวาง", "Deer"),
+            AnimalKind::Boar => self.pick("หมูป่า", "Boar"),
         }
     }
 
@@ -182,6 +200,7 @@ impl Lang {
     pub fn supply(self, kind: SupplyKind) -> &'static str {
         match kind {
             SupplyKind::Meal => self.pick("มะพร้าวเผา", "Roasted coconut"),
+            SupplyKind::Roast => self.pick("เนื้อย่าง", "Roast meat"),
             SupplyKind::Bandage => self.pick("ผ้าพันแผล", "Bandage"),
             SupplyKind::Bolt => self.pick("ลูกดอก", "Bolt"),
             SupplyKind::VenomBolt => self.pick("ลูกดอกอาบพิษ", "Venom bolt"),
@@ -248,14 +267,18 @@ impl Lang {
                 ),
             },
             Recipe::Smelt => self.pick(
-                "ถลุงแร่เหล็กด้วยถ่านหิน ขุดได้ตามเนินเขาด้วยอีเต้อ",
-                "Smelts ore with coal. Both are dug from the hills with a pickaxe",
+                "ถลุงแร่เหล็กด้วยถ่านหิน ขุดด้วยอีเต้อ มีบนเนินเขาเล็กน้อย ส่วนใหญ่อยู่ในถ้ำแร่",
+                "Smelts ore with coal. A pickaxe finds a little in the hills and most of it in ore caves",
             ),
             Recipe::Material(_) => self.pick("วัสดุสำหรับทำของชิ้นอื่น", "Used to make other things"),
             Recipe::Supply(kind) => match kind {
                 SupplyKind::Meal => self.pick(
                     "แก้หิว ฟื้นเลือด 20 และอุ่นขึ้น",
                     "Food and warmth, restores 20 health",
+                ),
+                SupplyKind::Roast => self.pick(
+                    "อิ่มกว่ามะพร้าวมาก ล่ากวางหรือหมูป่าเพื่อเอาเนื้อ",
+                    "Fills you up far better than coconut. Hunt deer or boar for meat",
                 ),
                 SupplyKind::Bandage => {
                     self.pick("ห้ามเลือด และฟื้นเลือด 40", "Stops bleeding, restores 40 health")
@@ -359,6 +382,7 @@ impl Lang {
                     "Open the hold and hoist the rudder",
                 ),
                 Zone::TidalCave => self.pick("หมุนวาล์วระบายน้ำตามลำดับ", "Turn the valves in order"),
+                Zone::Caverns => self.pick("ขุดแร่ในถ้ำ", "Mine the cave"),
                 Zone::Ruins => self.pick("สับคันโยกทั้งสามเปิดผนึก", "Throw the three levers"),
             }
             .into(),
@@ -451,6 +475,15 @@ impl Lang {
             | GameEvent::BossHunts(_)
             | GameEvent::TempleFell
             | GameEvent::Harvested(_) => return None,
+            GameEvent::AnimalKilled { kind, .. } => match self {
+                Self::Thai => format!("ล่า{}ได้แล้ว", self.animal(kind)),
+                Self::English => format!("{} brought down", self.animal(kind)),
+            },
+            GameEvent::LandmarkSearched(kind) => match self {
+                Self::Thai => format!("ค้น{}แล้ว", self.landmark(kind)),
+                Self::English => format!("{} searched", self.landmark(kind)),
+            },
+            GameEvent::Drank => self.pick("ดื่มน้ำจากลำธาร", "You drink from the river").into(),
             GameEvent::Ailing(ailment) => match ailment {
                 Ailment::Bleeding => {
                     self.pick("แผลเปิด เลือดไหลไม่หยุด", "A deep wound. You are bleeding")
@@ -586,9 +619,14 @@ impl Lang {
                     }
                     Zone::TidalCave => self.pick("งัดไม้ที่ขวางปากถ้ำ", "CLEAR THE MOUTH OF THE CAVE"),
                     Zone::Ruins => self.pick("ผูกเชือกหย่อนลงปล่อง", "FIX THE ROPE TO THE SHAFT"),
+                    Zone::Caverns => self.pick("เข้าถ้ำแร่", "ENTER THE ORE CAVE"),
                 }
                 .into()
             }
+            Handle::Cavern(_) => self.pick("เข้าถ้ำแร่", "ENTER THE ORE CAVE").into(),
+            Handle::WayOut(_) => self.pick("กลับออกไปข้างนอก", "GO BACK OUTSIDE").into(),
+            Handle::Chest(_) => self.pick("เปิดหีบ", "OPEN THE CHEST").into(),
+            Handle::Drink => self.pick("ดื่มน้ำ", "DRINK").into(),
             Handle::Exit(_) => self.pick("กลับขึ้นไปข้างนอก", "GO BACK OUTSIDE").into(),
             Handle::Crack(_) => self.pick("งัดกำแพงร้าว", "BREAK THE CRACKED WALL").into(),
             Handle::Device(zone, index) => match state.lair(zone).map(|lair| lair.puzzle) {

@@ -21,6 +21,12 @@ pub fn step(
 ) {
     let chill = state.chill();
     let peace = state.peace();
+    // Whoever is out in the rain catches some of it.
+    let rain = if state.is_showering() && !state.is_sheltered() {
+        config::THIRST_RATE * 1.5
+    } else {
+        0.0
+    };
     let vitals = &mut state.player.vitals;
     let running = input.sprint && input.movement.length_squared() > 0.0;
     let effort = if running { config::EXERTION } else { 1.0 };
@@ -28,7 +34,7 @@ pub fn step(
         *value = (*value + per_second * TICK_SECONDS).clamp(0.0, VITAL_MAX);
     };
     change(&mut vitals.hunger, -config::HUNGER_RATE * effort);
-    change(&mut vitals.thirst, -config::THIRST_RATE * effort);
+    change(&mut vitals.thirst, -config::THIRST_RATE * effort + rain);
     change(&mut vitals.warmth, chill);
     change(&mut vitals.sanity, peace);
     let second = state.tick.is_multiple_of(config::TICK_HZ.into());
@@ -92,7 +98,9 @@ impl GameState {
             let through = if coat { 0.5 } else { 1.0 };
             return -config::SOAKED_RATE * through;
         }
-        if !(night || below) {
+        let frost = self.frost();
+        let wet = self.is_showering() && !self.is_sheltered();
+        if !(night || below || wet || frost > 0.0) {
             return config::WARM_RATE;
         }
         if coat {
@@ -103,7 +111,9 @@ impl GameState {
         } else {
             1.0
         };
-        -config::CHILL_RATE * through
+        let cold = if night || below { 1.0 } else { 0.0 } + frost;
+        let rain = if wet { config::RAIN_CHILL } else { 0.0 };
+        -config::CHILL_RATE * through * (cold + rain)
     }
 
     /// Change of sanity per second.
@@ -140,6 +150,7 @@ impl GameState {
             ),
             (SupplyKind::Antidote, sick(Ailment::Poisoned)),
             (SupplyKind::Water, vitals.thirst < 40.0),
+            (SupplyKind::Roast, player.hp < 60.0 || vitals.hunger < 40.0),
             (SupplyKind::Meal, player.hp < 60.0 || vitals.hunger < 40.0),
             (SupplyKind::Tonic, vitals.sanity < config::DREAD),
         ]

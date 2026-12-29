@@ -1,4 +1,4 @@
-//! The insides of the lairs as meshes, made from their plans at load time. Plain data, no GPU.
+//! The insides of the lairs and ore caves as meshes, made from their plans at load time. Plain data, no GPU.
 
 use std::collections::HashMap;
 
@@ -45,7 +45,7 @@ fn style(zone: Zone) -> Style {
             ],
             round: false,
         },
-        Zone::TidalCave => Style {
+        Zone::TidalCave | Zone::Caverns => Style {
             tall: 4.6,
             rough: 0.42,
             faces: [
@@ -146,8 +146,9 @@ impl Maker<'_> {
             axis * 2 + u8::from(normal.element_sum() > 0.0)
         };
         let [a, b, c, d] = corners.map(|(at, share)| self.corner(face, side, at, share));
-        let place = |i: u32| self.mesh.vertices[i as usize].position;
-        let out = (place(b) - place(a)).cross(place(c) - place(a));
+        // Before anything is bent, because a bent corner may lean the other way.
+        let [p, q, r, _] = corners.map(|(at, share)| Vec3::new(at.x, share, at.y));
+        let out = (q - p).cross(r - p);
         let corners = if out.dot(normal) >= 0.0 {
             [a, b, c, a, c, d]
         } else {
@@ -252,8 +253,8 @@ mod tests {
 
     #[test]
     fn every_lair_is_closed_and_leaves_room_to_walk() {
-        for zone in Zone::LAIRS {
-            let plan = sim::plan(zone).unwrap();
+        for plan in sim::plans() {
+            let zone = (plan.zone, plan.cavern());
             let mesh = mesh(plan);
             assert!(mesh.vertices.len() < 60_000, "{zone:?}");
             // Places, whatever side they belong to.

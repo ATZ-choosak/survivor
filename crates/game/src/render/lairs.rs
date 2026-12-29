@@ -1,6 +1,6 @@
-//! Draws the insides of the lairs. They never change, so they are uploaded once.
+//! Draws the insides of the lairs and ore caves. They never change, so they are uploaded once.
 
-use sim::Zone;
+use sim::{Plan, Zone};
 
 use super::{
     Layer, PipelineBuilder,
@@ -12,7 +12,7 @@ pub const SHADER: &str = include_str!("shaders/lair.wgsl");
 
 pub struct Lairs {
     pipeline: wgpu::RenderPipeline,
-    /// One part per lair, in the order of [`Zone::LAIRS`].
+    /// One part per plan, in the order of [`sim::plans`].
     library: Library,
 }
 
@@ -23,7 +23,7 @@ impl Lairs {
             ..Default::default()
         };
         let buffers = [Some(vertex_layout())];
-        let meshes = (Zone::LAIRS.into_iter()).filter_map(sim::plan).map(|plan| {
+        let meshes = sim::plans().iter().map(|plan| {
             let mesh = burrows::mesh(plan);
             (mesh.vertices, mesh.indices)
         });
@@ -34,8 +34,12 @@ impl Lairs {
     }
 
     /// Returns the triangles drawn.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, zone: Zone) -> u32 {
-        let Some(part) = zone.lair().and_then(|lair| self.library.parts.get(lair)) else {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, plan: &Plan) -> u32 {
+        let index = match plan.cavern() {
+            Some(cavern) => Zone::LAIRS.len() + cavern,
+            None => plan.zone.lair().unwrap_or(0),
+        };
+        let Some(part) = self.library.parts.get(index) else {
             return 0;
         };
         pass.set_pipeline(&self.pipeline);

@@ -49,7 +49,7 @@ impl Lair {
             open: false,
             cracked: true,
             puzzle: match zone {
-                Zone::Beach | Zone::Forest => Puzzle::Dials { set: [1; 3] },
+                Zone::Beach | Zone::Caverns | Zone::Forest => Puzzle::Dials { set: [1; 3] },
                 Zone::TidalCave => Puzzle::Valves { turned: 0 },
                 Zone::Ruins => Puzzle::Switches { on: [false; 3] },
             },
@@ -64,7 +64,7 @@ impl Zone {
     /// Its place in [`Self::LAIRS`].
     pub const fn lair(self) -> Option<usize> {
         match self {
-            Self::Beach => None,
+            Self::Beach | Self::Caverns => None,
             Self::Forest => Some(0),
             Self::TidalCave => Some(1),
             Self::Ruins => Some(2),
@@ -74,7 +74,7 @@ impl Zone {
     /// What it takes to clear the way in.
     pub const fn gear(self) -> Option<Gear> {
         match self {
-            Self::Beach => None,
+            Self::Beach | Self::Caverns => None,
             Self::Forest | Self::TidalCave => Some(Gear::Crowbar),
             Self::Ruins => Some(Gear::ClimbingRope),
         }
@@ -82,7 +82,7 @@ impl Zone {
 
     pub const fn part(self) -> Option<ShipPart> {
         match self {
-            Self::Beach => None,
+            Self::Beach | Self::Caverns => None,
             Self::Forest => Some(ShipPart::Rudder),
             Self::TidalCave => Some(ShipPart::Sail),
             Self::Ruins => Some(ShipPart::Engine),

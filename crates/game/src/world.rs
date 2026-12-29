@@ -17,14 +17,19 @@ pub struct World {
 }
 
 /// Where things are, on the ground.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Sites {
     pub spawn: Vec3,
     pub ship: Vec3,
     forest: Vec3,
     cave: Vec3,
     ruins: Vec3,
+    /// Room for ore caves and old places, the nearest to the beach first.
+    pub places: Vec<Vec3>,
 }
+
+/// How many places there are to explore besides the lairs.
+const PLACES: usize = 24;
 
 impl Sites {
     /// Scans the whole map, so call it at load time only.
@@ -36,6 +41,9 @@ impl Sites {
                 forest: sites.forest.into(),
                 cave: sites.cave.into(),
                 ruins: sites.ruins.into(),
+                places: (map.find_places(&sites, PLACES).into_iter())
+                    .map(Vec3::from)
+                    .collect(),
             };
         }
         // Better a badly laid out game than none.
@@ -54,16 +62,18 @@ impl Sites {
             forest: on_the_way(0.4),
             cave: on_the_way(0.7),
             ruins: on_the_way(1.0),
+            places: Vec::new(),
         }
     }
 
-    /// The middle of a zone. The beach is where the ship lies.
+    /// The middle of a zone. The beach is where the ship lies, and there are many ore caves.
     pub fn zone(&self, zone: Zone) -> Vec3 {
         match zone {
             Zone::Beach => self.ship,
             Zone::Forest => self.forest,
             Zone::TidalCave => self.cave,
             Zone::Ruins => self.ruins,
+            Zone::Caverns => self.places.first().copied().unwrap_or(self.cave),
         }
     }
 
