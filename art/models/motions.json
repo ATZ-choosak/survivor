@@ -1,0 +1,380 @@
+{
+  "crawler": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.15
+    },
+    "run": {
+      "loops": true,
+      "metres": 2.5
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "brute": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.45
+    },
+    "run": {
+      "loops": true,
+      "metres": 2.5
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "warden": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.9
+    },
+    "run": {
+      "loops": true,
+      "metres": 3.0
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "golem": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.9
+    },
+    "run": {
+      "loops": true,
+      "metres": 2.7
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "lord": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.9
+    },
+    "run": {
+      "loops": true,
+      "metres": 3.3
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "deer": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.15
+    },
+    "run": {
+      "loops": true,
+      "metres": 3.4
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "boar": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 0.82
+    },
+    "run": {
+      "loops": true,
+      "metres": 2.1
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "shark": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 2.08
+    },
+    "run": {
+      "loops": true,
+      "metres": 3.12
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  },
+  "turtle": {
+    "idle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "search": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "walk": {
+      "loops": true,
+      "metres": 1.1
+    },
+    "run": {
+      "loops": true,
+      "metres": 1.5
+    },
+    "swipe": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "charge": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "slam": {
+      "loops": false,
+      "metres": 0.0
+    },
+    "stagger": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "struggle": {
+      "loops": true,
+      "metres": 0.0
+    },
+    "die": {
+      "loops": false,
+      "metres": 0.0
+    }
+  }
+}

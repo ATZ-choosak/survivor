@@ -46,6 +46,10 @@ pub enum Rejection {
     NeedsGear(Gear),
     /// The way in is under water.
     TideTooHigh,
+    /// None left to plant.
+    NoMarkers,
+    /// One has to be pulled out first.
+    TooManyMarkers,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -128,6 +132,8 @@ pub enum GameEvent {
     Cured(Ailment),
     NoteFound(NoteId),
     FlareThrown,
+    MarkerPlanted(u32),
+    MarkerTaken(u32),
     LairOpened(Zone),
     LairEntered(Zone),
     LairLeft(Zone),

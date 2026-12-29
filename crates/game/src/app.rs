@@ -177,7 +177,7 @@ fn create_window(
     visible: bool,
 ) -> Result<Arc<Window>, winit::error::OsError> {
     let attributes = Window::default_attributes()
-        .with_title("Survivor")
+        .with_title(crate::TITLE)
         .with_inner_size(LogicalSize::new(1280, 720))
         .with_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)))
         .with_visible(visible);
@@ -881,7 +881,7 @@ impl Running {
             );
         }
         if self.options.is_test() {
-            self.window.set_title(&format!("Survivor - {line}"));
+            self.window.set_title(&format!("{} - {line}", crate::TITLE));
         }
         log::info!("{line}");
     }

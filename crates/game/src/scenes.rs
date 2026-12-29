@@ -5,9 +5,9 @@ use std::{cmp::Reverse, f32::consts::FRAC_PI_8};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
     Animal, AnimalKind, BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy,
-    EnemyKind, EnemyTarget, Flare, GameState, Gear, GridCell, LandmarkKind, Loot, Mark, Mood,
-    NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower, SupplyKind,
-    ToolKind, ToolTier, Zone, config,
+    EnemyKind, EnemyTarget, Flare, GameState, Gear, GridCell, LandmarkKind, Loot, Mark, Marker,
+    Mood, NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower,
+    SupplyKind, ToolKind, ToolTier, Zone, config,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
@@ -91,10 +91,12 @@ pub enum Scene {
     SunkenShip,
     /// It circles.
     Shark,
+    /// Planted markers in view, to the side and behind.
+    Markers,
 }
 
 impl Scene {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -138,6 +140,7 @@ impl Scene {
         Self::Reef,
         Self::SunkenShip,
         Self::Shark,
+        Self::Markers,
     ];
 
     pub fn name(self) -> &'static str {
@@ -185,6 +188,7 @@ impl Scene {
             Self::Reef => "reef",
             Self::SunkenShip => "sunken-ship",
             Self::Shark => "shark",
+            Self::Markers => "markers",
         }
     }
 }
@@ -203,6 +207,30 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 state.player.held = Some(ToolKind::Axe);
                 state.player.light = None;
                 state.player.inventory.resources.clear();
+            }
+            Scene::Markers => {
+                let inland = -near_ship(state, look, map);
+                let ship = state.shipyard.position.xz();
+                stand(state, look, map, ship + inland * 26.0, ship);
+                look.yaw += 0.35;
+                let here = state.player.position.xz();
+                let side = inland.perp();
+                let shrine = state.landmarks.first().map(|mark| mark.position.xz());
+                for at in [
+                    ship + inland * 4.0 - side * 3.0,
+                    here - inland * 5.5 - side * 3.4,
+                    here + inland * 240.0 + side * 90.0,
+                    shrine.unwrap_or(here) + side * 6.0,
+                ] {
+                    let number = state.markers.len() as u32 + 1;
+                    let position = ground(map, at);
+                    state.markers.push(Marker { number, position });
+                }
+                state
+                    .player
+                    .inventory
+                    .supplies
+                    .insert(SupplyKind::Marker, 2);
             }
             Scene::Workshop => workshop(state, look, map),
             Scene::Wreck => {

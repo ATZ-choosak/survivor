@@ -933,10 +933,17 @@ impl SupplyKind {
                 warmth: 20.0,
                 ..NOTHING
             }),
-            Self::Bolt | Self::VenomBolt | Self::Flare => None,
+            Self::Bolt | Self::VenomBolt | Self::Flare | Self::Marker => None,
         }
     }
 }
+
+/// Most markers that stand at the same time.
+pub const MARKER_MAX: usize = 12;
+/// How far in front of the player a marker is planted.
+pub const MARKER_AHEAD: f32 = 1.2;
+pub const MARKER_SPACING: f32 = 3.0;
+pub const MARKER_REACH: f32 = 3.5;
 
 // Flares, lairs and what lives in them.
 

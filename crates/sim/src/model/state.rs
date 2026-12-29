@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Animal, Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell,
-    Inventory, Lair, Landmark, Loot, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe, Rockfall,
-    Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
+    Inventory, Lair, Landmark, Loot, Marker, Node, NodeGrid, NoteId, Phantom, Pickup, Recipe,
+    Rockfall, Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
 };
 use crate::config;
 
@@ -130,6 +130,10 @@ pub enum PlayerCommand {
     Tend(EntityId),
     /// Lights a flare and throws it ahead.
     Throw,
+    /// Drives a marker into the ground ahead.
+    PlantMarker,
+    /// Pulls the marker with this number out.
+    TakeMarker(u32),
     Build {
         kind: BuildingKind,
         cell: GridCell,
@@ -216,6 +220,8 @@ pub struct GameState {
     #[serde(default)]
     pub flares: Vec<Flare>,
     #[serde(default)]
+    pub markers: Vec<Marker>,
+    #[serde(default)]
     pub rocks: Vec<Rockfall>,
     #[serde(default)]
     pub phantom: Option<Phantom>,
@@ -287,6 +293,7 @@ impl GameState {
             animals: Vec::new(),
             notes: BTreeSet::new(),
             flares: Vec::new(),
+            markers: Vec::new(),
             rocks: Vec::new(),
             phantom: None,
             sound: None,

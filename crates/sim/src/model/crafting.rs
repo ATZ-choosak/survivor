@@ -58,14 +58,16 @@ pub enum SupplyKind {
     Flare,
     /// Meat from the fire: fills better than anything else.
     Roast,
+    /// A stake with a flag, planted to find the way back. See [`super::Marker`].
+    Marker,
 }
 
 /// Things that work by being owned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Gear {
-    /// Shows how far away every place is.
+    /// Tells which way the player looks.
     Compass,
-    /// Forecasts storms and marks resources close by.
+    /// Forecasts storms.
     Chart,
     /// Stamina comes back faster.
     WaterBag,
@@ -100,7 +102,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 38] = {
+    pub const ALL: [Self; 39] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -115,6 +117,7 @@ impl Recipe {
             Supply(SupplyKind::Antidote),
             Supply(SupplyKind::Flare),
             Supply(SupplyKind::Tonic),
+            Supply(SupplyKind::Marker),
             Material(ResourceKind::Plank),
             Material(ResourceKind::Rope),
             Material(ResourceKind::Pulley),

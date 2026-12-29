@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "survivor"
+name = "keelhaven"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,6 +19,7 @@ env_logger.workspace = true
 # bytemuck: vectors go into GPU buffers as they are.
 glam = { workspace = true, features = ["bytemuck"] }
 log.workspace = true
+png.workspace = true
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true

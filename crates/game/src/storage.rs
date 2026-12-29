@@ -34,6 +34,23 @@ pub struct Broken {
     pub moved_to: Option<String>,
 }
 
+/// The folder of the game below the one for all programs. The game had another name once, and its
+/// files move along.
+fn user_folder(programs: &Path) -> PathBuf {
+    let folder = programs.join(crate::TITLE);
+    let old = programs.join("Survivor");
+    if folder.exists() || !old.is_dir() {
+        return folder;
+    }
+    match fs::rename(&old, &folder) {
+        Ok(()) => folder,
+        Err(error) => {
+            log::warn!("the files stay in {}: {error}", old.display());
+            old
+        }
+    }
+}
+
 pub struct Storage {
     folder: PathBuf,
     /// Files that are still in place although they are broken. They are never written to.
@@ -54,7 +71,7 @@ impl Storage {
     /// The folder of the current user, or `None` if the system does not say where that is.
     pub fn for_user() -> Option<Self> {
         let folder = env::var_os("APPDATA").filter(|path| !path.is_empty())?;
-        Some(Self::new(PathBuf::from(folder).join("Survivor")))
+        Some(Self::new(user_folder(Path::new(&folder))))
     }
 
     pub fn load_settings(&mut self) -> Loaded<Settings> {
@@ -213,7 +230,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            Self(env::temp_dir().join(format!("survivor-test-{}-{id}", std::process::id())))
+            Self(env::temp_dir().join(format!("keelhaven-test-{}-{id}", std::process::id())))
         }
 
         fn storage(&self) -> Storage {
@@ -245,6 +262,21 @@ mod tests {
         let mut state = GameState::new(7, Vec3::ZERO, Vec3::X, |_| Vec3::Z);
         state.day_night.day = day;
         state
+    }
+
+    #[test]
+    fn the_files_of_the_old_name_move_along() {
+        let programs = Folder::new();
+        let old = programs.0.join("Survivor");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join(SETTINGS), "{}").unwrap();
+        let folder = user_folder(&programs.0);
+        assert_eq!(folder, programs.0.join(crate::TITLE));
+        assert!(folder.join(SETTINGS).exists() && !old.exists());
+        // Never over files that are already there.
+        fs::create_dir_all(&old).unwrap();
+        assert_eq!(user_folder(&programs.0), folder);
+        assert!(old.exists() && folder.join(SETTINGS).exists());
     }
 
     #[test]

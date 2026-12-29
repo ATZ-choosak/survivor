@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.model binary
 *.tex binary
-*.grey binary
+*.fbx binary
+*.png binary
 *.mesh binary

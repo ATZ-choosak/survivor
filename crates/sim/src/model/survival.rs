@@ -59,6 +59,14 @@ pub struct Flare {
     pub ticks_left: u32,
 }
 
+/// A stake that the player planted. The screen shows the way to it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    /// Its name, from 1.
+    pub number: u32,
+    pub position: Vec3,
+}
+
 /// Something loud that happened in this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Sound {

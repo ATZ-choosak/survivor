@@ -21,6 +21,7 @@ mod meadow;
 mod models;
 mod pacing;
 mod pilot;
+mod props;
 mod render;
 mod scenes;
 mod screens;
@@ -50,12 +51,15 @@ fn attach_console() {
     unsafe { AttachConsole(PARENT) };
 }
 
+/// The name of the game.
+const TITLE: &str = "Keelhaven";
+
 fn main() -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
     #[cfg(all(windows, not(debug_assertions)))]
     attach_console();
     // egui warns about sRGB windows, which it handles and which the world needs.
-    let filter = "warn,egui_wgpu::renderer=error,survivor=info";
+    let filter = "warn,egui_wgpu::renderer=error,keelhaven=info";
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(filter)).init();
 
     let options = cli::Options::parse(env::args().skip(1))?;

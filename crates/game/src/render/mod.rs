@@ -8,6 +8,7 @@ mod lairs;
 mod overlay;
 mod plants;
 mod post;
+mod props;
 mod rivers;
 mod shadow;
 mod sky;
@@ -47,6 +48,7 @@ use overlay::Overlay;
 pub use overlay::UiFrame;
 use plants::{MeadowBuffer, Plants};
 use post::{LIGHT_FORMAT, Pictures, Post, scaled_size};
+use props::Props;
 use rivers::{RiverPipelines, Rivers};
 use shadow::{CASCADES, Caster, Due, Schedule, ShadowMaps};
 use sky::Sky;
@@ -260,6 +262,7 @@ pub struct Renderer {
     rivers: RiverPipelines,
     sky: Sky,
     entities: Entities,
+    props: Props,
     figures: FigurePipelines,
     lairs: Lairs,
     plants: Plants,
@@ -365,6 +368,7 @@ impl Renderer {
             rivers: RiverPipelines::new(device, &pipelines),
             sky: Sky::new(device, &pipelines),
             entities: Entities::new(device, &pipelines, &shadows.pipeline_layout),
+            props: Props::new(device, &pipelines, &shadows.pipeline_layout),
             figures: FigurePipelines::new(
                 device,
                 &gpu.queue,
@@ -757,6 +761,7 @@ impl Renderer {
         let queue = &self.gpu.queue;
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let blocks = self.entities.upload(queue, scene.shapes);
+        let props = self.props.upload(queue, scene.shapes);
         self.figures.upload(queue, &scene.shapes.figures);
         let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
         let plants = plants::plan(self.quality.plants);
@@ -793,6 +798,7 @@ impl Renderer {
                 .draw_shadow(&mut pass, &self.terrain, &volume, lods)
                 .triangles;
             shadow_triangles += self.entities.draw_shadow(&mut pass, blocks);
+            shadow_triangles += self.props.draw_shadow(&mut pass, &props);
             shadow_triangles += self.plants.draw_shadow(&mut pass, layer == 0);
             let figures = &scene.shapes.figures;
             shadow_triangles += self.figures.draw_shadow(&mut pass, figures, &volume);
@@ -826,12 +832,14 @@ impl Renderer {
         pass.set_bind_group(0, &island.bind_group, &[]);
         // Near things first, because they hide much of the rest.
         let mut triangles = self.entities.draw_solid(&mut pass, blocks);
+        triangles += self.props.draw_solid(&mut pass, &props);
         let figures = &scene.shapes.figures;
         triangles += (self.figures).draw(&mut pass, figures, &view, camera.position);
         if let Some(plan) = below {
             // Nothing of the island can be seen from there.
             triangles += self.lairs.draw(&mut pass, plan);
             triangles += self.plants.draw_nodes(&mut pass);
+            triangles += self.props.draw_clear(&mut pass, &props);
             triangles += self.entities.draw_clear(&mut pass, blocks);
             let stats = DrawStats {
                 triangles,
@@ -854,6 +862,7 @@ impl Renderer {
         self.water.draw(&mut pass);
         self.sky.draw(&mut pass);
         triangles += island.rivers.draw_spray(&mut pass, &self.rivers);
+        triangles += self.props.draw_clear(&mut pass, &props);
         triangles += self.entities.draw_clear(&mut pass, blocks);
         let stats = DrawStats {
             triangles: stats.triangles + triangles,
@@ -982,7 +991,7 @@ mod tests {
     use std::mem::offset_of;
     use wgpu::naga::{Module, TypeInner, front::wgsl, valid};
 
-    fn world_shaders() -> [String; 10] {
+    fn world_shaders() -> [String; 11] {
         [
             terrain::SHADER,
             turf::SHADER,
@@ -991,6 +1000,7 @@ mod tests {
             rivers::SPRAY_SHADER,
             include_str!("shaders/sky.wgsl"),
             entities::SHADER,
+            props::SHADER,
             plants::SHADER,
             figures::SHADER,
             lairs::SHADER,
@@ -998,10 +1008,11 @@ mod tests {
         .map(with_common)
     }
 
-    fn shadow_shaders() -> [&'static str; 4] {
+    fn shadow_shaders() -> [&'static str; 5] {
         [
             include_str!("shaders/shadow.wgsl"),
             entities::SHADOW_SHADER,
+            props::SHADOW_SHADER,
             plants::SHADOW_SHADER,
             figures::SHADOW_SHADER,
         ]

@@ -94,6 +94,7 @@ impl Recipe {
                 SupplyKind::Antidote => at(Campfire, 1, &[(Herb, 2)]),
                 SupplyKind::Flare => secret(NoteId::LastWatch, 2, &[(Wood, 1), (Resin, 2)]),
                 SupplyKind::Tonic => secret(NoteId::Surgeon, 1, &[(Herb, 1), (Coconut, 1)]),
+                SupplyKind::Marker => at(Campfire, 2, &[(Wood, 2), (Fiber, 2)]),
                 SupplyKind::Bolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1)]),
                 SupplyKind::VenomBolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1), (VenomGland, 1)]),
             },

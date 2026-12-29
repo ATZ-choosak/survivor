@@ -1,5 +1,5 @@
-//! Everything on the island except for ground and plants, as a few simple shapes. Plain data,
-//! no GPU.
+//! Everything on the island except for ground and plants: as a few simple shapes, as
+//! [`crate::props`] or as [`crate::figures`]. Plain data, no GPU.
 
 mod buildings;
 mod creatures;
@@ -11,7 +11,7 @@ mod ship;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec2, Vec3, Vec4};
-use sim::{Condition, GridCell, Loot, NodeKind, Pickup, ResourceKind, config};
+use sim::{Condition, GridCell, Loot, Marker, NodeKind, Pickup, config};
 use worldgen::Heightmap;
 
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
     felling::{Chip, Flying},
     figures::Figures,
     models::Shape,
+    props::{self, Placed, Prop},
     session::{Ghost, Session},
 };
 
@@ -107,13 +108,19 @@ pub struct Shapes {
     pub marks: Vec<Block>,
     /// See-through, over everything else.
     pub clear: Vec<Block>,
+    /// Buildings, pickups and parts of the ship, which cast shadows.
+    pub props: Vec<Placed>,
+    /// What the hands hold, without a shadow.
+    pub prop_marks: Vec<Placed>,
+    /// The preview of a building.
+    pub clear_props: Vec<Placed>,
     /// The nearest ones.
     pub lamps: Vec<Lamp>,
     /// Creatures near the camera as balls, for shadows in lamp light: middle and radius.
     pub shades: Vec<Vec4>,
     /// Everything that bends. Remembers how it moved.
     pub figures: Figures,
-    /// Whether a frame had more than [`CAPACITY`], so that it is reported once.
+    /// Whether a frame had more than [`CAPACITY`] or [`props::CAPACITY`], so that it is reported once.
     overflowed: bool,
 }
 
@@ -149,8 +156,12 @@ impl Pose {
             alpha: 1.0,
             rotation: self.turn.into(),
             color,
-            kind: 0.0,
+            kind: Material::Plain as u8 as f32,
         }
+    }
+
+    fn prop(&self, prop: Prop) -> Placed {
+        Placed::new(prop, self.origin, self.turn)
     }
 
     /// A round bar between two points.
@@ -240,13 +251,11 @@ const WOOD: Vec3 = v(0.30, 0.175, 0.085);
 const DARK_WOOD: Vec3 = v(0.17, 0.10, 0.052);
 const PALE_WOOD: Vec3 = v(0.52, 0.36, 0.19);
 const STONE: Vec3 = v(0.30, 0.29, 0.28);
-const FIBER: Vec3 = v(0.20, 0.36, 0.07);
 const METAL: Vec3 = v(0.36, 0.39, 0.43);
 const RUST: Vec3 = v(0.36, 0.13, 0.05);
 const CLOTH: Vec3 = v(0.72, 0.66, 0.52);
 const ROPE: Vec3 = v(0.42, 0.29, 0.14);
 const BONE: Vec3 = v(0.62, 0.56, 0.42);
-const RESIN: Vec3 = v(0.62, 0.26, 0.03);
 const PITCH: Vec3 = v(0.012, 0.010, 0.010);
 const PHOSPHOR: Vec3 = v(0.10, 0.90, 0.62);
 const VENOM: Vec3 = v(0.40, 0.75, 0.06);
@@ -316,6 +325,9 @@ impl Shapes {
         self.casters.clear();
         self.marks.clear();
         self.clear.clear();
+        self.props.clear();
+        self.prop_marks.clear();
+        self.clear_props.clear();
         self.lamps.clear();
         self.shades.clear();
     }
@@ -394,6 +406,11 @@ impl Shapes {
                 self.wreck(node, index);
             }
         }
+        for marker in &state.markers {
+            if near(marker.position) {
+                self.marker(marker, time);
+            }
+        }
         for pickup in &state.pickups {
             if near(pickup.position) {
                 self.pickup(pickup, time);
@@ -420,15 +437,19 @@ impl Shapes {
         self.fit();
     }
 
-    /// Drops what does not fit into the buffer. Pickups come last, so they go first.
+    /// Drops what does not fit into the buffers. Pickups come last, so they go first.
     fn fit(&mut self) {
-        if self.len() <= CAPACITY {
+        // The other two never hold more than a few.
+        let room = props::CAPACITY - self.prop_marks.len() - self.clear_props.len();
+        if self.len() <= CAPACITY && self.props.len() <= room {
             return;
         }
         if !self.overflowed {
-            log::warn!("{} blocks, only {CAPACITY} are drawn", self.len());
+            let (blocks, props) = (self.len(), self.props.len());
+            log::warn!("{blocks} blocks and {props} props, which is more than can be drawn");
             self.overflowed = true;
         }
+        self.props.truncate(room);
         self.clear.truncate(CAPACITY);
         self.marks.truncate(CAPACITY - self.clear.len());
         self.casters
@@ -478,24 +499,35 @@ impl Shapes {
         });
     }
 
+    /// A stake with a pennant that moves in the wind.
+    fn marker(&mut self, marker: &Marker, time: f32) {
+        let turn = Vec2::from_angle(marker.number as f32 * 1.7);
+        let pose = Pose::new(marker.position, turn);
+        self.props.push(Placed {
+            // Between 0 and a whole turn, so that it stays precise.
+            wind: (time * 3.0 + turn.x * 5.0).rem_euclid(std::f32::consts::TAU),
+            ..pose.prop(Prop::Marker)
+        });
+    }
+
     fn pickup(&mut self, pickup: &Pickup, time: f32) {
         // A direction of its own that never changes.
         let angle = pickup.id.0 as f32 * 2.4;
         let pose = Pose::new(pickup.position, Vec2::from_angle(angle));
         match pickup.loot {
-            Loot::Resource { kind, .. } => {
-                let casters = &mut self.casters;
-                resource_blocks(kind, &pose, &mut |block| casters.push(block));
-            }
+            Loot::Resource { kind, .. } => self.props.push(Placed {
+                seed: (pickup.id.0 as f32 * 0.37).fract(),
+                ..pose.prop(Prop::of_resource(kind))
+            }),
             Loot::ShipPart(part) => {
                 // Floats and shines, so that nobody walks past it.
                 let turning = pose.joint(
                     Vec3::Y * (1.0 + 0.12 * (time * 1.571).sin()),
                     Quat::from_rotation_y(time * 1.047),
                 );
-                let casters = &mut self.casters;
-                ship::part_blocks(part, &turning, &mut |block: Block| {
-                    casters.push(block.glowing(0.35));
+                self.props.push(Placed {
+                    glow: 0.35,
+                    ..turning.prop(Prop::of_part(part))
                 });
                 let beam = pose.block(Vec3::Y * 9.0, v(0.035, 16.0, 0.035), GOLD);
                 self.marks.push(beam.glowing(1.5));
@@ -509,18 +541,17 @@ impl Shapes {
             Ok(()) => v(0.10, 0.85, 0.25),
             Err(_) => v(0.95, 0.10, 0.06),
         };
-        let clear = &mut self.clear;
         let at = on_ground(ghost.cell, map);
-        let mut add = |block: Block| {
-            clear.push(Block {
-                color: tint,
-                alpha: 0.55,
-                glow: 0.35,
-                ..block.of(Material::Plain)
-            });
+        let pose = Pose {
+            origin: at,
+            turn: buildings::turn_of(ghost.rotation),
         };
-        let ready = Condition::Ready;
-        buildings::building_blocks(ghost.kind, ready, ghost.rotation, at, &mut add);
+        self.clear_props.push(Placed {
+            color: tint,
+            alpha: 0.55,
+            glow: 0.35,
+            ..pose.prop(Prop::of_building(ghost.kind, Condition::Ready))
+        });
         // The cell itself, following the ground at its corners.
         let half = config::BUILDING_CELL / 2.0;
         for (x, z, size) in [
@@ -531,7 +562,11 @@ impl Shapes {
         ] {
             let ground = map.height_at(at.x + x, at.z + z);
             let edge = Pose::new(Vec3::new(at.x + x, ground + 0.06, at.z + z), Vec2::NEG_Y);
-            add(edge.block(Vec3::ZERO, size, tint));
+            self.clear.push(Block {
+                alpha: 0.55,
+                glow: 0.35,
+                ..edge.block(Vec3::ZERO, size, tint)
+            });
         }
     }
 }
@@ -539,207 +574,6 @@ impl Shapes {
 fn on_ground(cell: GridCell, map: &Heightmap) -> Vec3 {
     let centre = cell.centre();
     Vec3::new(centre.x, map.height_at(centre.x, centre.y), centre.y)
-}
-
-fn resource_blocks(kind: ResourceKind, pose: &Pose, add: &mut dyn FnMut(Block)) {
-    match kind {
-        ResourceKind::Wood => {
-            for (x, y, z, length, shade) in [
-                (-0.12, 0.09, 0.0, 1.1, 1.0),
-                (0.12, 0.09, 0.06, 1.0, 0.8),
-                (0.0, 0.26, -0.03, 0.9, 1.15),
-            ] {
-                let half = length / 2.0;
-                let (from, to) = (v(x, y, z - half), v(x * 1.2, y, z + half));
-                add(pose.bar(from, to, 0.17, WOOD * shade).wood());
-                add(pose.bar(to, to + Vec3::Z * 0.01, 0.15, PALE_WOOD).wood());
-            }
-        }
-        ResourceKind::Stone => {
-            let rock = |at: Vec3, size: Vec3, shade: f32| {
-                let block = pose.block(at, size, STONE * shade);
-                block.shaped(Shape::Rock).stone()
-            };
-            add(rock(v(0.0, 0.14, 0.0), v(0.52, 0.38, 0.44), 1.0));
-            add(rock(v(0.32, 0.08, 0.16), v(0.28, 0.22, 0.26), 0.85));
-            add(rock(v(-0.22, 0.07, 0.24), v(0.22, 0.18, 0.20), 1.1));
-        }
-        ResourceKind::Fiber => {
-            for i in 0..11 {
-                let turn = i as f32 * 2.4;
-                let height = 0.55 + 0.35 * (i as f32 * 1.7).sin().abs();
-                let out = v(turn.cos(), 0.0, turn.sin());
-                let tip = out * (0.12 + 0.02 * i as f32) + Vec3::Y * height;
-                add(pose.bar(out * 0.05, tip, 0.028, FIBER));
-            }
-        }
-        ResourceKind::Scrap => {
-            let tilted = pose.joint(v(0.0, 0.10, 0.0), Quat::from_rotation_z(0.2));
-            add(tilted
-                .block(Vec3::ZERO, v(0.55, 0.05, 0.40), METAL)
-                .metal()
-                .worn(0.6));
-            let other = pose.joint(v(0.10, 0.18, 0.05), Quat::from_rotation_x(0.5));
-            add(other
-                .block(Vec3::ZERO, v(0.30, 0.04, 0.45), RUST * 1.3)
-                .metal()
-                .worn(1.0));
-            let (from, to) = (v(-0.35, 0.05, -0.2), v(0.15, 0.32, 0.1));
-            add(pose.bar(from, to, 0.07, METAL).metal().worn(0.5));
-        }
-        ResourceKind::Rope => {
-            // A coil.
-            for ring in 0..3 {
-                let radius = 0.20 - 0.015 * ring as f32;
-                let point = |i: i32| {
-                    let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                    v(cos * radius, 0.05 + 0.055 * ring as f32, sin * radius)
-                };
-                for i in 0..8 {
-                    add(pose.bar(point(i), point(i + 1), 0.06, ROPE).rope());
-                }
-            }
-            add(pose
-                .bar(v(0.2, 0.04, 0.0), v(0.42, 0.03, 0.22), 0.05, ROPE)
-                .rope());
-        }
-        ResourceKind::Canvas => {
-            for (y, wide) in [(0.05, 0.60), (0.12, 0.55), (0.19, 0.50)] {
-                add(pose
-                    .block(v(0.0, y, 0.0), v(wide, 0.065, wide * 0.75), CLOTH)
-                    .cloth());
-            }
-            add(pose
-                .block(v(0.0, 0.13, 0.0), v(0.05, 0.24, 0.47), ROPE)
-                .rope());
-        }
-        ResourceKind::Resin => {
-            let lump = |at: Vec3, size: f32| {
-                let block = pose.block(at, v(size, size * 0.8, size), RESIN);
-                block.shaped(Shape::Ball).glowing(0.12)
-            };
-            add(lump(v(0.0, 0.12, 0.0), 0.30));
-            add(lump(v(0.18, 0.07, 0.08), 0.18));
-            add(lump(v(-0.13, 0.06, 0.13), 0.15));
-        }
-        ResourceKind::Herb => {
-            for i in 0..9 {
-                let turn = i as f32 * 2.4;
-                let out = v(turn.cos(), 0.0, turn.sin());
-                let tip = out * (0.10 + 0.02 * i as f32) + Vec3::Y * (0.18 + 0.03 * i as f32);
-                add(pose.bar(out * 0.02, tip, 0.014, FIBER * 0.6));
-                let leaf = pose.block(tip, v(0.11, 0.03, 0.11), v(0.16, 0.34, 0.16));
-                add(leaf.shaped(Shape::Ball));
-            }
-        }
-        ResourceKind::IronOre | ResourceKind::Coal => {
-            let (color, lumps) = match kind {
-                ResourceKind::Coal => (v(0.022, 0.022, 0.026), v(0.10, 0.10, 0.11)),
-                _ => (STONE * 0.8, RUST * 1.4),
-            };
-            for (at, size) in [
-                (v(0.0, 0.10, 0.0), 0.30),
-                (v(0.20, 0.07, 0.10), 0.20),
-                (v(-0.14, 0.06, 0.15), 0.17),
-            ] {
-                let turn = Quat::from_rotation_y(size * 40.0);
-                let part = pose.joint(at, turn);
-                let block = part.block(Vec3::ZERO, v(size, size * 0.75, size * 0.85), color);
-                add(block.shaped(Shape::Rock).stone());
-                for side in [-1.0, 1.0] {
-                    let spot = v(side * size * 0.28, size * 0.22, side * size * 0.16);
-                    let block = part.block(spot, Vec3::splat(size * 0.42), lumps);
-                    add(block.shaped(Shape::Rock).metal().worn(0.4));
-                }
-            }
-        }
-        ResourceKind::Coconut => {
-            let husk = v(0.16, 0.095, 0.045);
-            for (x, z) in [(0.0, 0.0), (0.24, 0.10)] {
-                add(pose
-                    .block(v(x, 0.12, z), v(0.24, 0.26, 0.24), husk)
-                    .shaped(Shape::Ball)
-                    .hide());
-            }
-        }
-        ResourceKind::Meat => {
-            // A haunch with its bone.
-            let (from, to) = (v(-0.10, 0.10, 0.0), v(0.30, 0.09, 0.0));
-            add(pose.bar(from, to, 0.05, BONE).stone());
-            for (x, size, shade) in [(-0.12, 0.28, 1.0), (0.02, 0.21, 0.85)] {
-                let meat = pose.block(
-                    v(x, 0.12, 0.0),
-                    v(size * 1.2, size * 0.8, size),
-                    v(0.42, 0.075, 0.055) * shade,
-                );
-                add(meat.shaped(Shape::Ball).hide());
-            }
-            let fat = pose.block(
-                v(-0.14, 0.19, 0.0),
-                v(0.24, 0.09, 0.20),
-                v(0.62, 0.42, 0.33),
-            );
-            add(fat.shaped(Shape::Ball));
-        }
-        ResourceKind::Bone => {
-            for (from, to) in [
-                (v(-0.3, 0.06, -0.1), v(0.3, 0.06, 0.15)),
-                (v(-0.15, 0.13, 0.25), v(0.18, 0.13, -0.25)),
-            ] {
-                add(pose.bar(from, to, 0.07, BONE).stone());
-                for end in [from, to] {
-                    let knob = pose.block(end, Vec3::splat(0.13), BONE);
-                    add(knob.shaped(Shape::Ball).stone());
-                }
-            }
-        }
-        ResourceKind::VenomGland | ResourceKind::PhosphorGland => {
-            let (color, glow) = match kind {
-                ResourceKind::VenomGland => (VENOM, 0.4),
-                _ => (PHOSPHOR, 1.6),
-            };
-            for (at, size) in [(v(0.0, 0.12, 0.0), 0.26), (v(0.13, 0.08, 0.1), 0.15)] {
-                let sac = pose.block(at, Vec3::splat(size), color);
-                add(sac.shaped(Shape::Ball).glowing(glow));
-            }
-            let (from, to) = (v(0.0, 0.22, 0.0), v(-0.08, 0.36, 0.05));
-            add(pose.bar(from, to, 0.05, v(0.25, 0.05, 0.07)).hide());
-        }
-        ResourceKind::Plank => {
-            for (y, turn) in [(0.04, 0.0), (0.10, 0.12), (0.16, -0.08)] {
-                let board = pose.joint(Vec3::Y * y, Quat::from_rotation_y(turn));
-                add(board.block(Vec3::ZERO, v(0.2, 0.05, 1.2), PALE_WOOD).wood());
-            }
-        }
-        ResourceKind::Iron => {
-            for (x, y) in [(-0.13, 0.06), (0.13, 0.06), (0.0, 0.17)] {
-                add(pose
-                    .block(v(x, y, 0.0), v(0.2, 0.10, 0.44), METAL * 1.2)
-                    .metal());
-            }
-        }
-        ResourceKind::Nails => {
-            for i in 0..7 {
-                let turn = i as f32 * 2.4;
-                let way = v(turn.cos(), 0.0, turn.sin());
-                let from = way * 0.06 + Vec3::Y * (0.02 + 0.01 * i as f32);
-                add(pose
-                    .bar(from, from + way * 0.16, 0.022, METAL * 1.3)
-                    .metal());
-            }
-        }
-        ResourceKind::Pulley => {
-            let wheel = pose.joint(
-                Vec3::Y * 0.2,
-                Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-            );
-            let disc = |size: Vec3, color: Vec3| {
-                wheel.block(Vec3::ZERO, size, color).shaped(Shape::Cylinder)
-            };
-            add(disc(v(0.36, 0.10, 0.36), WOOD).wood());
-            add(disc(v(0.10, 0.18, 0.10), METAL).metal());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -774,6 +608,11 @@ mod tests {
         for scene in Scene::ALL {
             let shapes = shapes(&arranged(scene));
             assert!(shapes.len() < CAPACITY / 2, "{scene:?}: {}", shapes.len());
+            assert!(shapes.props.len() < props::CAPACITY / 2, "{scene:?}");
+            let props = shapes.props.iter().chain(&shapes.prop_marks);
+            for prop in props.chain(&shapes.clear_props) {
+                assert!(prop.at.is_finite() && (prop.turn.length() - 1.0).abs() < 1e-3);
+            }
             for block in shapes
                 .casters
                 .iter()
@@ -858,6 +697,7 @@ mod tests {
         });
         let shapes = shapes(&session);
         assert_eq!(shapes.len(), CAPACITY);
+        assert!((3600..props::CAPACITY).contains(&shapes.props.len()));
         assert_eq!(shapes.lamps.len(), LAMPS);
         let distance = |lamp: &Lamp| lamp.at.distance(session.state().player.position);
         assert!(shapes.lamps.iter().all(|lamp| distance(lamp) < 6.0));
@@ -876,35 +716,6 @@ mod tests {
             }
         }
         const { assert!((Material::Halo as u8 as f32) < KINDS - 1.0) }
-    }
-
-    #[test]
-    fn every_building_and_resource_has_a_model_of_reasonable_size() {
-        let check = |name: String, blocks: &[Block], limit: usize| {
-            assert!(
-                (1..=limit).contains(&blocks.len()),
-                "{name}: {}",
-                blocks.len()
-            );
-            for block in blocks {
-                assert!(block.center.abs().max_element() < 2.6, "{name}");
-                assert!((block.rotation.length() - 1.0).abs() < 1e-3, "{name}");
-            }
-        };
-        for kind in BuildingKind::ALL {
-            for condition in [Condition::Ready, Condition::Spent] {
-                let mut blocks = Vec::new();
-                let add = &mut |block| blocks.push(block);
-                buildings::building_blocks(kind, condition, 0, Vec3::ZERO, add);
-                check(format!("{kind:?}"), &blocks, 60);
-            }
-        }
-        for kind in ResourceKind::ALL {
-            let mut blocks = Vec::new();
-            let pose = Pose::new(Vec3::ZERO, Vec2::NEG_Y);
-            resource_blocks(kind, &pose, &mut |block| blocks.push(block));
-            check(format!("{kind:?}"), &blocks, 30);
-        }
     }
 
     #[test]

@@ -3,11 +3,16 @@
 mod crafting;
 mod hud;
 mod icons;
+mod marks;
 mod menus;
 mod options;
+mod pen;
+mod pictures;
 mod skin;
 mod story;
 mod text;
+
+use std::sync::LazyLock;
 
 use egui::{Color32, FontFamily, FontId, RichText, TextStyle};
 use winit::{event::WindowEvent, window::Window};
@@ -24,18 +29,18 @@ use crate::{
     world::Sites,
 };
 pub use hud::Feed;
-pub use text::Lang;
 
 /// The layout is made for a window this many points high and scaled to others.
 const DESIGN_HEIGHT: f32 = 1080.0;
 
-const ACCENT: Color32 = Color32::from_rgb(240, 170, 60);
-const GOOD: Color32 = Color32::from_rgb(110, 200, 110);
-const BAD: Color32 = Color32::from_rgb(235, 90, 70);
-const TEXT: Color32 = Color32::from_rgb(232, 230, 222);
-const FAINT: Color32 = Color32::from_rgb(190, 194, 196);
-const PANEL: Color32 = Color32::from_rgb(44, 38, 33);
-const BRASS: Color32 = Color32::from_rgb(176, 128, 70);
+/// Gold, for what is chosen or wanted.
+const ACCENT: Color32 = Color32::from_rgb(236, 190, 98);
+const GOOD: Color32 = Color32::from_rgb(112, 200, 124);
+const BAD: Color32 = Color32::from_rgb(238, 82, 72);
+const TEXT: Color32 = Color32::from_rgb(230, 233, 234);
+const FAINT: Color32 = Color32::from_rgb(158, 172, 184);
+/// Thin lines, and boards that stand for nothing special.
+const EDGE: Color32 = Color32::from_rgb(78, 96, 114);
 
 /// What the player asked for in a menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,15 +114,14 @@ pub struct Ui {
     context: egui::Context,
     /// `None` in captures, which have no input.
     input: Option<egui_winit::State>,
-    lang: Lang,
 }
 
 impl Ui {
     /// For a window, or for captures without one.
     pub fn new(window: Option<&Window>, max_texture_side: usize) -> Self {
         let context = egui::Context::default();
-        let lang = text::install_fonts(&context);
         style(&context);
+        text::install_fonts(&context);
         skin::install(&context);
         let input = window.map(|window| {
             egui_winit::State::new(
@@ -129,11 +133,7 @@ impl Ui {
                 Some(max_texture_side),
             )
         });
-        Self {
-            context,
-            input,
-            lang,
-        }
+        Self { context, input }
     }
 
     /// Passes on an event. Returns whether the UI used it.
@@ -150,8 +150,7 @@ impl Ui {
         let height = size.height as f32 / window.scale_factor() as f32;
         self.context.set_zoom_factor(zoom(height));
         let raw = input.take_egui_input(window);
-        let lang = self.lang;
-        let mut output = self.context.run_ui(raw, |ui| show(ui, lang, &mut model));
+        let mut output = self.context.run_ui(raw, |ui| show(ui, &mut model));
         if cursor_captured {
             output.platform_output.cursor_icon = egui::CursorIcon::None;
         }
@@ -178,8 +177,7 @@ impl Ui {
                 time: Some(f64::from(i)),
                 ..Default::default()
             };
-            let lang = self.lang;
-            let output = self.context.run_ui(raw, |ui| show(ui, lang, &mut model));
+            let output = self.context.run_ui(raw, |ui| show(ui, &mut model));
             frame.textures.append(output.textures_delta);
             frame.pixels_per_point = output.pixels_per_point;
             frame.shapes = self
@@ -201,30 +199,30 @@ fn zoom(height: f32) -> f32 {
     same_look.max(fits.min(READABLE)).clamp(0.3, 4.0)
 }
 
-fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
+fn show(ui: &mut egui::Ui, model: &mut Model) {
     if let Some(game) = &model.game {
         match model.screen {
             Screen::Playing => {
-                hud::show(ui, lang, game);
+                hud::show(ui, game);
                 if !model.problems.is_empty() {
                     egui::Area::new(egui::Id::unique("problems"))
                         .anchor(egui::Align2::LEFT_CENTER, egui::vec2(24.0, 0.0))
                         .interactable(false)
                         .show(ui.ctx(), |ui| {
                             ui.set_max_width(420.0);
-                            problem_list(ui, lang, model.problems);
+                            problem_list(ui, model.problems);
                         });
                 }
                 if let Some(note) = game.session.reading() {
-                    story::page(ui, lang, game.session.state(), note, model.commands);
+                    story::page(ui, game.session.state(), note, model.commands);
                 } else if let Some(station) = game.session.crafting() {
                     let chosen = game.session.chosen();
                     let state = game.session.state();
-                    crafting::show(ui, lang, state, station, chosen, model.commands);
+                    crafting::show(ui, state, station, chosen, model.commands);
                 }
             }
             // The game stays visible behind these.
-            Screen::Paused | Screen::Settings(Origin::Paused) => hud::show(ui, lang, game),
+            Screen::Paused | Screen::Settings(Origin::Paused) => hud::show(ui, game),
             Screen::MainMenu
             | Screen::NewGame
             | Screen::Settings(Origin::MainMenu)
@@ -235,22 +233,22 @@ fn show(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
         }
     }
     match model.screen {
-        Screen::MainMenu => menus::main(ui, lang, model),
-        Screen::NewGame => menus::new_game(ui, lang, model),
-        Screen::Settings(_) => options::show(ui, lang, model),
-        Screen::Loading(_) => menus::loading(ui, lang),
-        Screen::Intro => menus::intro(ui, lang, model),
+        Screen::MainMenu => menus::main(ui, model),
+        Screen::NewGame => menus::new_game(ui, model),
+        Screen::Settings(_) => options::show(ui, model),
+        Screen::Loading(_) => menus::loading(ui),
+        Screen::Intro => menus::intro(ui, model),
         Screen::Playing => {}
-        Screen::Paused => menus::paused(ui, lang, model),
-        Screen::Dead => menus::dead(ui, lang, model),
-        Screen::Escaped => menus::escaped(ui, lang, model),
+        Screen::Paused => menus::paused(ui, model),
+        Screen::Dead => menus::dead(ui, model),
+        Screen::Escaped => menus::escaped(ui, model),
     }
     if model.settings.show_fps
         && let Some(times) = model.frame_times
     {
         let text = format!("{:.0} FPS  {:.1} ms", times.fps, times.p95_ms);
         ui.painter().text(
-            ui.max_rect().right_bottom() - egui::vec2(12.0, 8.0),
+            ui.max_rect().right_bottom() - egui::vec2(12.0, 3.0),
             egui::Align2::RIGHT_BOTTOM,
             text,
             FontId::proportional(16.0),
@@ -278,7 +276,23 @@ fn style(context: &egui::Context) {
         style.spacing.icon_width = 24.0;
         style.spacing.icon_width_inner = 15.0;
         style.visuals.override_text_color = Some(TEXT);
-        style.visuals.selection.bg_fill = Color32::from_rgb(150, 92, 20);
+        style.visuals.selection.bg_fill = Color32::from_rgb(112, 86, 34);
+        // Sliders, fields to write in and hints, in the colors of the pictures.
+        style.visuals.slider_trailing_fill = true;
+        style.visuals.extreme_bg_color = Color32::from_rgb(12, 18, 26);
+        style.visuals.window_fill = Color32::from_rgb(18, 26, 36);
+        style.visuals.window_stroke = egui::Stroke::new(1.0, EDGE);
+        let widgets = &mut style.visuals.widgets;
+        for (widget, fill, edge) in [
+            (&mut widgets.inactive, Color32::from_rgb(38, 50, 63), EDGE),
+            (&mut widgets.hovered, Color32::from_rgb(70, 66, 54), ACCENT),
+            (&mut widgets.active, Color32::from_rgb(96, 82, 48), ACCENT),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.bg_stroke = egui::Stroke::new(1.0, edge);
+            widget.corner_radius = egui::CornerRadius::same(3);
+        }
         style.interaction.selectable_labels = false;
     });
 }
@@ -297,23 +311,24 @@ fn centered(ui: &mut egui::Ui, name: &str, width: f32, contents: impl FnOnce(&mu
         });
 }
 
-/// A leather board as large as its contents.
+/// A board as large as its contents.
 fn panel(ui: &mut egui::Ui, margin: f32, contents: impl FnOnce(&mut egui::Ui)) {
     // Its size is known only afterwards, but it belongs behind them.
     let behind = ui.painter().add(egui::Shape::Noop);
     let frame = egui::Frame::new().inner_margin(margin).show(ui, contents);
-    let rect = frame.response.rect;
-    let painter = ui.painter();
-    let board = [
-        egui::Shape::rect_filled(rect.expand(6.0), 12.0, Color32::from_black_alpha(90)),
-        skin::shape(ui.ctx(), rect, 8.0, skin::Skin::Brass, BRASS),
-        skin::shape(ui.ctx(), rect.shrink(3.0), 6.0, skin::Skin::Leather, PANEL),
-    ];
-    painter.set(behind, egui::Shape::Vec(board.into()));
+    let board = skin::slate(ui.ctx(), frame.response.rect, EDGE);
+    ui.painter().set(behind, board);
+}
+
+/// The narrow bold letters of headings, buttons and key caps.
+fn heading_font(size: f32) -> FontId {
+    static FAMILY: LazyLock<FontFamily> = LazyLock::new(|| FontFamily::Name("heading".into()));
+    FontId::new(size, FAMILY.clone())
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).heading().color(ACCENT));
+    let text = RichText::new(text.to_uppercase()).font(heading_font(34.0));
+    ui.label(text.color(ACCENT));
     ui.add_space(6.0);
 }
 
@@ -323,7 +338,7 @@ fn wide_button(ui: &mut egui::Ui, text: &str) -> bool {
 }
 
 /// Tells about problems, readable in front of anything.
-fn problem_list(ui: &mut egui::Ui, lang: Lang, problems: &[Problem]) {
+fn problem_list(ui: &mut egui::Ui, problems: &[Problem]) {
     for problem in problems {
         egui::Frame::new()
             .fill(Color32::from_black_alpha(170))
@@ -331,7 +346,7 @@ fn problem_list(ui: &mut egui::Ui, lang: Lang, problems: &[Problem]) {
             .inner_margin(10.0)
             .show(ui, |ui| {
                 let color = Color32::from_rgb(255, 150, 130);
-                ui.label(RichText::new(lang.problem(problem)).small().color(color));
+                ui.label(RichText::new(text::problem(problem)).small().color(color));
             });
     }
 }

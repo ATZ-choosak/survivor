@@ -122,9 +122,10 @@ impl Shapes {
                 }
             }
         }
+        let props = &mut self.props;
         let mut at_part = |part: ShipPart, at: Vec3| {
             let place = pose.joint(at, Quat::IDENTITY);
-            part_blocks(part, &place, &mut |block| casters.push(block));
+            props.push(place.prop(Prop::of_part(part)));
         };
         if has(ShipPart::Rudder) {
             at_part(ShipPart::Rudder, v(0.0, 2.35, 2.5));
@@ -294,58 +295,6 @@ fn litter(ground: &Pose, floor: &dyn Fn(f32, f32) -> f32, casters: &mut Vec<Bloc
             .block(Vec3::X * 0.42, v(0.08, 0.08, 0.24), METAL)
             .metal(),
     );
-}
-
-/// A part of the ship around its middle.
-pub(super) fn part_blocks(part: ShipPart, pose: &Pose, add: &mut dyn FnMut(Block)) {
-    match part {
-        ShipPart::Rudder => {
-            // The wheel.
-            let point = |angle: f32, radius: f32| {
-                let (sin, cos) = angle.sin_cos();
-                v(cos * radius, sin * radius, 0.0)
-            };
-            for i in 0..12 {
-                let angle = |i: i32| i as f32 * std::f32::consts::TAU / 12.0;
-                let (from, to) = (point(angle(i), 0.38), point(angle(i + 1), 0.38));
-                add(pose.bar(from, to, 0.075, WOOD).wood());
-            }
-            for i in 0..4 {
-                let end = point(i as f32 * std::f32::consts::FRAC_PI_4, 0.56);
-                add(pose.bar(-end, end, 0.045, WOOD * 1.3).wood());
-            }
-            add(pose
-                .block(Vec3::ZERO, v(0.16, 0.16, 0.14), GOLD * 0.7)
-                .shaped(Shape::Ball)
-                .metal());
-            add(pose
-                .bar(v(0.0, -0.75, 0.10), v(0.0, -0.05, 0.10), 0.13, DARK_WOOD)
-                .wood());
-        }
-        ShipPart::Sail => {
-            let (from, to) = (v(-0.6, 0.0, 0.0), v(0.6, 0.0, 0.0));
-            add(pose.bar(from, to, 0.34, CLOTH).cloth());
-            for x in [-0.35, 0.0, 0.35] {
-                add(pose
-                    .bar(v(x - 0.03, 0.0, 0.0), v(x + 0.03, 0.0, 0.0), 0.37, ROPE)
-                    .rope());
-            }
-        }
-        ShipPart::Engine => {
-            add(pose
-                .block(Vec3::ZERO, v(0.55, 0.48, 0.85), METAL * 0.75)
-                .metal()
-                .worn(0.4));
-            for z in [-0.26, 0.0, 0.26] {
-                let (from, to) = (v(0.0, 0.2, z), v(0.0, 0.42, z));
-                add(pose.bar(from, to, 0.2, METAL * 0.55).metal().worn(0.3));
-            }
-            let (from, to) = (v(0.33, 0.1, 0.3), v(0.33, 0.85, 0.3));
-            add(pose.bar(from, to, 0.12, RUST).metal().worn(0.9));
-            let (from, to) = (v(0.0, -0.05, -0.55), v(0.0, -0.05, -0.42));
-            add(pose.bar(from, to, 0.42, METAL * 0.5).metal());
-        }
-    }
 }
 
 impl Shapes {

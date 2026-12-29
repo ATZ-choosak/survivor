@@ -697,9 +697,8 @@ impl Shapes {
         let world = Pose::new(at, Vec2::NEG_Y);
         let lying = (state.pickups.iter()).any(|p| p.loot == Loot::ShipPart(part));
         let casters = &mut self.casters;
-        let show = |casters: &mut Vec<Block>, pose: Pose| {
-            ship::part_blocks(part, &pose, &mut |block| casters.push(block));
-        };
+        let props = &mut self.props;
+        let mut show = |pose: Pose| props.push(pose.prop(Prop::of_part(part)));
         match puzzle {
             Puzzle::Dials { .. } | Puzzle::Hoist | Puzzle::Hoisting { .. } => {
                 let up = match puzzle {
@@ -708,10 +707,7 @@ impl Shapes {
                     }
                     _ => 0.0,
                 };
-                show(
-                    casters,
-                    world.joint(Vec3::Y * 0.6, Quat::from_rotation_z(0.4)),
-                );
+                show(world.joint(Vec3::Y * 0.6, Quat::from_rotation_z(0.4)));
                 // Wreckage lies on it, until the hoist has lifted it.
                 let load = world.joint(
                     Vec3::Y * (up * 1.5),
@@ -730,10 +726,7 @@ impl Shapes {
             }
             Puzzle::Valves { .. } | Puzzle::Draining { .. } => {
                 // It lies on the floor of the flooded chamber.
-                show(
-                    casters,
-                    world.joint(Vec3::Y * 0.3, Quat::from_rotation_y(0.7)),
-                );
+                show(world.joint(Vec3::Y * 0.3, Quat::from_rotation_y(0.7)));
                 let mast = world.bar(v(-2.2, 0.2, -0.6), v(1.9, 0.5, 0.9), 0.24, WOOD);
                 casters.push(mast.wood());
             }
@@ -745,7 +738,7 @@ impl Shapes {
                     let base = world.block(Vec3::Y * 0.2, v(1.5, 0.45, 1.5), BRICK);
                     casters.push(base.stone().worn(0.3));
                     if !lying && matches!(puzzle, Puzzle::Switches { .. }) {
-                        show(casters, world.joint(Vec3::Y * 0.7, Quat::IDENTITY));
+                        show(world.joint(Vec3::Y * 0.7, Quat::IDENTITY));
                     }
                 }
             }

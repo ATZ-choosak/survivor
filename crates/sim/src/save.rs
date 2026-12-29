@@ -217,6 +217,7 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         .chain(state.landmarks.iter().map(|l| l.position))
         .chain(state.animals.iter().map(|a| a.position))
         .chain(state.flares.iter().flat_map(|f| [f.position, f.velocity]))
+        .chain(state.markers.iter().map(|m| m.position))
         .chain(state.rocks.iter().map(|r| r.at))
         .chain(state.phantom.iter().map(|p| p.position))
         .chain(state.bosses.iter().flat_map(|b| [b.position, b.home]));
@@ -227,6 +228,14 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         (
             day_night.elapsed_ticks < day_night.phase.duration_ticks(),
             "time of day",
+        ),
+        (
+            state.markers.len() <= config::MARKER_MAX
+                && (state.markers.iter().enumerate()).all(|(i, marker)| {
+                    let others = &state.markers[..i];
+                    marker.number > 0 && others.iter().all(|m| m.number != marker.number)
+                }),
+            "marker",
         ),
         (state.next_id <= MAX_COUNT, "next id"),
         (ids().all(|id| id.0 < state.next_id), "id"),

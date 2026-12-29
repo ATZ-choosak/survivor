@@ -303,32 +303,11 @@ def rope():
 ALL = [sand, grass, soil, rock, plank, bark, metal, cloth, masonry, hide, chipped, rope]
 
 
-
-def ui_tiles():
-    """Lit pictures of paper, wood, leather and brass for boards and buttons, in shades of grey."""
-    fibre = np.abs(noise(60, 9, 141)) + np.abs(noise(9, 60, 142))
-    blotch = fbm(3, 3, 143, 5)
-    paper = finish(0.004 * fbm(5, 5, 144, 6) + 0.0006 * fibre, 0.5 + 0.05 * blotch + 0.02 * fibre, np.ones_like(U), 1.0)
-    brushed = noise(3, 220, 145)
-    brass = finish(0.0008 * brushed + 0.002 * fbm(8, 8, 146), 0.5 + 0.05 * brushed + 0.05 * fbm(4, 4, 147), np.ones_like(U), 1.0)
-    tiles = []
-    for made, contrast in ((paper, 0.5), (plank(), 0.8), (hide(), 0.28), (brass, 0.6)):
-        normal = made["normal"] * 2 - 1
-        # Light from the upper left.
-        light = np.clip(normal @ np.array([-0.45, 0.55, 0.70]), 0, None) / 0.70
-        shade = made["color"].mean(-1) * light
-        shade = 0.8 * (1 + (shade / shade.mean() - 1) * contrast)
-        small = shade.reshape(SIZE // 2, 2, SIZE // 2, 2).mean((1, 3))
-        tiles.append((np.clip(small, 0, 1) * 255).astype(np.uint8)[::-1])
-    return np.stack(tiles)
-
-
 if __name__ == "__main__":
     import bpy
 
     layers = [make() for make in ALL]
     kit.write_textures(OUT, layers)
-    ui_tiles().tofile(os.path.join(os.path.dirname(OUT), "ui.grey"))
     print(f"  materials.tex: {os.path.getsize(OUT) / 1e6:.1f} MB")
     rows = [np.concatenate([l[key] if key != "color" else l[key] ** 0.45 for l in layers[i : i + 6]], 1) for i in (0, 6) for key in ("color", "normal")]
     whole = np.concatenate(rows, 0)[::-2, ::2]

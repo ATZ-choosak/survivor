@@ -98,7 +98,10 @@ impl Shapes {
                     let Pose { origin, turn } = right;
                     self.figures.rigid(model, origin, turn, wear);
                 }
-                None => tool_blocks(tool, wear, &right, &mut |block| self.marks.push(block)),
+                None => self.prop_marks.extend(tool_prop(tool).map(|prop| Placed {
+                    wear,
+                    ..right.prop(prop)
+                })),
             }
         }
 
@@ -107,9 +110,8 @@ impl Shapes {
             let place = v(-0.36, -0.30, -0.70) + sway * v(-1.0, 1.0, 1.0);
             let left = view.joint(place, turn);
             self.hand(&left, Model::LeftHand);
-            tool_blocks(light, 0.0, &left, &mut |block| {
-                self.marks.push(block);
-            });
+            self.prop_marks
+                .extend(tool_prop(light).map(|prop| left.prop(prop)));
             let color = match light {
                 ToolKind::PhosphorTorch => COLD_LIGHT,
                 _ => FIRE_LIGHT,
@@ -131,57 +133,14 @@ impl Shapes {
     }
 }
 
-/// A tool without a model of its own. Its handle runs along +Y, gripped at the origin, and it
-/// looks along -Z.
-pub(super) fn tool_blocks(tool: ToolKind, wear: f32, pose: &Pose, add: &mut dyn FnMut(Block)) {
-    let handle = |from: f32, to: f32, thick: f32| {
-        pose.bar(Vec3::Y * from, Vec3::Y * to, thick, WOOD * 1.1)
-            .wood()
-            .worn(wear * 0.4)
-    };
-    let wrap = |y: f32, wide: f32| {
-        pose.block(Vec3::Y * y, v(wide, 0.016, wide), ROPE)
-            .shaped(Shape::Cylinder)
-            .rope()
-    };
+/// Tools that are a [`Prop`]. Their handle runs along +Y, gripped at the origin, and they look
+/// along -Z.
+fn tool_prop(tool: ToolKind) -> Option<Prop> {
     match tool {
-        // Made in Blender; see [`Shapes::tool`].
-        ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer | ToolKind::Spear => {}
-        ToolKind::Crossbow => {
-            let stock = |y: f32, z: f32, size: Vec3| pose.block(v(0.0, y, z), size, WOOD).wood();
-            add(stock(0.055, -0.14, v(0.045, 0.045, 0.62)));
-            add(stock(0.02, 0.17, v(0.045, 0.10, 0.14)));
-            add(pose
-                .bar(v(0.0, -0.09, 0.02), v(0.0, 0.04, 0.0), 0.036, WOOD)
-                .wood());
-            for side in [-1.0, 1.0] {
-                let middle = v(side * 0.15, 0.06, -0.41);
-                let tip = v(side * 0.26, 0.06, -0.33);
-                let limb =
-                    |from: Vec3, to: Vec3, thick: f32| pose.bar(from, to, thick, METAL).metal();
-                add(limb(v(0.0, 0.06, -0.43), middle, 0.030).worn(wear));
-                add(limb(middle, tip, 0.022).worn(wear));
-                add(pose.bar(tip, v(0.0, 0.085, -0.12), 0.006, CLOTH));
-            }
-            add(pose
-                .bar(v(0.0, 0.088, -0.12), v(0.0, 0.088, -0.45), 0.012, PALE_WOOD)
-                .wood());
-            let (from, to) = (v(0.0, 0.088, -0.45), v(0.0, 0.088, -0.50));
-            add(pose.bar(from, to, 0.022, METAL).shaped(Shape::Cone).metal());
-        }
-        ToolKind::Torch | ToolKind::PhosphorTorch => {
-            add(handle(-0.22, 0.24, 0.042));
-            let rag = pose.block(Vec3::Y * 0.28, v(0.080, 0.15, 0.080), CLOTH * 0.22);
-            add(rag.shaped(Shape::Taper).cloth().worn(0.9));
-            for i in 0..3 {
-                add(wrap(0.205 + 0.05 * i as f32, 0.075));
-            }
-            let (color, glow) = match tool {
-                ToolKind::PhosphorTorch => (PHOSPHOR, 1.5),
-                _ => (v(1.0, 0.25, 0.03), 2.0),
-            };
-            let ember = pose.block(Vec3::Y * 0.345, v(0.062, 0.045, 0.062), color);
-            add(ember.shaped(Shape::Ball).glowing(glow));
-        }
+        // These are figures; see [`Model::of_tool`].
+        ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer | ToolKind::Spear => None,
+        ToolKind::Crossbow => Some(Prop::Crossbow),
+        ToolKind::Torch => Some(Prop::Torch),
+        ToolKind::PhosphorTorch => Some(Prop::PhosphorTorch),
     }
 }

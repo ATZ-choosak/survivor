@@ -1,6 +1,8 @@
-"""Builds the creatures: `blender --background --python tools/blender/build.py -- [name ...]`.
+"""Sculpts the creatures anew: `blender --background --python tools/blender/build.py -- [name ...]`.
 
-Writes the models to crates/game/assets, and keeps editable .blend files and pictures in
+Only for starting over. The FBX and PNG files in art/ are what models are edited in, and cook.py
+brings them into the game. This writes to crates/game/assets, and unpack.py makes new files of
+that in art/, over whatever was changed there by hand. Keeps .blend files and pictures in
 target/blender.
 """
 
@@ -21,6 +23,7 @@ import hand
 import kit
 import motion
 import tools
+from cook import pack_mesh
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 OUT = os.path.join(ROOT, "crates", "game", "assets")
@@ -133,30 +136,6 @@ def rig(c, low, joints, w):
                     pb.location = rest[i].inverted() @ Vector(at[i] - sk.head[i])
                     pb.keyframe_insert("location", frame=frame * 2)
     return ob
-
-
-def pack_mesh(mesh, skin):
-    """Vertices and indices as the game reads them."""
-    at, n, t = (kit.game(mesh[k]) for k in ("at", "normal", "tangent"))
-    count = len(at)
-    assert count < 65536
-    vertex = np.zeros(count, np.dtype([
-        ("at", "<f4", 3), ("normal", "i1", 4), ("tangent", "i1", 4), ("uv", "<u2", 2), ("joints", "u1", 4), ("weights", "u1", 4),
-    ]))
-    vertex["at"] = at
-    vertex["normal"][:, :3] = np.round(n * 127)
-    vertex["tangent"][:, :3] = np.round(t * 127)
-    vertex["tangent"][:, 3] = np.where(mesh["sign"] < 0, -127, 127)
-    vertex["uv"] = np.round(np.clip(mesh["uv"], 0, 1) * 65535)
-    if skin is None:
-        vertex["weights"][:, 0] = 255
-    else:
-        joints, w = skin
-        whole = np.floor(w * 255).astype(int)
-        whole[:, 0] += 255 - whole.sum(1)
-        vertex["joints"], vertex["weights"] = joints, whole
-    index = mesh["index"].astype("<u2").tobytes()
-    return count, mesh["index"].size, vertex.tobytes() + index + b"\0" * (-len(index) % 4)
 
 
 def write_model(path, meshes, skeleton=None, clips=()):

@@ -476,13 +476,14 @@ def triangles(low):
     points = np.empty(len(mesh.vertices) * 3, F)
     mesh.vertices.foreach_get("co", points)
     points = points.reshape(-1, 3)
-    # Seams differ in UV; everything else about a corner follows from its vertex.
+    # Seams differ in UV, and hard edges in their normal.
     key = np.concatenate(
-        [index[:, None], np.round(uv * 8192), np.round(data["tangent"] * 4), data["bitangent_sign"]],
+        [index[:, None], np.round(uv * 8192), np.round(data["normal"] * 16), np.round(data["tangent"] * 4), data["bitangent_sign"]],
         1,
     ).astype(np.int64)
     _, first, new = np.unique(key, axis=0, return_index=True, return_inverse=True)
     return {
+        "vertex": index[first],
         "at": points[index[first]],
         "normal": data["normal"][first],
         "tangent": data["tangent"][first],

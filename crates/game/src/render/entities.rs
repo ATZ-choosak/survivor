@@ -13,7 +13,10 @@ const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4];
 const SHAPES: usize = Shape::ALL.len();
 
-pub const SHADER: &str = include_str!("shaders/entity.wgsl");
+pub const SHADER: &str = concat!(
+    include_str!("shaders/weathering.wgsl"),
+    include_str!("shaders/entity.wgsl")
+);
 pub const SHADOW_SHADER: &str = include_str!("shaders/entity_shadow.wgsl");
 
 pub struct Entities {
@@ -122,10 +125,11 @@ impl Entities {
     /// Puts the blocks of this frame into the buffer.
     pub fn upload(&mut self, queue: &wgpu::Queue, shapes: &Shapes) -> Counts {
         self.sorted.clear();
+        let mut add = |blocks: &[Block]| sort(blocks, Block::shape, CAPACITY, &mut self.sorted);
         let counts = Counts {
-            casters: sort(&shapes.casters, &mut self.sorted),
-            marks: sort(&shapes.marks, &mut self.sorted),
-            clear: sort(&shapes.clear, &mut self.sorted),
+            casters: add(&shapes.casters),
+            marks: add(&shapes.marks),
+            clear: add(&shapes.clear),
         };
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.sorted));
         counts
@@ -168,22 +172,30 @@ impl Entities {
     }
 }
 
-/// Appends `blocks` by shape, as far as they fit. Returns where each shape starts.
-fn sort(blocks: &[Block], sorted: &mut Vec<Block>) -> [u32; SHAPES + 1] {
+/// Appends `items` sorted by `kind`, as far as `capacity` allows. Returns where each kind starts,
+/// and the end of the last one: `STARTS` is one more than there are kinds.
+pub(super) fn sort<T: Copy, const STARTS: usize>(
+    items: &[T],
+    kind: impl Fn(&T) -> usize,
+    capacity: usize,
+    sorted: &mut Vec<T>,
+) -> [u32; STARTS] {
     let first = sorted.len();
     // `Shapes` never collects more, but too many must not become a crash.
-    let blocks = &blocks[..blocks.len().min(CAPACITY - first)];
-    let mut starts = [first as u32; SHAPES + 1];
-    for block in blocks {
-        for start in &mut starts[block.shape() + 1..] {
-            *start += 1;
-        }
+    let items = &items[..items.len().min(capacity - first)];
+    let mut starts = [0; STARTS];
+    starts[0] = first as u32;
+    for item in items {
+        starts[kind(item) + 1] += 1;
     }
-    sorted.extend_from_slice(blocks);
+    for i in 1..STARTS {
+        starts[i] += starts[i - 1];
+    }
+    sorted.extend_from_slice(items);
     let mut next = starts;
-    for block in blocks {
-        let slot = &mut next[block.shape()];
-        sorted[*slot as usize] = *block;
+    for item in items {
+        let slot = &mut next[kind(item)];
+        sorted[*slot as usize] = *item;
         *slot += 1;
     }
     starts
@@ -218,7 +230,7 @@ mod tests {
             block
         });
         let mut sorted = vec![shapes[0]];
-        let starts = sort(&shapes, &mut sorted);
+        let starts: [u32; SHAPES + 1] = sort(&shapes, Block::shape, CAPACITY, &mut sorted);
         assert_eq!((starts[0], starts[SHAPES], sorted.len()), (1, 7, 7));
         for shape in 0..SHAPES {
             for block in &sorted[starts[shape] as usize..starts[shape + 1] as usize] {
@@ -226,7 +238,7 @@ mod tests {
             }
         }
         let many = vec![shapes[0]; CAPACITY + 5];
-        sort(&many, &mut sorted);
+        let _: [u32; SHAPES + 1] = sort(&many, Block::shape, CAPACITY, &mut sorted);
         assert_eq!(sorted.len(), CAPACITY);
     }
 }

@@ -5,8 +5,8 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, Loot, Operation,
-    RunState, ShipWork, Station, ToolKind,
+    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, Loot, Marker,
+    Operation, RunState, ShipWork, Station, ToolKind,
     config::{self, BUILD_RANGE, BUILDING_CELL, Cost},
 };
 use worldgen::Heightmap;
@@ -82,6 +82,14 @@ fn ray_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     let enter = a.min(b).max_element().max(0.0);
     let leave = a.max(b).min_element();
     (enter <= leave).then_some(enter)
+}
+
+/// The nearest marker close enough to be pulled out.
+pub fn marker(state: &GameState) -> Option<&Marker> {
+    let away = |marker: &Marker| marker.position.distance(state.player.position);
+    (state.markers.iter())
+        .filter(|marker| away(marker) <= config::MARKER_REACH)
+        .min_by(|a, b| away(a).total_cmp(&away(b)))
 }
 
 /// What the use key would do right now.

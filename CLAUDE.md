@@ -1,8 +1,10 @@
-# Survivor
+# Keelhaven
 
 **Start with `docs/STATUS.md`: current state, decisions already made, commands and next steps. Update it when a milestone closes or a decision changes.**
 
-First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code and comments in English. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
+The game was called Survivor until December 2026; the repository folder still is.
+
+First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code, comments and every text of the game in English. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
 
 ## Architecture
 
@@ -11,6 +13,7 @@ First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and wini
 - `crates/game` holds the window, input, rendering and collision queries. It reads sim state and events, and changes the game only by passing `sim::PlayerInput` to a tick.
 - Dependencies point `game -> sim` and `game -> worldgen` only. `sim` and `worldgen` never depend on each other or on wgpu, winit or egui.
 - The heightmap is the only source of terrain height for meshes, collision and water.
+- `art/` holds the FBX and PNG files that people edit; `tools/blender/cook.py` turns them into `crates/game/assets`. UI pieces and icons are PNG files read directly. Never regenerate a file that was edited by hand: see `art/README.md`.
 - The simulation runs at a fixed 64 Hz. Rendering interpolates between ticks; look rotation updates every frame.
 
 ## Performance rules

@@ -99,62 +99,23 @@ fn vs_main(in: Vertex) -> VertexOutput {
     return out;
 }
 
-struct Surface {
-    color: vec3<f32>,
-    rough: f32,
-    metal: f32,
-    // In the directions of `local`.
-    normal: vec3<f32>,
-}
-
 fn surface(material: i32, base: vec3<f32>, in: VertexOutput, dx: vec3<f32>, dy: vec3<f32>) -> Surface {
+    let n = normalize(in.local_normal);
+    var layer = PLANK_LAYER;
+    switch material {
+        case WOOD: {}
+        // Small stones look chipped.
+        case STONE: { layer = select(ROCK_LAYER, CHIPPED_LAYER, in.look.w < 0.3); }
+        case METAL: { layer = METAL_LAYER; }
+        case CLOTH: { layer = CLOTH_LAYER; }
+        case ROPE: { layer = ROPE_LAYER; }
+        case HIDE: { layer = HIDE_LAYER; }
+        default: { return Surface(base, 0.6, 0.0, n); }
+    }
     // Every block shows another part of the texture.
     let p = in.local.xyz / in.look.w + in.local.w * vec3<f32>(13.7, 5.3, 8.9);
-    let n = normalize(in.local_normal);
-    let wear = in.look.y;
-    let own = 0.82 + 0.36 * in.local.w;
-    let d = in.local.xyz + in.local.w * 13.7;
-    switch material {
-        case WOOD: {
-            let wood = detail(PLANK_LAYER, p, n, dx, dy, 1.0);
-            // Weathered or charred.
-            let char = smoothstep(1.05 - wear, 1.25 - wear, noise3(d * 7.0) + 0.25);
-            let color = mix(base * wood.tint * own, vec3<f32>(0.018, 0.015, 0.013), char * 0.9);
-            return Surface(color, wood.rough, 0.0, wood.normal);
-        }
-        case STONE: {
-            let small = in.look.w < 0.3;
-            let stone = detail(select(ROCK_LAYER, CHIPPED_LAYER, small), p, n, dx, dy, 1.0);
-            // Chips show the fresh stone inside.
-            let chip = smoothstep(1.0 - 0.45 * wear, 1.03 - 0.45 * wear, noise3(d * 24.0 + 3.0) + 0.12);
-            let color = mix(base * stone.tint * own, base * 1.7, chip);
-            return Surface(color, stone.rough, 0.0, stone.normal);
-        }
-        case METAL: {
-            let metal = detail(METAL_LAYER, p, n, dx, dy, 1.0);
-            let worn = smoothstep(0.92 - 0.75 * wear, 1.10 - 0.70 * wear, noise3(d * 13.0) * 0.6 + noise3(d * 37.0) * 0.4 + 0.2);
-            let rust = max(worn, smoothstep(0.55, 0.80, metal.rough) * 0.8);
-            let red = mix(vec3<f32>(0.16, 0.055, 0.02), vec3<f32>(0.38, 0.15, 0.05), noise3(d * 50.0));
-            let color = mix(base * metal.tint * 1.35, red, rust);
-            return Surface(color, mix(metal.rough, 0.9, rust), 0.85 * (1.0 - rust), metal.normal);
-        }
-        case CLOTH: {
-            let cloth = detail(CLOTH_LAYER, p, n, dx, dy, 1.0);
-            let color = base * cloth.tint;
-            return Surface(mix(color, color * 0.3, wear * noise3(d * 19.0)), cloth.rough, 0.0, cloth.normal);
-        }
-        case ROPE: {
-            let rope = detail(ROPE_LAYER, p, n, dx, dy, 1.0);
-            return Surface(base * rope.tint, rope.rough, 0.0, rope.normal);
-        }
-        case HIDE: {
-            let hide = detail(HIDE_LAYER, p, n, dx, dy, 1.0);
-            return Surface(base * hide.tint, hide.rough, 0.0, hide.normal);
-        }
-        default: {
-            return Surface(base, 0.6, 0.0, n);
-        }
-    }
+    let texture = detail(layer, p, n, dx, dy, 1.0);
+    return weathered(layer, base, texture, in.look.y, in.local.w, in.local.xyz + in.local.w * 13.7);
 }
 
 fn flame(at: vec2<f32>, seed: f32, tint: vec3<f32>) -> vec4<f32> {

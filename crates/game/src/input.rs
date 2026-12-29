@@ -48,6 +48,7 @@ pub enum Hotkey {
     Crafting,
     Journal,
     Flare,
+    Marker,
 }
 
 impl Hotkey {
@@ -67,6 +68,7 @@ impl Hotkey {
             KeyCode::KeyR => Some(Self::Rotate),
             KeyCode::KeyJ => Some(Self::Journal),
             KeyCode::KeyG => Some(Self::Flare),
+            KeyCode::KeyM => Some(Self::Marker),
             KeyCode::Tab | KeyCode::KeyI => Some(Self::Crafting),
             _ => None,
         }

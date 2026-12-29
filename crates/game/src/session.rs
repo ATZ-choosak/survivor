@@ -255,6 +255,12 @@ impl Session {
                 }
             }
             Hotkey::Flare => self.command = Some(PlayerCommand::Throw),
+            Hotkey::Marker => {
+                self.command = Some(match aim::marker(&self.state) {
+                    Some(marker) => PlayerCommand::TakeMarker(marker.number),
+                    None => PlayerCommand::PlantMarker,
+                });
+            }
             Hotkey::Journal => match self.reading {
                 Some(_) => self.reading = None,
                 // The last page found, which is the one that matters most.
@@ -576,6 +582,28 @@ mod tests {
             session.advance(tick, map);
         }
         assert_eq!(session.state.player.held, Some(ToolKind::Axe));
+    }
+
+    #[test]
+    fn one_key_plants_a_marker_and_takes_it_back() {
+        let tick = Duration::from_secs(1) / 64;
+        for map in ISLANDS.iter() {
+            let mut session = start(map, 0.0);
+            session.arrange(|state, _| {
+                let supplies = &mut state.player.inventory.supplies;
+                supplies.insert(SupplyKind::Marker, 1);
+            });
+            for _ in 0..20 {
+                session.advance(tick, map);
+            }
+            for (planted, left) in [(1, 0), (0, 1), (1, 0)] {
+                session.key(KeyCode::KeyM, true, true);
+                session.advance(tick, map);
+                let state = &session.state;
+                assert_eq!(state.markers.len(), planted);
+                assert_eq!(state.player.inventory.supply(SupplyKind::Marker), left);
+            }
+        }
     }
 
     #[test]

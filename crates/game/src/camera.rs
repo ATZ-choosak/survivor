@@ -80,6 +80,20 @@ impl Camera {
         ]
     }
 
+    /// Where a point is as seen from here: right and up in half screens per metre of depth, and
+    /// the depth. Divide the first two by it for clip coordinates.
+    pub fn see(&self, aspect: f32, at: Vec3) -> Vec3 {
+        let forward = self.forward();
+        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let half_height = (self.fov / 2.0).tan();
+        let to = at - self.position;
+        Vec3::new(
+            to.dot(right) / (half_height * aspect),
+            to.dot(right.cross(forward)) / half_height,
+            to.dot(forward),
+        )
+    }
+
     /// Smallest sphere centred on the view axis that contains the view from the camera up to
     /// `reach` metres ahead. Returns the distance of its centre from the camera, and its radius.
     pub fn view_sphere(&self, aspect: f32, reach: f32) -> (f32, f32) {

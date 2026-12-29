@@ -21,6 +21,8 @@ pollster = "1.0.3"
 egui = { version = "=0.38.1", default-features = false }
 egui-wgpu = { version = "=0.38.1", default-features = false }
 egui-winit = { version = "=0.38.1", default-features = false }
+# Reads the pictures of the UI, so that they can be painted with any program.
+png = "0.18.1"
 # 30 rather than 31: egui-wgpu 0.38 requires it.
 wgpu = "30.0"
 winit = "0.30.13"
