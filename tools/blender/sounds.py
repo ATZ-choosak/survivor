@@ -540,4 +540,5 @@ def main():
             print(f"SOUND {name}_{take} {len(x) / RATE:.2f} s {loud:.0f} dB {spectrum(x):.0f} Hz {os.path.getsize(path)} bytes")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -55,7 +55,12 @@
 - เปลี่ยนเสียง: วางไฟล์ใหม่ทับชื่อเดิม แล้ว build เปลี่ยนจาก `.ogg` เป็น `.wav` ต้องลบไฟล์เดิมออกด้วย ไม่อย่างนั้นเกมจะสุ่มทั้งสองไฟล์
 - ยาว 0.03–12 วินาที ตัดช่วงเงียบหน้าเสียงออก ยอดคลื่นราว 0.8 mono ดีที่สุด เพราะเกมจัดซ้ายขวาและระยะเอง ใช้ MP3 ไม่ได้
 - รายชื่อ ความดัง และระยะที่ได้ยินอยู่ใน `crates/game/src/audio/sound.rs` ไฟล์ที่ชื่อไม่อยู่ในรายการทำให้เกมไม่มีเสียงและ test ไม่ผ่าน
-- ชุดแรกสังเคราะห์ด้วย `tools/blender/sounds.py` **คำสั่งนี้เขียนทับไฟล์** ถ้ามีไฟล์จริงแล้วให้ใส่เฉพาะชื่อที่อยากทำใหม่
+- เสียง 37 ชื่อมาจากไฟล์อัดบน OpenGameArt สัญญา CC0 1.0 ทั้งหมด ตัดและผสมด้วย `tools/blender/recordings.py -- โฟลเดอร์ที่แตกไฟล์แล้ว [ชื่อ ...]` ในสคริปต์มีตารางว่าเสียงไหนใช้ไฟล์ใด (ชุดต้นฉบับไม่ได้เก็บใน repo)
+  - [Fantozzi's footsteps](https://opengameart.org/content/fantozzis-footsteps-grasssand-stone), [splash1 และ splash2](https://opengameart.org/content/water-splash-and-sand-footsteps), [Swishes](https://opengameart.org/content/swishes-sound-pack)
+  - [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2), [80 CC0 RPG SFX](https://opengameart.org/content/80-cc0-rpg-sfx), [80 CC0 creature SFX](https://opengameart.org/content/80-cc0-creature-sfx) และ [#2](https://opengameart.org/content/80-cc0-creture-sfx-2) ของ rubberduck
+  - [Monster sound effects pack](https://opengameart.org/content/monster-sound-effects-pack)
+- เสียงที่เหลือ เช่น เดินบนหิมะ ไม้ล้ม บอสง้างโจมตี แตร ระฆัง และเสียงเปลี่ยนเวลา ยังสังเคราะห์ด้วย `tools/blender/sounds.py`
+- **ทั้งสองคำสั่งเขียนทับไฟล์** และ `sounds.py` ที่ไม่ใส่ชื่อจะทับเสียงอัดด้วย ให้ใส่เฉพาะชื่อที่อยากทำใหม่
 
 ## โมเดล
 
