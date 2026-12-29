@@ -29,6 +29,15 @@ BONES = ["pelvis", "spine", "chest", "neck", "head", "jaw"] + [
 ]
 
 
+HAND_CLIPS = ["idle", "grip", "swing", "punch", "aim", "shoot", "cradle", "hold", "take", "pinch", "throw"]
+HAND_BONES = ["forearm", "hand"] + [f"{finger}{i}" for finger in ("thumb", "index", "middle", "ring", "little") for i in (1, 2, 3)]
+
+
+def skeleton(name):
+    """Bones and movements of a figure, in the order that the game knows them by."""
+    return (HAND_BONES, HAND_CLIPS) if name == "hand" else (BONES, CLIPS)
+
+
 # ---------------------------------------------------------------- textures
 
 
@@ -66,12 +75,12 @@ def turned(matrix, mesh):
     return mesh
 
 
-def weights(ob, vertices):
+def weights(ob, vertices, bones):
     """The four bones that move each vertex most."""
-    unknown = [g.name for g in ob.vertex_groups if g.name not in BONES]
+    unknown = [g.name for g in ob.vertex_groups if g.name not in bones]
     assert not unknown, f"unknown bones {unknown}"
-    all_weights = np.zeros((len(ob.data.vertices), len(BONES)), F)
-    bone = [BONES.index(g.name) for g in ob.vertex_groups]
+    all_weights = np.zeros((len(ob.data.vertices), len(bones)), F)
+    bone = [bones.index(g.name) for g in ob.vertex_groups]
     for v in ob.data.vertices:
         for g in v.groups:
             all_weights[v.index, bone[g.group]] = g.weight
@@ -107,15 +116,15 @@ def pack_mesh(mesh, skin):
     return count, mesh["index"].size, vertex.tobytes() + index + b"\0" * (-len(index) % 4)
 
 
-def movements(rig):
+def movements(rig, bones, clips):
     """Every clip as its frames, with turn and place of all bones in the game."""
     scene = bpy.context.scene
     found = {a.name.split("|")[-1]: a for a in bpy.data.actions}
-    missing = [c for c in CLIPS if c not in found]
+    missing = [c for c in clips if c not in found]
     assert not missing, f"no movement called {missing}, only {sorted(found)}"
-    rest = [(rig.matrix_world @ rig.data.bones[n].matrix_local) for n in BONES]
+    rest = [(rig.matrix_world @ rig.data.bones[n].matrix_local) for n in bones]
     out = {}
-    for clip in CLIPS:
+    for clip in clips:
         action = found[clip]
         rig.animation_data.action = action
         rig.animation_data.action_slot = action.slots[0]
@@ -124,7 +133,7 @@ def movements(rig):
         for frame in range(first, last + 1):
             scene.frame_set(frame)
             row = []
-            for name, still in zip(BONES, rest):
+            for name, still in zip(bones, rest):
                 now = rig.matrix_world @ rig.pose.bones[name].matrix
                 turn = now.to_quaternion() @ still.to_quaternion().inverted()
                 row.append((turn.x, turn.z, -turn.y, turn.w, *kit.game(now.translation)))
@@ -135,6 +144,7 @@ def movements(rig):
 
 
 def figure(name):
+    bones, listed = skeleton(name)
     objects = art.load_fbx(os.path.join(art.folder(name), name + ".fbx"))
     low = max((o for o in objects if o.type == "MESH"), key=lambda o: len(o.data.polygons))
     rig = next((o for o in objects if o.type == "ARMATURE"), None)
@@ -159,11 +169,11 @@ def figure(name):
         if name in art.QUARTERS:
             cell = art.QUARTERS.index(name) % 4
             mesh["uv"] = (np.clip(mesh["uv"], 0, 1) + [cell % 2, cell // 2]) / 2
-        pairs.append((mesh, weights(ob, mesh["vertex"]) if rig else None))
+        pairs.append((mesh, weights(ob, mesh["vertex"], bones) if rig else None))
     heads, clips = [], {}
     if rig:
         rig.data.pose_position = "POSE"
-        heads, clips = movements(rig)
+        heads, clips = movements(rig, bones, listed)
     path = os.path.join(art.ASSETS, name + ".model")
     how = art.read_json(art.MOTIONS).get(name, {})
     with open(path, "wb") as f:

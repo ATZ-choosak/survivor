@@ -5,8 +5,8 @@ use std::{cmp::Reverse, f32::consts::FRAC_PI_8};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
     Animal, AnimalKind, BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy,
-    EnemyKind, EnemyTarget, Flare, GameState, Gear, GridCell, LandmarkKind, Loot, Mark, Marker,
-    Mood, NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower,
+    EnemyKind, EnemyTarget, Flare, GameEvent, GameState, Gear, GridCell, LandmarkKind, Loot, Mark,
+    Marker, Mood, NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower,
     SupplyKind, ToolKind, ToolTier, Zone, config,
 };
 use winit::keyboard::KeyCode;
@@ -93,10 +93,24 @@ pub enum Scene {
     Shark,
     /// Planted markers in view, to the side and behind.
     Markers,
+    /// What the hands do, each at a moment that shows it.
+    Meal,
+    Roast,
+    Water,
+    Tonic,
+    Bandage,
+    Hammer,
+    Take,
+    Scoop,
+    Throw,
+    Thrust,
+    Shoot,
+    Punch,
+    EmptyHands,
 }
 
 impl Scene {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 57] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -141,6 +155,19 @@ impl Scene {
         Self::SunkenShip,
         Self::Shark,
         Self::Markers,
+        Self::Meal,
+        Self::Roast,
+        Self::Water,
+        Self::Tonic,
+        Self::Bandage,
+        Self::Hammer,
+        Self::Take,
+        Self::Scoop,
+        Self::Throw,
+        Self::Thrust,
+        Self::Shoot,
+        Self::Punch,
+        Self::EmptyHands,
     ];
 
     pub fn name(self) -> &'static str {
@@ -189,6 +216,19 @@ impl Scene {
             Self::SunkenShip => "sunken-ship",
             Self::Shark => "shark",
             Self::Markers => "markers",
+            Self::Meal => "meal",
+            Self::Roast => "roast",
+            Self::Water => "water",
+            Self::Tonic => "tonic",
+            Self::Bandage => "bandage",
+            Self::Hammer => "hammer",
+            Self::Take => "take",
+            Self::Scoop => "scoop",
+            Self::Throw => "throw",
+            Self::Thrust => "thrust",
+            Self::Shoot => "shoot",
+            Self::Punch => "punch",
+            Self::EmptyHands => "empty-hands",
         }
     }
 }
@@ -231,6 +271,38 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                     .inventory
                     .supplies
                     .insert(SupplyKind::Marker, 2);
+            }
+            Scene::Meal
+            | Scene::Roast
+            | Scene::Water
+            | Scene::Tonic
+            | Scene::Bandage
+            | Scene::Hammer
+            | Scene::Take
+            | Scene::Scoop
+            | Scene::Throw
+            | Scene::Thrust
+            | Scene::Shoot
+            | Scene::Punch
+            | Scene::EmptyHands => {
+                near_ship(state, look, map);
+                look.pitch = -0.1;
+                state.player.light = None;
+                let tools = &mut state.player.inventory.tools;
+                tools.insert(ToolKind::Crossbow, ToolTier::Metal);
+                state.player.held = match scene {
+                    Scene::Punch | Scene::EmptyHands => {
+                        tools.clear();
+                        None
+                    }
+                    Scene::Shoot => {
+                        let bolts = &mut state.player.inventory.supplies;
+                        bolts.insert(SupplyKind::Bolt, 9);
+                        Some(ToolKind::Crossbow)
+                    }
+                    Scene::Thrust => Some(ToolKind::Spear),
+                    _ => Some(ToolKind::Axe),
+                };
             }
             Scene::Workshop => workshop(state, look, map),
             Scene::Wreck => {
@@ -444,15 +516,18 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 landmark(state, look, map, LandmarkKind::StoneCircle);
                 let forward = Vec2::new(look.yaw.sin(), -look.yaw.cos());
                 let at = state.player.position.xz();
+                let eats = Mood::Graze { ticks_left: 900 };
+                let runs = Mood::Flee { ticks_left: 300 };
+                let warns = Mood::Threaten { ticks_left: 90 };
                 for (kind, ahead, across, mood) in [
-                    (AnimalKind::Deer, 4.6, -1.7, Mood::Graze { ticks_left: 900 }),
-                    (AnimalKind::Deer, 6.5, 0.4, Mood::Flee { ticks_left: 300 }),
-                    (
-                        AnimalKind::Boar,
-                        4.0,
-                        1.9,
-                        Mood::Threaten { ticks_left: 90 },
-                    ),
+                    (AnimalKind::Deer, 6.4, -3.6, eats),
+                    (AnimalKind::Goat, 7.6, -0.9, eats),
+                    (AnimalKind::Bear, 6.6, 1.9, warns),
+                    (AnimalKind::Wolf, 5.0, 4.2, runs),
+                    (AnimalKind::Boar, 4.2, -2.3, warns),
+                    (AnimalKind::Alligator, 3.9, 1.0, warns),
+                    (AnimalKind::Fox, 2.9, -0.9, runs),
+                    (AnimalKind::Rabbit, 2.3, 0.0, eats),
                 ] {
                     let id = state.allocate_id();
                     let place = at + forward * ahead + forward.perp() * across;
@@ -537,11 +612,34 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             }
         }
     });
+    // What the rules would report, and how many seconds ago.
+    let gesture = match scene {
+        Scene::Meal => Some((GameEvent::SupplyUsed(SupplyKind::Meal), 0.80)),
+        Scene::Roast => Some((GameEvent::SupplyUsed(SupplyKind::Roast), 0.80)),
+        Scene::Water => Some((GameEvent::SupplyUsed(SupplyKind::Water), 0.95)),
+        Scene::Tonic => Some((GameEvent::SupplyUsed(SupplyKind::Tonic), 0.60)),
+        Scene::Bandage => Some((GameEvent::SupplyUsed(SupplyKind::Bandage), 1.30)),
+        Scene::Hammer => Some((GameEvent::ShipRepaired, 0.40)),
+        Scene::Take => Some((GameEvent::LandmarkSearched(LandmarkKind::Camp), 0.28)),
+        Scene::Scoop => Some((GameEvent::Drank, 0.90)),
+        Scene::Throw => Some((GameEvent::FlareThrown, 0.10)),
+        _ => None,
+    };
+    if let Some((event, seconds)) = gesture {
+        let input = sim::PlayerInput {
+            yaw: -session.view(map).yaw,
+            ..Default::default()
+        };
+        session.report(event);
+        session.rehearse(&input, (seconds / config::TICK_SECONDS) as u32, map);
+    }
     // Strikes for real, and stops at the moment worth seeing.
     let ticks = match scene {
         Scene::Chop | Scene::Mine | Scene::CoalOre => 2 * config::ATTACK_TICKS - 14,
         Scene::Fell => config::ATTACK_TICKS + 76,
         Scene::Felled => config::ATTACK_TICKS + 200,
+        Scene::Thrust | Scene::Punch => config::ATTACK_TICKS - config::ATTACK_HIT_TICKS_LEFT + 1,
+        Scene::Shoot => 14,
         _ => 0,
     };
     if ticks > 0 {

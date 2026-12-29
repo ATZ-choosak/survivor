@@ -126,15 +126,62 @@ pub enum AnimalKind {
     /// Circles whoever swims in deep water, and bites those who stay.
     Shark,
     Turtle,
+    /// High up, where the trees end.
+    Goat,
+    /// Like the boar, but nobody survives many of its blows.
+    Bear,
+    /// Keeps to itself by day and hunts at night, never alone.
+    Wolf,
+    /// Lies at the water and waits for somebody to come close.
+    Alligator,
+    Fox,
+    Rabbit,
+}
+
+/// How an animal treats people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Manner {
+    /// Runs away.
+    Shy,
+    /// Warns, and attacks who does not listen.
+    Proud,
+    /// Attacks whom it notices.
+    Hunter,
 }
 
 impl AnimalKind {
-    pub const ALL: [Self; 4] = [Self::Deer, Self::Boar, Self::Shark, Self::Turtle];
+    pub const ALL: [Self; 10] = [
+        Self::Deer,
+        Self::Boar,
+        Self::Shark,
+        Self::Turtle,
+        Self::Goat,
+        Self::Bear,
+        Self::Wolf,
+        Self::Alligator,
+        Self::Fox,
+        Self::Rabbit,
+    ];
+
+    pub const fn manner(self) -> Manner {
+        match self {
+            Self::Deer | Self::Turtle | Self::Goat | Self::Fox | Self::Rabbit => Manner::Shy,
+            Self::Boar | Self::Bear => Manner::Proud,
+            Self::Shark | Self::Wolf | Self::Alligator => Manner::Hunter,
+        }
+    }
 
     /// Whether it lives in the sea.
     pub const fn swims(self) -> bool {
         match self {
-            Self::Deer | Self::Boar => false,
+            Self::Deer
+            | Self::Boar
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Alligator
+            | Self::Fox
+            | Self::Rabbit => false,
             Self::Shark | Self::Turtle => true,
         }
     }

@@ -41,10 +41,16 @@ pub enum Model {
     Boar,
     Shark,
     Turtle,
+    Goat,
+    Bear,
+    Wolf,
+    Alligator,
+    Fox,
+    Rabbit,
 }
 
 impl Model {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 29] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -68,6 +74,12 @@ impl Model {
         Self::Boar,
         Self::Shark,
         Self::Turtle,
+        Self::Goat,
+        Self::Bear,
+        Self::Wolf,
+        Self::Alligator,
+        Self::Fox,
+        Self::Rabbit,
     ];
     /// The first of the tools, which are ordered by kind and then by tier.
     const TOOLS: usize = Self::WoodenAxe as usize;
@@ -76,7 +88,7 @@ impl Model {
         (Self::TOOLS..=Self::IronHammer as usize).contains(&(self as usize))
     }
 
-    /// Layer of the texture. The order of `ORDER` in tools/blender/build.py.
+    /// Layer of the texture. The order of `WHOLE` and `QUARTERS` in tools/blender/art.py.
     pub fn skin(self) -> u32 {
         match self {
             Self::Crawler => 0,
@@ -85,11 +97,30 @@ impl Model {
             Self::Golem => 3,
             Self::Lord => 4,
             Self::RightHand | Self::LeftHand => 5,
-            Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::WoodenPickaxe => 6,
-            Self::StonePickaxe | Self::IronPickaxe | Self::WoodenSpear | Self::StoneSpear => 7,
-            Self::IronSpear | Self::WoodenHammer | Self::StoneHammer | Self::IronHammer => 8,
-            Self::Deer | Self::Boar | Self::Shark | Self::Turtle => 9,
+            Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::WoodenPickaxe => 12,
+            Self::StonePickaxe | Self::IronPickaxe | Self::WoodenSpear | Self::StoneSpear => 13,
+            Self::IronSpear | Self::WoodenHammer | Self::StoneHammer | Self::IronHammer => 14,
+            Self::Deer => 6,
+            Self::Boar => 7,
+            Self::Goat => 8,
+            Self::Bear => 9,
+            Self::Wolf => 10,
+            Self::Alligator => 11,
+            Self::Shark | Self::Turtle | Self::Fox | Self::Rabbit => 15,
         }
+    }
+
+    /// Names of its movements in the file.
+    fn clips(self) -> &'static [&'static str] {
+        if self.is_hand() {
+            &HandClip::NAMES
+        } else {
+            &Clip::NAMES
+        }
+    }
+
+    fn is_hand(self) -> bool {
+        matches!(self, Self::RightHand | Self::LeftHand)
     }
 
     fn bytes(self) -> &'static [u8] {
@@ -116,6 +147,12 @@ impl Model {
             Self::Boar => include_bytes!("../assets/boar.model"),
             Self::Shark => include_bytes!("../assets/shark.model"),
             Self::Turtle => include_bytes!("../assets/turtle.model"),
+            Self::Goat => include_bytes!("../assets/goat.model"),
+            Self::Bear => include_bytes!("../assets/bear.model"),
+            Self::Wolf => include_bytes!("../assets/wolf.model"),
+            Self::Alligator => include_bytes!("../assets/alligator.model"),
+            Self::Fox => include_bytes!("../assets/fox.model"),
+            Self::Rabbit => include_bytes!("../assets/rabbit.model"),
         }
     }
 
@@ -142,7 +179,14 @@ impl Model {
             Self::Crawler => 2.2,
             Self::Brute => 1.9,
             Self::Warden | Self::Golem | Self::Lord => 3.0,
-            Self::Deer | Self::Boar => 2.4,
+            Self::Deer
+            | Self::Boar
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Fox
+            | Self::Rabbit => 2.4,
+            Self::Alligator => 1.4,
             Self::Shark => 3.0,
             Self::Turtle => 1.6,
             Self::RightHand
@@ -187,7 +231,13 @@ impl Model {
             | Self::Deer
             | Self::Boar
             | Self::Shark
-            | Self::Turtle => Vec3::ZERO,
+            | Self::Turtle
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Alligator
+            | Self::Fox
+            | Self::Rabbit => Vec3::ZERO,
         }
     }
 }
@@ -214,6 +264,43 @@ impl Clip {
         "idle", "search", "walk", "run", "swipe", "charge", "slam", "stagger", "struggle", "die",
     ];
 }
+
+/// How the fingers move, in the order of the file. Made in tools/blender/player_hand.py.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandClip {
+    /// Empty and at ease.
+    Idle,
+    /// Around a handle.
+    Grip,
+    /// The same during a blow, which lands at 0.6 of it.
+    Swing,
+    Punch,
+    /// Around a stock, with a finger on the trigger.
+    Aim,
+    Shoot,
+    /// Flat with bent fingers, to carry something.
+    Cradle,
+    /// Around something as thick as a cup.
+    Hold,
+    /// Stretches, and closes around something at the middle.
+    Take,
+    /// Between thumb and first finger.
+    Pinch,
+    /// Lets go.
+    Throw,
+}
+
+impl HandClip {
+    pub const NAMES: [&'static str; 11] = [
+        "idle", "grip", "swing", "punch", "aim", "shoot", "cradle", "hold", "take", "pinch",
+        "throw",
+    ];
+}
+
+/// Bones of a hand: the arm up to the wrist, the palm, and three for each finger.
+const HAND_BONES: usize = 17;
+/// How far the wrist bends at most, in radians.
+const WRIST: f32 = 0.95;
 
 /// Bone of the head, in the order of tools/blender/motion.py.
 const HEAD: usize = 4;
@@ -272,10 +359,9 @@ pub static FIGURINES: LazyLock<Vec<Figurine>> = LazyLock::new(|| {
         .iter()
         .map(|model| {
             // The files are part of the program, and a test reads them all.
-            let mut figurine = read(model.bytes()).expect("a broken model file");
-            if *model == Model::LeftHand {
-                mirror(&mut figurine.near);
-                mirror(&mut figurine.far);
+            let mut figurine = read(model.bytes(), model.clips()).expect("a broken model file");
+            if *model == Model::RightHand {
+                figurine.mirror();
             }
             figurine
         })
@@ -307,7 +393,7 @@ impl<'a> Reader<'a> {
 }
 
 /// Written by `write_model` in tools/blender/build.py.
-fn read(bytes: &[u8]) -> Option<Figurine> {
+fn read(bytes: &[u8], names: &[&str]) -> Option<Figurine> {
     let mut reader = Reader(bytes);
     if reader.bytes(4)? != b"MODL" {
         return None;
@@ -333,7 +419,7 @@ fn read(bytes: &[u8]) -> Option<Figurine> {
     let movements = (0..clips)
         .map(|clip| {
             let name = reader.bytes(12)?;
-            let expected = Clip::NAMES.get(clip)?.as_bytes();
+            let expected = names.get(clip)?.as_bytes();
             if name.strip_prefix(expected)?.iter().any(|b| *b != 0) {
                 return None;
             }
@@ -364,7 +450,22 @@ fn read(bytes: &[u8]) -> Option<Figurine> {
     })
 }
 
-/// A right hand becomes a left one.
+impl Figurine {
+    /// A left hand becomes a right one.
+    fn mirror(&mut self) {
+        mirror(&mut self.near);
+        mirror(&mut self.far);
+        for head in &mut self.heads {
+            head.x = -head.x;
+        }
+        for key in self.movements.iter_mut().flat_map(|m| &mut m.keys) {
+            key.at.x = -key.at.x;
+            let [x, y, z, w] = key.turn.to_array();
+            key.turn = Quat::from_xyzw(x, -y, -z, w);
+        }
+    }
+}
+
 fn mirror(mesh: &mut Mesh) {
     for vertex in &mut mesh.vertices {
         vertex.position[0] = -vertex.position[0];
@@ -510,6 +611,13 @@ struct Fallen {
     age: f32,
 }
 
+/// Where the bones of a hand were.
+#[derive(Debug, Clone, Copy)]
+struct HandTrack {
+    keys: [Key; HAND_BONES],
+    seen: bool,
+}
+
 /// The figures of one frame, and what has to be known about the last one. Reuses its memory.
 #[derive(Default)]
 pub struct Figures {
@@ -517,6 +625,8 @@ pub struct Figures {
     pub bones: Vec<Bone>,
     tracks: Vec<Track>,
     fallen: Vec<Fallen>,
+    /// The right hand and the left one, if they were seen in the last frame.
+    hands: [Option<HandTrack>; 2],
     seconds: f64,
     /// Since the last frame.
     step: f32,
@@ -532,10 +642,18 @@ impl Figures {
             // Another game.
             self.tracks.clear();
             self.fallen.clear();
+            self.hands = [None; 2];
         }
         self.step = step.clamp(0.0, 0.1) as f32;
         for track in &mut self.tracks {
             track.seen = false;
+        }
+        for hand in &mut self.hands {
+            // Out of sight it is forgotten.
+            *hand = (*hand).filter(|hand| hand.seen).map(|hand| HandTrack {
+                seen: false,
+                ..hand
+            });
         }
     }
 
@@ -615,7 +733,56 @@ impl Figures {
         self.pose(&track, look, 0.0)
     }
 
-    /// Something stiff, like a hand.
+    /// A hand around a handle that runs along +Y through `at`, with the arm towards `elbow`.
+    /// Without a phase the clip repeats.
+    pub fn hand(
+        &mut self,
+        model: Model,
+        at: Vec3,
+        turn: Quat,
+        elbow: Vec3,
+        clip: HandClip,
+        phase: Option<f32>,
+    ) {
+        let figurine = figurine(model);
+        if self.list.len() >= CAPACITY || self.bones.len() + HAND_BONES > BONES {
+            return;
+        }
+        let movement = &figurine.movements[clip as usize];
+        let phase = phase
+            .unwrap_or_else(|| (self.seconds / f64::from(movement.seconds)).rem_euclid(1.0) as f32);
+        let mut keys: [Key; HAND_BONES] =
+            std::array::from_fn(|bone| movement.sample(phase, bone, HAND_BONES));
+        let track = &mut self.hands[usize::from(model == Model::LeftHand)];
+        if let Some(before) = track {
+            // Goes over into another clip without a jump.
+            let share = 1.0 - (-22.0 * self.step).exp();
+            for (key, before) in keys.iter_mut().zip(before.keys) {
+                *key = before.mix(*key, share);
+                key.turn = key.turn.normalize();
+            }
+        }
+        *track = Some(HandTrack { keys, seen: true });
+
+        self.add(model, at, 1.1, false, Look::default());
+        let [joint, _] = wrist(model, at, turn, elbow);
+        let bend = wrist_bend(figurine, at, turn, elbow);
+        for (bone, (key, head)) in keys.iter().zip(&figurine.heads).enumerate() {
+            let mut shift = at + turn * (key.at - key.turn * *head);
+            let mut around = turn * key.turn;
+            if bone == 0 {
+                shift = joint + bend * (shift - joint);
+                around = bend * around;
+            }
+            self.bones.push(Bone {
+                turn: around.normalize().to_array(),
+                shift,
+                scale: 1.0,
+            });
+        }
+    }
+
+    /// Something stiff, like a tool.
     pub fn rigid(&mut self, model: Model, at: Vec3, turn: Quat, wear: f32) {
         if self.list.len() >= CAPACITY || self.bones.len() >= BONES {
             return;
@@ -715,6 +882,24 @@ impl Figures {
     }
 }
 
+/// Where the wrist of a hand is, and the direction from there along the arm. See [`Figures::hand`].
+pub fn wrist(model: Model, at: Vec3, turn: Quat, elbow: Vec3) -> [Vec3; 2] {
+    let figurine = figurine(model);
+    let [arm, joint] = [figurine.heads[0], figurine.heads[1]];
+    let way = wrist_bend(figurine, at, turn, elbow) * turn * (arm - joint).normalize();
+    [at + turn * joint, way]
+}
+
+/// Turns the arm at the wrist towards the elbow, as far as a wrist can.
+fn wrist_bend(figurine: &Figurine, at: Vec3, turn: Quat, elbow: Vec3) -> Quat {
+    let [arm, joint] = [figurine.heads[0], figurine.heads[1]];
+    let rest = turn * (arm - joint).normalize();
+    let wanted = (elbow - (at + turn * joint)).normalize_or(rest);
+    let whole = Quat::from_rotation_arc(rest, wanted);
+    let angle = rest.angle_between(wanted);
+    Quat::IDENTITY.slerp(whole, (WRIST / angle.max(1e-3)).min(1.0))
+}
+
 impl Track {
     /// Starts another movement, unless it is the present one.
     fn become_clip(&mut self, clip: Clip) {
@@ -749,7 +934,7 @@ fn gait(model: Model, speed: f32, standing: Clip) -> Clip {
 mod tests {
     use super::*;
 
-    const CREATURES: [Model; 9] = [
+    const CREATURES: [Model; 15] = [
         Model::Crawler,
         Model::Brute,
         Model::Warden,
@@ -759,6 +944,12 @@ mod tests {
         Model::Boar,
         Model::Shark,
         Model::Turtle,
+        Model::Goat,
+        Model::Bear,
+        Model::Wolf,
+        Model::Alligator,
+        Model::Fox,
+        Model::Rabbit,
     ];
 
     #[test]
@@ -858,6 +1049,43 @@ mod tests {
     }
 
     #[test]
+    fn hands_mirror_each_other_and_bend_towards_the_elbow() {
+        let flip = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
+        let elbow = Vec3::new(-0.1, -0.4, 0.3);
+        let mut figures = Figures::default();
+        for clip in [HandClip::Grip, HandClip::Take, HandClip::Hold] {
+            figures.begin(1.0);
+            let none = (Vec3::ZERO, Quat::IDENTITY);
+            figures.hand(Model::LeftHand, none.0, none.1, elbow, clip, Some(0.4));
+            figures.hand(
+                Model::RightHand,
+                none.0,
+                none.1,
+                flip(elbow),
+                clip,
+                Some(0.4),
+            );
+            assert_eq!(figures.bones.len(), 2 * HAND_BONES);
+            for bone in 0..HAND_BONES {
+                let [left, right] =
+                    [Model::LeftHand, Model::RightHand].map(|m| figurine(m).heads[bone]);
+                assert!(left.distance(flip(right)) < 1e-6);
+                let probe = left + Vec3::new(0.01, 0.02, 0.03);
+                let left = figures.bones[bone].place(probe);
+                let right = figures.bones[HAND_BONES + bone].place(flip(probe));
+                assert!(left.distance(flip(right)) < 1e-4, "{clip:?} {bone}");
+            }
+            let hand = figurine(Model::LeftHand);
+            assert_eq!(hand.movements.len(), HandClip::NAMES.len());
+            // The arm stays at the wrist.
+            let joint = hand.heads[1];
+            let [arm, palm] = [0, 1].map(|bone| figures.bones[bone].place(joint));
+            assert!(arm.distance(palm) < 1e-3, "{arm} {palm}");
+            figures.end(Vec3::ZERO);
+        }
+    }
+
+    #[test]
     fn a_crowd_does_not_overflow_the_buffers() {
         let mut figures = Figures::default();
         figures.begin(1.0);
@@ -866,7 +1094,7 @@ mod tests {
             let who = Who::Enemy(EntityId(i));
             figures.show(who, Model::Brute, Vec3::ZERO, Vec2::X, act, Look::default());
         }
-        figures.rigid(Model::LeftHand, Vec3::ZERO, Quat::IDENTITY, 0.0);
+        figures.rigid(Model::IronAxe, Vec3::ZERO, Quat::IDENTITY, 0.0);
         assert_eq!(figures.list.len(), CAPACITY);
         assert!(figures.bones.len() <= BONES);
     }

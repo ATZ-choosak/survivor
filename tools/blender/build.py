@@ -18,8 +18,9 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 import animals
+import art
+import cook
 import creatures
-import hand
 import kit
 import motion
 import tools
@@ -284,19 +285,6 @@ def make_creature(make, cell=None):
     print(f"  {n} done in {time.time() - start:.0f} s")
 
 
-def make_hand():
-    c = hand.hand()
-    kit.reset()
-    high = sculpt(c)
-    low = kit.lighter(high, c["triangles"])
-    baked = kit.bake(high, low, SIZE, c["reach"])
-    write_model(os.path.join(OUT, "hand.model"), [(kit.triangles(low), None)])
-    save("hand", baked)
-    picture(low, baked, os.path.join(WORK, "hand"), None, [(None, 0, a) for a in (0, 90, 180, 230, 270)], 0.42, 0.0)
-    bpy.data.objects.remove(high)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "hand.blend"), compress=True)
-
-
 def make_tool(c, cell):
     kit.reset()
     high = sculpt(c)
@@ -313,17 +301,14 @@ def make_tool(c, cell):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, c["name"] + ".blend"), compress=True)
 
 
-ORDER = ["crawler", "brute", "warden", "golem", "lord", "hand"]
-
-
 def pack():
-    layers = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in ORDER]
-    layers = [{k: v.astype(np.float32) for k, v in layer.items()} for layer in layers]
-    names = [f"{tools.TIERS[tier]}_{kind.__name__}" for kind, tier in tools.ALL]
-    names += [make.__name__ for make in animals.ALL]
-    cells = [dict(np.load(os.path.join(WORK, n + ".npz"))) for n in names]
-    for i in range(0, len(cells), 4):
-        join = lambda k: np.concatenate([np.concatenate([c[k] for c in cells[j : j + 2]], 1) for j in (i, i + 2)], 0)
+    # The hand and most animals are not sculpted here; see player_hand.py and wildlife.py.
+    sculpted = art.CREATURES + art.TOOLS + [make.__name__ for make in animals.ALL]
+    skin = lambda n: dict(np.load(os.path.join(WORK, n + ".npz"))) if n in sculpted else cook.read("skins", n)
+    layers = [{k: v.astype(np.float32) for k, v in skin(n).items()} for n in art.WHOLE]
+    for i in range(0, len(art.QUARTERS), 4):
+        cells = [skin(n) for n in art.QUARTERS[i : i + 4]]
+        join = lambda k: np.concatenate([np.concatenate([c[k] for c in cells[j : j + 2]], 1) for j in (0, 2)], 0)
         layers.append({k: join(k).astype(np.float32) for k in ("color", "rough", "normal")})
     path = os.path.join(OUT, "skins.tex")
     kit.write_textures(path, layers)
@@ -331,19 +316,17 @@ def pack():
 
 
 if __name__ == "__main__":
-    wanted = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else ORDER + ["pack"]
+    wanted = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else art.CREATURES + ["pack"]
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(WORK, exist_ok=True)
     for make in creatures.ALL:
         if make.__name__ in wanted:
             make_creature(make)
     for i, make in enumerate(animals.ALL):
-        if make.__name__ in wanted or wanted[0] == ORDER[0]:
+        if make.__name__ in wanted or wanted[0] == art.CREATURES[0]:
             make_creature(make, i)
-    if "hand" in wanted:
-        make_hand()
     for i, (kind, tier) in enumerate(tools.ALL):
-        if kind.__name__ in wanted or wanted[0] == ORDER[0]:
+        if kind.__name__ in wanted or wanted[0] == art.CREATURES[0]:
             make_tool(tools.tool(kind, tier), i % 4)
     if "pack" in wanted:
         pack()

@@ -120,6 +120,7 @@ pub struct Shapes {
     pub shades: Vec<Vec4>,
     /// Everything that bends. Remembers how it moved.
     pub figures: Figures,
+    holding: hands::Holding,
     /// Whether a frame had more than [`CAPACITY`] or [`props::CAPACITY`], so that it is reported once.
     overflowed: bool,
 }

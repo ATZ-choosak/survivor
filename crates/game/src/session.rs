@@ -16,6 +16,7 @@ use crate::{
     clock::{MAX_FRAME, TickClock},
     collision::{self, Terrain},
     felling::Felling,
+    gestures::Gestures,
     hotbar::Slot,
     input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
@@ -42,6 +43,7 @@ pub struct Session {
     /// What happened in the last [`Session::advance`]; reused between frames.
     events: Vec<GameEvent>,
     felling: Felling,
+    gestures: Gestures,
     build: Option<BuildMode>,
     /// The station whose recipes the open crafting panel shows.
     crafting: Option<Station>,
@@ -146,6 +148,7 @@ impl Session {
             fly: None,
             events: Vec::new(),
             felling: Felling::default(),
+            gestures: Gestures::default(),
             build: None,
             crafting: None,
             chosen: None,
@@ -177,16 +180,29 @@ impl Session {
             self.state.step(input, &Terrain(map), &mut self.events);
             self.seconds += f64::from(TICK_SECONDS);
             self.felling.advance(self.seconds, map);
+            self.gestures
+                .advance(f64::from(TICK_SECONDS), self.state.player.action);
             for event in &self.events {
                 self.felling.notice(event, &self.state, map);
+                self.gestures.notice(event, self.state.player.action);
             }
         }
         self.previous.update(&self.state);
     }
 
+    /// Lets the hands react to something that did not really happen, for a capture.
+    pub fn report(&mut self, event: GameEvent) {
+        self.gestures.notice(&event, self.state.player.action);
+    }
+
     /// Notches, falling trees and chips.
     pub fn felling(&self) -> &Felling {
         &self.felling
+    }
+
+    /// What the hands do besides holding something.
+    pub fn gestures(&self) -> &Gestures {
+        &self.gestures
     }
 
     /// What happened in the last [`Self::advance`].
@@ -396,8 +412,11 @@ impl Session {
             self.look.pitch += (goal.pitch - self.look.pitch) * share;
         }
         self.felling.advance(self.seconds, map);
+        self.gestures
+            .advance(frame.min(MAX_FRAME).as_secs_f64(), self.state.player.action);
         for event in &self.events {
             self.felling.notice(event, &self.state, map);
+            self.gestures.notice(event, self.state.player.action);
             if let GameEvent::NoteFound(note) = event
                 && self.pilot.is_none()
             {

@@ -201,6 +201,98 @@ fn deer_run_away_and_boars_defend_themselves() {
     assert_eq!(events.iter().filter(|event| bitten(event)).count(), 1);
 }
 
+fn bites(events: &[GameEvent]) -> usize {
+    let bitten = |event: &&GameEvent| {
+        matches!(
+            event,
+            GameEvent::Damaged {
+                target: Target::Player,
+                ..
+            }
+        )
+    };
+    events.iter().filter(bitten).count()
+}
+
+#[test]
+fn every_animal_keeps_to_its_manner() {
+    for kind in AnimalKind::ALL {
+        if kind.swims() {
+            continue;
+        }
+        let mut state = island();
+        state.nodes.clear();
+        let near = state.player.position + Vec3::new(0.0, 0.0, -4.0);
+        animal(&mut state, kind, near);
+        let events = run(&mut state, PlayerInput::default(), seconds(4));
+        let first = &state.animals[0];
+        let away = first.position.distance(state.player.position);
+        match kind.manner() {
+            Manner::Shy => assert!(bites(&events) == 0 && away > 20.0, "{kind:?} {away}"),
+            Manner::Proud | Manner::Hunter => assert!(bites(&events) >= 1, "{kind:?}"),
+        }
+    }
+}
+
+#[test]
+fn wolves_hunt_at_night_and_alligators_stay_near() {
+    let far = Vec3::new(0.0, 0.0, -18.0);
+    for (phase, hunts) in [(DayPhase::Day, false), (DayPhase::Night, true)] {
+        let mut state = island();
+        state.nodes.clear();
+        state.start_at(phase, 0);
+        let place = state.player.position + far;
+        animal(&mut state, AnimalKind::Wolf, place);
+        // Only the wolf, and none of the creatures of the night.
+        let mut bitten = 0;
+        for _ in 0..seconds(6) {
+            state.enemies.clear();
+            state.animals.truncate(1);
+            bitten += bites(&run(&mut state, PlayerInput::default(), 1));
+        }
+        assert_eq!(bitten > 0, hunts, "{phase:?}");
+    }
+    // Whoever gets away from the alligator is not followed.
+    let mut state = island();
+    state.nodes.clear();
+    let place = state.player.position + Vec3::new(0.0, 0.0, -6.0);
+    animal(&mut state, AnimalKind::Alligator, place);
+    run(&mut state, PlayerInput::default(), seconds(1) + 8);
+    assert!(matches!(state.animals[0].mood, Mood::Charge { .. }));
+    state.player.position.z += 20.0;
+    run(&mut state, PlayerInput::default(), 1);
+    assert!(matches!(state.animals[0].mood, Mood::Graze { .. }));
+}
+
+#[test]
+fn animals_live_where_they_belong() {
+    let kinds = |x: f32, day: u32| {
+        let mut state = island();
+        state.day_night.day = day;
+        state.player.position = Vec3::new(x, Land.height_at(x, 200.0), 200.0);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..80 {
+            state.player.hp = config::PLAYER_MAX_HP;
+            state.animals.clear();
+            state.enemies.clear();
+            run(&mut state, PlayerInput::default(), seconds(2));
+            seen.extend(state.animals.iter().map(|a| a.kind));
+        }
+        seen
+    };
+    let first_day = kinds(250.0, 1);
+    assert!(first_day.contains(&AnimalKind::Rabbit));
+    for kind in [AnimalKind::Bear, AnimalKind::Wolf, AnimalKind::Alligator] {
+        assert!(!first_day.contains(&kind), "{kind:?}");
+    }
+    let river = kinds(410.0, 3);
+    let meadow = kinds(200.0, 3);
+    assert!(river.contains(&AnimalKind::Alligator));
+    assert!(!meadow.contains(&AnimalKind::Alligator));
+    assert!(meadow.contains(&AnimalKind::Bear) && meadow.contains(&AnimalKind::Wolf));
+    assert!(!meadow.contains(&AnimalKind::Goat));
+}
+
 #[test]
 fn hunting_gives_meat_that_is_roasted() {
     let mut state = island();

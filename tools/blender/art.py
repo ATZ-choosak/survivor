@@ -21,11 +21,14 @@ ASSETS = os.path.join(ROOT, "crates", "game", "assets")
 FPS = 30
 
 CREATURES = ["crawler", "brute", "warden", "golem", "lord"]
-ANIMALS = ["deer", "boar", "shark", "turtle"]
+# From the pack; see wildlife.py.
+WILD = ["deer", "boar", "goat", "bear", "wolf", "alligator"]
+SMALL = ["shark", "turtle", "fox", "rabbit"]
+ANIMALS = WILD + SMALL
 TOOLS = [f"{tier}_{kind}" for kind in ("axe", "pickaxe", "spear", "hammer") for tier in ("wooden", "stone", "iron")]
 # One layer of skins.tex each, and then four to a layer.
-WHOLE = CREATURES + ["hand"]
-QUARTERS = TOOLS + ANIMALS
+WHOLE = CREATURES + ["hand"] + WILD
+QUARTERS = TOOLS + SMALL
 FIGURES = WHOLE + QUARTERS
 # In the order of `Texture` in shapes.rs.
 MATERIALS = ["sand", "grass", "soil", "rock", "plank", "bark", "metal", "cloth", "masonry", "hide", "chipped", "rope"]
@@ -55,6 +58,7 @@ PROPS = (
         "wood", "stone", "fiber", "scrap", "rope", "canvas", "resin", "coconut", "herb", "bone", "venom_gland",
         "phosphor_gland", "plank", "iron", "nails", "pulley", "iron_ore", "coal", "meat",
         "crossbow", "torch", "phosphor_torch", "marker",
+        "cup", "bowl", "roast", "bandage", "antidote", "tonic",
     )]
     + ["ship_parts/" + n for n in ("rudder", "sail", "engine")]
 )

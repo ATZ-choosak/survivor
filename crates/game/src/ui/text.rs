@@ -151,6 +151,12 @@ pub fn animal(kind: AnimalKind) -> &'static str {
         AnimalKind::Boar => "Boar",
         AnimalKind::Shark => "Shark",
         AnimalKind::Turtle => "Sea turtle",
+        AnimalKind::Goat => "Mountain goat",
+        AnimalKind::Bear => "Bear",
+        AnimalKind::Wolf => "Wolf",
+        AnimalKind::Alligator => "Alligator",
+        AnimalKind::Fox => "Fox",
+        AnimalKind::Rabbit => "Rabbit",
     }
 }
 

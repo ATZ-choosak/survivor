@@ -471,7 +471,7 @@ pub const PLACE_CLEARING: f32 = 8.5;
 // Wildlife.
 
 /// Animals around the player at the same time.
-pub const ANIMALS: usize = 10;
+pub const ANIMALS: usize = 12;
 /// They appear between these distances from the player, and are forgotten beyond the last.
 pub const ANIMAL_NEAR: f32 = 45.0;
 pub const ANIMAL_FAR: f32 = 85.0;
@@ -482,6 +482,17 @@ pub const ANIMAL_SHY: f32 = 45.0;
 pub const ANIMAL_WALK: f32 = 0.16;
 pub const BOAR_WARNING_TICKS: u32 = seconds(2);
 pub const BOAR_CHASE: f32 = 22.0;
+/// Hunters leave less time to get away.
+pub const HUNTER_WARNING_TICKS: u32 = seconds(1);
+/// Wolves notice people from this far away at night.
+pub const WOLF_NIGHT: f32 = 24.0;
+pub const WOLF_CHASE: f32 = 40.0;
+pub const ALLIGATOR_CHASE: f32 = 11.0;
+/// Goats live from here up, and alligators no further than this from water.
+pub const GOAT_HEIGHT: f32 = 45.0;
+pub const ALLIGATOR_SHORE: f32 = 9.0;
+/// An alligator swims with only its back above the water.
+pub const ALLIGATOR_FLOATS: f32 = 0.38;
 /// Sharks and turtles around a player near the sea, and how many of them are sharks.
 pub const SEA_ANIMALS: usize = 5;
 pub const SHARKS: usize = 2;
@@ -518,6 +529,36 @@ impl AnimalKind {
                 speed: 2.6,
                 damage: 0.0,
             },
+            Self::Goat => CreatureSpec {
+                max_hp: 40.0,
+                speed: 7.8,
+                damage: 0.0,
+            },
+            Self::Bear => CreatureSpec {
+                max_hp: 140.0,
+                speed: 7.2,
+                damage: 26.0,
+            },
+            Self::Wolf => CreatureSpec {
+                max_hp: 42.0,
+                speed: 7.8,
+                damage: 10.0,
+            },
+            Self::Alligator => CreatureSpec {
+                max_hp: 110.0,
+                speed: 4.4,
+                damage: 24.0,
+            },
+            Self::Fox => CreatureSpec {
+                max_hp: 18.0,
+                speed: 8.2,
+                damage: 0.0,
+            },
+            Self::Rabbit => CreatureSpec {
+                max_hp: 8.0,
+                speed: 8.4,
+                damage: 0.0,
+            },
         }
     }
 
@@ -528,6 +569,38 @@ impl AnimalKind {
             Self::Boar => 5.5,
             Self::Shark => 17.0,
             Self::Turtle => 4.0,
+            Self::Goat => 13.0,
+            Self::Bear => 8.0,
+            Self::Wolf => 7.0,
+            Self::Alligator => 6.5,
+            Self::Fox => 12.0,
+            Self::Rabbit => 9.0,
+        }
+    }
+
+    /// Its teeth or claws reach this far from its middle.
+    pub const fn reach(self) -> f32 {
+        match self {
+            Self::Deer | Self::Boar | Self::Goat | Self::Wolf | Self::Fox | Self::Rabbit => {
+                ENEMY_REACH
+            }
+            Self::Shark | Self::Turtle => 1.7,
+            Self::Bear => ENEMY_REACH + 0.4,
+            Self::Alligator => ENEMY_REACH + 0.8,
+        }
+    }
+
+    /// How many of a kind there are around a player at most.
+    pub const fn most(self) -> usize {
+        match self {
+            Self::Deer => 5,
+            Self::Boar | Self::Goat => 4,
+            Self::Shark => SHARKS,
+            Self::Turtle => SEA_ANIMALS,
+            Self::Bear => 1,
+            Self::Wolf => 3,
+            Self::Alligator | Self::Fox => 2,
+            Self::Rabbit => 4,
         }
     }
 
@@ -537,6 +610,12 @@ impl AnimalKind {
             Self::Boar => &[(ResourceKind::Meat, 4), (ResourceKind::Bone, 2)],
             Self::Shark => &[(ResourceKind::Meat, 5), (ResourceKind::Bone, 3)],
             Self::Turtle => &[(ResourceKind::Meat, 2), (ResourceKind::Bone, 2)],
+            Self::Goat => &[(ResourceKind::Meat, 3), (ResourceKind::Bone, 2)],
+            Self::Bear => &[(ResourceKind::Meat, 6), (ResourceKind::Bone, 4)],
+            Self::Wolf => &[(ResourceKind::Meat, 2), (ResourceKind::Bone, 2)],
+            Self::Alligator => &[(ResourceKind::Meat, 5), (ResourceKind::Bone, 3)],
+            Self::Fox => &[(ResourceKind::Meat, 1), (ResourceKind::Bone, 1)],
+            Self::Rabbit => &[(ResourceKind::Meat, 1)],
         }
     }
 }

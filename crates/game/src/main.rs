@@ -14,6 +14,7 @@ mod collision;
 mod felling;
 mod figures;
 mod flora;
+mod gestures;
 mod hotbar;
 mod input;
 mod lighting;
