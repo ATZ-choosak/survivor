@@ -298,6 +298,7 @@ pub(super) fn surroundings<'a, G: Ground>(
         nodes: &[],
         grid: &state.grid,
         landmarks: &[],
+        deepest: config::MAX_WADE_DEPTH,
     }
 }
 

@@ -210,9 +210,11 @@ pub fn paused(ui: &mut egui::Ui, lang: Lang, model: &mut Model) {
     });
     let keys = lang.pick(
         "WASD เดิน · Shift วิ่ง · Space กระโดด · C/Alt หลบ · Ctrl กลั้นหายใจ · คลิกซ้าย โจมตี/ตัด\n\
-         E ใช้/เก็บ · 1-8 หยิบของ · G ขว้างพลุไฟ · J บันทึก · I คราฟต์ · B สร้าง · H ซ่อม",
+         E ใช้/เก็บ · 1-8 หยิบของ · G ขว้างพลุไฟ · J บันทึก · I คราฟต์ · B สร้าง · H ซ่อม\n\
+         ในน้ำ: ว่ายไปทางที่มอง · Space ขึ้น · Ctrl ดำลง",
         "WASD move · Shift sprint · Space jump · C/Alt dodge · Ctrl hold breath · Left click attack/chop\n\
-         E use · 1-8 hotbar · G throw a flare · J journal · I craft · B build · H repair",
+         E use · 1-8 hotbar · G throw a flare · J journal · I craft · B build · H repair\n\
+         In water: swim where you look · Space up · Ctrl down",
     );
     egui::Area::new(egui::Id::unique("keys"))
         // Above the health and stamina bars, which it would cover in a narrow window.

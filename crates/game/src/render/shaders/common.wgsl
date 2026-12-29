@@ -65,7 +65,8 @@ const HIDE_LAYER = 9;
 const CHIPPED_LAYER = 10;
 const ROPE_LAYER = 11;
 
-const UNDERWATER_DISTANCE = 9.0;
+// How fast water takes the colors out of what is seen through it, per metre.
+const THROUGH_WATER = vec3<f32>(0.115, 0.034, 0.030);
 
 // The sky without sun and moon, for a unit vector. Everything below the horizon looks like the
 // horizon, so distant fog has exactly the color of the sky behind it.
@@ -90,18 +91,61 @@ fn is_underwater() -> bool {
 }
 
 // What everything fades to while the camera is below the surface.
-fn underwater_color() -> vec3<f32> {
-    return vec3<f32>(0.02, 0.14, 0.20) * (globals.light.rgb * globals.to_light.y + globals.sky_light.rgb);
+fn underwater_color(direction: vec3<f32>) -> vec3<f32> {
+    let depth = max(globals.grid.z - globals.camera.y, 0.0);
+    let light = globals.light.rgb * globals.to_light.y + globals.sky_light.rgb;
+    // Brighter above and towards the sun, dark in the deep.
+    let up = 0.5 + 0.5 * direction.y;
+    let sunny = pow(max(dot(direction, globals.to_light.xyz), 0.0), 6.0);
+    let color = mix(vec3<f32>(0.008, 0.095, 0.150), vec3<f32>(0.035, 0.330, 0.400), up * up);
+    return (color + vec3<f32>(0.03, 0.12, 0.12) * sunny) * light * exp(-0.045 * depth);
+}
+
+// The net of light that waves throw on the sea floor, around 1.
+fn caustics(at: vec2<f32>) -> f32 {
+    let time = globals.camera.w * 0.9 + 23.0;
+    let p = (at * 1.15) % 6.2831853 - 250.0;
+    var i = p;
+    var sum = 1.0;
+    for (var n = 0; n < 3; n++) {
+        let t = time * (1.0 - 3.5 / f32(n + 1));
+        i = p + vec2<f32>(cos(t - i.x) + sin(t + i.y), sin(t - i.y) + cos(t + i.x));
+        sum += 1.0 / length(p / (vec2<f32>(sin(i.x + t), cos(i.y + t)) / 0.005));
+    }
+    return pow(abs(1.17 - pow(sum / 3.0, 1.4)), 8.0);
+}
+
+// Share of the light of sun or moon that is left below the surface of the sea.
+fn sunken_light(world: vec3<f32>) -> f32 {
+    let depth = globals.grid.z - world.y;
+    if depth < 0.03 || globals.light.g <= 0.0 {
+        return 1.0;
+    }
+    let left = exp(-0.030 * depth);
+    let shown = (1.0 - smoothstep(25.0, 60.0, distance(world, globals.camera.xyz)))
+        * smoothstep(0.03, 0.9, depth) * exp(-0.045 * depth) * globals.quality.z;
+    if shown < 0.02 {
+        return left;
+    }
+    // Along the light, so that the net bends over whatever lies there.
+    let at = world.xz + globals.to_light.xz * (depth / max(globals.to_light.y, 0.3));
+    return left * mix(1.0, 0.55 + 4.6 * min(caustics(at), 0.9), shown);
 }
 
 fn with_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let offset = world - globals.camera.xyz;
     let distance = length(offset);
     if is_underwater() {
-        return mix(underwater_color(), color, exp(-distance / UNDERWATER_DISTANCE));
+        let left = exp(-distance * THROUGH_WATER);
+        return color * left + underwater_color(offset / distance) * (1.0 - exp(-0.042 * distance));
     }
     let depth = distance / globals.grid.w;
-    return mix(sky_color(offset / distance), color, exp(-depth * depth));
+    // What lies below the surface loses its red first. Light bends down on its way in, so even a
+    // grazing view passes through little more than the depth.
+    let sunk = max(globals.grid.z - world.y, 0.0);
+    let steep = offset.y / distance;
+    let way = min(sunk / sqrt(1.0 - (1.0 - steep * steep) * 0.565), distance);
+    return mix(sky_color(offset / distance), color * exp(-way * 1.3 * THROUGH_WATER), exp(-depth * depth));
 }
 
 fn cascade_light(cascade: i32, world: vec3<f32>) -> f32 {
@@ -119,6 +163,10 @@ fn cascade_light(cascade: i32, world: vec3<f32>) -> f32 {
 
 // How much of the sun or moon reaches a surface: 0 in shadow, 1 in the open.
 fn light_visibility(world: vec3<f32>, normal: vec3<f32>) -> f32 {
+    return open_sky(world, normal) * sunken_light(world);
+}
+
+fn open_sky(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     let cascades = i32(globals.quality.x);
     if cascades == 0 {
         return 1.0;

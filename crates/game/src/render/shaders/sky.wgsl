@@ -110,7 +110,7 @@ fn moon(direction: vec3<f32>, far: f32) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if is_underwater() {
-        return vec4<f32>(exposed(underwater_color()), 1.0);
+        return vec4<f32>(exposed(underwater_color(normalize(in.direction))), 1.0);
     }
     let direction = normalize(in.direction);
     var color = sky_color(direction);

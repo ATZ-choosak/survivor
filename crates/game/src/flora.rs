@@ -52,11 +52,18 @@ pub enum Plant {
     // Up to here in the order of the file.
     Creeper,
     Pebbles,
+    /// These grow on the sea floor.
+    Staghorn,
+    BrainCoral,
+    FanCoral,
+    Sponge,
+    Kelp,
+    Seagrass,
 }
 
 impl Plant {
     #[cfg(test)]
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 33] = [
         Self::Palm,
         Self::LeaningPalm,
         Self::Tree,
@@ -84,6 +91,12 @@ impl Plant {
         Self::Turf,
         Self::Creeper,
         Self::Pebbles,
+        Self::Staghorn,
+        Self::BrainCoral,
+        Self::FanCoral,
+        Self::Sponge,
+        Self::Kelp,
+        Self::Seagrass,
     ];
     /// Those that a node is drawn with come first.
     pub const OF_NODES: usize = Self::Fern as usize;
@@ -114,7 +127,13 @@ impl Plant {
             | Self::Hibiscus
             | Self::Turf
             | Self::Creeper
-            | Self::Pebbles => 1.0,
+            | Self::Pebbles
+            | Self::Staghorn
+            | Self::BrainCoral
+            | Self::FanCoral
+            | Self::Sponge
+            | Self::Kelp
+            | Self::Seagrass => 1.0,
         }
     }
 
@@ -147,7 +166,13 @@ impl Plant {
             | Self::Hibiscus
             | Self::Turf
             | Self::Creeper
-            | Self::Pebbles => 0.0,
+            | Self::Pebbles
+            | Self::Staghorn
+            | Self::BrainCoral
+            | Self::FanCoral
+            | Self::Sponge
+            | Self::Kelp
+            | Self::Seagrass => 0.0,
         }
     }
 
@@ -180,8 +205,7 @@ pub struct Mesh {
 pub fn meshes() -> impl Iterator<Item = Mesh> {
     // The file is part of the program, and a test reads it.
     let file = read(include_bytes!("../assets/flora.mesh")).expect("a broken plant file");
-    let small = [Small::Creeper, Small::Pebbles];
-    let small = small.into_iter().flat_map(|kind| {
+    let small = Small::ALL.into_iter().flat_map(|kind| {
         (0..DETAILS).map(move |detail| {
             let mesh = kind.mesh(detail);
             let vertices = mesh.vertices.iter().map(|vertex| {
@@ -194,7 +218,7 @@ pub fn meshes() -> impl Iterator<Item = Mesh> {
                     sway: vertex.sway,
                     normal: [x, y, z, part(vertex.leaf)],
                     color: [r, g, b, 0],
-                    look: [0.0, 0.0, if kind == Small::Pebbles { -3.0 } else { -1.0 }],
+                    look: [0.0, 0.0, kind.surface()],
                 }
             });
             Mesh {
@@ -287,7 +311,13 @@ pub fn remains(plant: Plant) -> Plant {
         | Plant::Hibiscus
         | Plant::Turf
         | Plant::Creeper
-        | Plant::Pebbles => plant,
+        | Plant::Pebbles
+        | Plant::Staghorn
+        | Plant::BrainCoral
+        | Plant::FanCoral
+        | Plant::Sponge
+        | Plant::Kelp
+        | Plant::Seagrass => plant,
     }
 }
 

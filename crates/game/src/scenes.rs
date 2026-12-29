@@ -1,6 +1,6 @@
 //! Situations that take long to reach by playing, set up for captures and tests.
 
-use std::f32::consts::FRAC_PI_8;
+use std::{cmp::Reverse, f32::consts::FRAC_PI_8};
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
@@ -86,10 +86,15 @@ pub enum Scene {
     Shower,
     /// The same on the peak.
     Snowfall,
+    /// Among corals and fish.
+    Reef,
+    SunkenShip,
+    /// It circles.
+    Shark,
 }
 
 impl Scene {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 43] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -130,6 +135,9 @@ impl Scene {
         Self::Animals,
         Self::Shower,
         Self::Snowfall,
+        Self::Reef,
+        Self::SunkenShip,
+        Self::Shark,
     ];
 
     pub fn name(self) -> &'static str {
@@ -174,6 +182,9 @@ impl Scene {
             Self::Animals => "animals",
             Self::Shower => "shower",
             Self::Snowfall => "snowfall",
+            Self::Reef => "reef",
+            Self::SunkenShip => "sunken-ship",
+            Self::Shark => "shark",
         }
     }
 }
@@ -428,6 +439,52 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 }
                 look.pitch = -0.18;
             }
+            Scene::Reef => {
+                dive(state, look, map, 4.5);
+            }
+            Scene::Shark => {
+                let ahead = dive(state, look, map, 8.0);
+                for (kind, far, across, up, mood) in [
+                    (
+                        AnimalKind::Shark,
+                        6.0,
+                        0.8,
+                        2.1,
+                        Mood::Threaten { ticks_left: 300 },
+                    ),
+                    (
+                        AnimalKind::Turtle,
+                        3.4,
+                        -1.7,
+                        1.0,
+                        Mood::Flee { ticks_left: 300 },
+                    ),
+                ] {
+                    let id = state.allocate_id();
+                    let to = ahead * far + ahead.perp() * across;
+                    let position = state.player.position + Vec3::new(to.x, up, to.y);
+                    state.animals.push(Animal {
+                        id,
+                        kind,
+                        position,
+                        facing: Vec2::from_angle(0.7).rotate(-ahead.perp()),
+                        hp: 1.0,
+                        mood,
+                    });
+                }
+                look.pitch = 0.0;
+            }
+            Scene::SunkenShip => {
+                let kind = LandmarkKind::SunkenShip;
+                let Some(wreck) = state.landmarks.iter().find(|l| l.kind == kind).copied() else {
+                    return;
+                };
+                let from = wreck.place([4.5, -7.0]);
+                let at = ground(map, from) + Vec3::Y * 1.2;
+                float(state, at);
+                *look = Camera::facing(at, wreck.position);
+                look.pitch = -0.12;
+            }
             Scene::Departure => {
                 state.shipyard.installed.extend(ShipPart::ALL);
                 state.shipyard.hp = config::SHIP_MAX_HP * 0.7;
@@ -515,6 +572,40 @@ fn rain() -> Shower {
     Shower::Falling {
         ticks_left: config::seconds(60),
     }
+}
+
+/// Under water.
+fn float(state: &mut GameState, at: Vec3) {
+    state.player.position = at;
+    state.player.grounded = false;
+    state.player.swimming = true;
+    state.player.light = None;
+}
+
+/// Above the thickest part of a reef near the ship where the water is about this deep. Returns
+/// the direction of the view.
+fn dive(state: &mut GameState, look: &mut Camera, map: &Heightmap, deep: f32) -> Vec2 {
+    let ship = state.shipyard.position.xz();
+    let places = (-60..=60).flat_map(|x| (-60..=60).map(move |z| Vec2::new(x as f32, z as f32)));
+    let thick = |at: Vec2| {
+        (0..12)
+            .map(|i| at + Vec2::from_angle(i as f32 * 0.52) * (1.5 + i as f32 * 0.4))
+            .filter(|at| crate::meadow::on_reef(ground(map, *at)))
+            .count()
+    };
+    let at = (places.map(|offset| ship + offset * 5.0))
+        .filter(|at| (map.height_at(at.x, at.y) + deep).abs() < 0.7)
+        .max_by_key(|at| (thick(*at), Reverse((at.distance(ship) * 10.0) as u32)));
+    let at = at.unwrap_or(ship);
+    let ahead = (0..16)
+        .map(|i| Vec2::from_angle(i as f32 * FRAC_PI_8))
+        .max_by_key(|way| thick(at + *way * 5.0))
+        .unwrap_or(Vec2::X);
+    let from = ground(map, at - ahead * 2.0) + Vec3::Y * 0.4;
+    float(state, from);
+    *look = Camera::facing(from, from + Vec3::new(ahead.x, 0.0, ahead.y));
+    look.pitch = -0.18;
+    ahead
 }
 
 /// In front of an old place.

@@ -62,6 +62,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 nodes: &state.nodes,
                 grid: &state.grid,
                 landmarks: &state.landmarks,
+                deepest: config::MAX_WADE_DEPTH,
             };
             let pace = building_defense::pace(state, &enemy);
             if pace > 0.0 {

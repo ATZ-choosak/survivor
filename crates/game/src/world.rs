@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use sim::{BossKind, Zone};
 use worldgen::{Heightmap, SEA_LEVEL, WorldConfig};
 
@@ -24,12 +24,15 @@ pub struct Sites {
     forest: Vec3,
     cave: Vec3,
     ruins: Vec3,
-    /// Room for ore caves and old places, the nearest to the beach first.
+    /// Room for ore caves and old places, the nearest to the beach first, and then places on the
+    /// sea floor.
     pub places: Vec<Vec3>,
 }
 
 /// How many places there are to explore besides the lairs.
 const PLACES: usize = 24;
+/// How many ships lie on the sea floor, at most.
+const SUNKEN: usize = 6;
 
 impl Sites {
     /// Scans the whole map, so call it at load time only.
@@ -43,6 +46,7 @@ impl Sites {
                 ruins: sites.ruins.into(),
                 places: (map.find_places(&sites, PLACES).into_iter())
                     .map(Vec3::from)
+                    .chain(sunken(map, sites.ship.into()))
                     .collect(),
             };
         }
@@ -84,6 +88,41 @@ impl Sites {
             .expect("every boss has a zone");
         self.zone(zone)
     }
+}
+
+/// Gentle places on the sea floor, deep enough to dive for. The nearest to the ship first.
+fn sunken(map: &Heightmap, ship: Vec3) -> Vec<Vec3> {
+    const WAYS: usize = 72;
+    let half = map.config().half_size();
+    let mut found: Vec<Vec3> = Vec::new();
+    let mut open: Vec<Vec3> = (0..WAYS)
+        .filter_map(|way| {
+            let out = Vec2::from_angle(way as f32 / WAYS as f32 * std::f32::consts::TAU);
+            // From the open sea towards the coast, so that lakes do not count.
+            let mut far = half * 1.3;
+            while far > half * 0.2 {
+                let at = out * far;
+                let place = Vec3::new(at.x, map.height_at(at.x, at.y), at.y);
+                let inside = at.abs().max_element() < half * 0.95;
+                if inside && place.y > SEA_LEVEL - 9.0 {
+                    let level = (0..8).all(|i| {
+                        let at = at + Vec2::from_angle(i as f32 * 0.785) * 5.0;
+                        (map.height_at(at.x, at.y) - place.y).abs() < 1.2
+                    });
+                    return (level && place.y < SEA_LEVEL - 6.0).then_some(place);
+                }
+                far -= 4.0;
+            }
+            None
+        })
+        .collect();
+    open.sort_by(|a, b| a.distance(ship).total_cmp(&b.distance(ship)));
+    for place in open {
+        if found.len() < SUNKEN && found.iter().all(|other| other.distance(place) > 220.0) {
+            found.push(place);
+        }
+    }
+    found
 }
 
 /// A new island, and its mesh on the way to the GPU.
@@ -165,5 +204,9 @@ mod tests {
                 assert!(sites.boss(*a).distance(sites.boss(*b)) > 50.0);
             }
         }
+        // Within reach of whoever swims there.
+        let sunken = sites.places.iter().filter(|at| at.y < -5.0);
+        assert!(sunken.clone().count() >= 3);
+        assert!(sunken.clone().all(|at| at.y > -sim::config::SWIM_LIMIT));
     }
 }

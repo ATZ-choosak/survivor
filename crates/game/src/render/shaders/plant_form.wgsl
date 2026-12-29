@@ -14,6 +14,8 @@ struct PlantVertex {
 const PLAIN = -1.0;
 const BARK = -2.0;
 const ROCK = -3.0;
+// Corals, whose color depends on where they stand.
+const CORAL = -4.0;
 const RINGS_LAYER = 5.0;
 // Height at which trees are cut, in the units of their mesh.
 const CUT = 0.8;

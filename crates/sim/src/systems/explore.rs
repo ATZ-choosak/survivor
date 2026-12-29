@@ -13,20 +13,25 @@ const CAVE_EVERY: usize = 4;
 
 impl GameState {
     /// Puts ore caves and old places where there is room for them. Do this before the forest
-    /// grows. Does nothing if it has been done; the trees of older games make room.
+    /// grows. On the sea floor there are sunken ships. Does nothing if it has been done; the trees of older games make room.
     pub fn settle(&mut self, places: &[Vec3]) {
         if !self.caverns.is_empty() || !self.landmarks.is_empty() {
             return;
         }
         for (index, &place) in places.iter().enumerate() {
-            if index % CAVE_EVERY == 1 && self.caverns.len() < CAVERNS {
+            let sunken = place.y < -config::MAX_WADE_DEPTH;
+            if !sunken && index % CAVE_EVERY == 1 && self.caverns.len() < CAVERNS {
                 self.caverns.push(place);
                 continue;
             }
             let nth = self.landmarks.len();
             let turn = (self.world_seed.wrapping_add(nth as u32)).wrapping_mul(0x9E37_79B9) >> 16;
             self.landmarks.push(Landmark {
-                kind: LandmarkKind::ALL[nth % LandmarkKind::ALL.len()],
+                kind: if sunken {
+                    LandmarkKind::SunkenShip
+                } else {
+                    LandmarkKind::ON_LAND[nth % LandmarkKind::ON_LAND.len()]
+                },
                 position: place,
                 facing: Vec2::from_angle(turn as f32 * 0.001),
                 searched: false,

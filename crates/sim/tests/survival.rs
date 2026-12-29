@@ -25,6 +25,8 @@ impl<F: Fn(f32, f32) -> f32> Ground for Land<F> {
 const IDLE: PlayerInput = PlayerInput {
     movement: Vec2::ZERO,
     yaw: 0.0,
+    pitch: 0.0,
+    climb: 0.0,
     sprint: false,
     jump: false,
     dodge: false,
@@ -757,7 +759,7 @@ fn a_fence_stands_on_the_ground_of_its_own_cell() {
 #[test]
 fn sliding_along_a_fence_does_not_lead_into_deep_water() {
     // Deep water begins east of x = 1.5, along the front of the fence.
-    let shore = Land(|x: f32, _z| if x > 1.5 { -3.0 } else { 1.0 });
+    let shore = Land(|x: f32, _z| if x > 1.5 { -20.0 } else { 1.0 });
     let mut state = rich_game();
     place(&mut state, BuildingKind::Fence, AHEAD);
     let diagonal = PlayerInput {

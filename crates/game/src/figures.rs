@@ -39,10 +39,12 @@ pub enum Model {
     IronHammer,
     Deer,
     Boar,
+    Shark,
+    Turtle,
 }
 
 impl Model {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -64,6 +66,8 @@ impl Model {
         Self::IronHammer,
         Self::Deer,
         Self::Boar,
+        Self::Shark,
+        Self::Turtle,
     ];
     /// The first of the tools, which are ordered by kind and then by tier.
     const TOOLS: usize = Self::WoodenAxe as usize;
@@ -84,7 +88,7 @@ impl Model {
             Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::WoodenPickaxe => 6,
             Self::StonePickaxe | Self::IronPickaxe | Self::WoodenSpear | Self::StoneSpear => 7,
             Self::IronSpear | Self::WoodenHammer | Self::StoneHammer | Self::IronHammer => 8,
-            Self::Deer | Self::Boar => 9,
+            Self::Deer | Self::Boar | Self::Shark | Self::Turtle => 9,
         }
     }
 
@@ -110,6 +114,8 @@ impl Model {
             Self::IronHammer => include_bytes!("../assets/iron_hammer.model"),
             Self::Deer => include_bytes!("../assets/deer.model"),
             Self::Boar => include_bytes!("../assets/boar.model"),
+            Self::Shark => include_bytes!("../assets/shark.model"),
+            Self::Turtle => include_bytes!("../assets/turtle.model"),
         }
     }
 
@@ -137,6 +143,8 @@ impl Model {
             Self::Brute => 1.9,
             Self::Warden | Self::Golem | Self::Lord => 3.0,
             Self::Deer | Self::Boar => 2.4,
+            Self::Shark => 3.0,
+            Self::Turtle => 1.6,
             Self::RightHand
             | Self::LeftHand
             | Self::WoodenAxe
@@ -177,7 +185,9 @@ impl Model {
             | Self::StoneHammer
             | Self::IronHammer
             | Self::Deer
-            | Self::Boar => Vec3::ZERO,
+            | Self::Boar
+            | Self::Shark
+            | Self::Turtle => Vec3::ZERO,
         }
     }
 }
@@ -739,7 +749,7 @@ fn gait(model: Model, speed: f32, standing: Clip) -> Clip {
 mod tests {
     use super::*;
 
-    const CREATURES: [Model; 7] = [
+    const CREATURES: [Model; 9] = [
         Model::Crawler,
         Model::Brute,
         Model::Warden,
@@ -747,6 +757,8 @@ mod tests {
         Model::Lord,
         Model::Deer,
         Model::Boar,
+        Model::Shark,
+        Model::Turtle,
     ];
 
     #[test]

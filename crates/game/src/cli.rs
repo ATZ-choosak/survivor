@@ -27,7 +27,8 @@ files:
                           charge, slam, stagger, departure, drowning, wreck, dials, cave, temple,
                           collapse, wreck-door, cave-door, temple-door, dread, chop, fell, felled, mine, iron-ore,
                           coal-ore, forest, river, waterfall, peak, cavern, cavern-door,
-                          shrine, tower, old-camp, stone-circle, animals, shower or snowfall
+                          shrine, tower, old-camp, stone-circle, animals, shower, snowfall,
+                          reef, sunken-ship or shark
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,

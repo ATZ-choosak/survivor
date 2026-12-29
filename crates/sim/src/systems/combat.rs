@@ -199,7 +199,10 @@ pub fn drown(state: &mut GameState, events: &mut Vec<GameEvent>) {
             (player.breath_ticks + config::BREATH_RECOVERY).min(config::BREATH_TICKS);
         return;
     }
-    player.breath_ticks = player.breath_ticks.saturating_sub(1);
+    // Whoever dives has taken a deep breath.
+    if !player.swimming || state.tick.is_multiple_of(config::DIVER_BREATH) {
+        player.breath_ticks = player.breath_ticks.saturating_sub(1);
+    }
     if player.breath_ticks == 0 && state.tick.is_multiple_of(config::TICK_HZ.into()) {
         // Dodging does not help against this.
         wound(player, config::DROWNING_DAMAGE, events);

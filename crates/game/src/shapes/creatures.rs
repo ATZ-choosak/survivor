@@ -73,11 +73,14 @@ impl Shapes {
         let model = match animal.kind {
             AnimalKind::Deer => Model::Deer,
             AnimalKind::Boar => Model::Boar,
+            AnimalKind::Shark => Model::Shark,
+            AnimalKind::Turtle => Model::Turtle,
         };
         let act = match animal.mood {
             // It eats.
             Mood::Graze { .. } => Act::Look { speed: 0.0 },
             Mood::Roam { .. } | Mood::Flee { .. } => Act::Go { speed: 0.0 },
+            Mood::Threaten { .. } if animal.kind.swims() => Act::Go { speed: 0.0 },
             Mood::Threaten { .. } => Act::Play(Clip::Charge),
             Mood::Charge { .. } if at.distance(state.player.position) < 2.2 => {
                 Act::Play(Clip::Swipe)

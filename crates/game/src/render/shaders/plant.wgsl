@@ -35,6 +35,19 @@ fn vs_main(in: PlantVertex) -> VertexOutput {
     out.clip = globals.clip_from_world * vec4<f32>(out.world, 1.0);
     out.normal = form.normal;
     out.color = vec4<f32>(in.color.rgb * in.turn.z, in.color.a);
+    if in.look.z == CORAL {
+        let own = hash(in.place.xz * 7.0);
+        let color = out.color.rgb;
+        // Whole patches turn towards another hue, single ones even more.
+        let hue = own.x * 0.6 + value_noise(in.place.xz * 0.11) * 0.8;
+        let gray = dot(color, vec3<f32>(0.5, 0.4, 0.1));
+        // Orange, pink, violet and pale yellow, as reefs are.
+        var other = vec3<f32>(1.60, 0.62, 0.25);
+        other = mix(other, vec3<f32>(1.55, 0.42, 0.80), step(0.30, own.y));
+        other = mix(other, vec3<f32>(0.80, 0.42, 1.45), step(0.60, own.y));
+        other = mix(other, vec3<f32>(1.35, 1.15, 0.45), step(0.80, own.y));
+        out.color = vec4<f32>(mix(color, other * gray * 1.35, smoothstep(0.35, 0.70, hue)), 0.0);
+    }
     out.uv = in.look.xy;
     out.layer = in.look.z;
     out.more = vec3<f32>(in.normal.w, form.fresh, form.below);

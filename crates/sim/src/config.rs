@@ -39,6 +39,23 @@ pub const MAX_SLOPE: f32 = 1.0;
 /// less deeply, but never changes where it is possible to walk.
 pub const MAX_WADE_DEPTH: f32 = 1.2;
 
+/// Nobody swims out to where the sea floor lies deeper than this: the current is too strong.
+pub const SWIM_LIMIT: f32 = 17.0;
+/// In water deeper than this the player swims.
+pub const SWIM_DEPTH: f32 = 1.3;
+/// How far below the surface the feet of a swimmer hang who keeps the head up.
+pub const FLOAT_DEPTH: f32 = 1.5;
+/// Of the walking or sprinting speed.
+pub const SWIM_FACTOR: f32 = 0.6;
+/// How fast a swimmer takes on the wanted speed, per tick.
+pub const SWIM_GRIP: f32 = 0.07;
+/// Share of the speed at which a diver at rest rises.
+pub const BUOYANCY: f32 = 0.10;
+/// Looking down more steeply than this, a swimmer dives. In radians.
+pub const DIVE_PITCH: f32 = 0.35;
+/// Swimmers use up their breath this many times more slowly.
+pub const DIVER_BREATH: u64 = 3;
+
 pub const SPRINT_STAMINA_PER_SECOND: f32 = 15.0;
 pub const STAMINA_REGEN_PER_SECOND: f32 = 10.0;
 
@@ -465,6 +482,14 @@ pub const ANIMAL_SHY: f32 = 45.0;
 pub const ANIMAL_WALK: f32 = 0.16;
 pub const BOAR_WARNING_TICKS: u32 = seconds(2);
 pub const BOAR_CHASE: f32 = 22.0;
+/// Sharks and turtles around a player near the sea, and how many of them are sharks.
+pub const SEA_ANIMALS: usize = 5;
+pub const SHARKS: usize = 2;
+/// They need this much water.
+pub const SEA_ANIMAL_DEPTH: f32 = 4.5;
+/// How long a shark circles before it bites.
+pub const SHARK_CIRCLES_TICKS: u32 = seconds(5);
+pub const SHARK_CHASE_TICKS: u32 = seconds(9);
 /// How wide an animal is for a blow or a bolt.
 pub const ANIMAL_RADIUS: f32 = 0.5;
 /// Thirst that one mouthful from a river quenches.
@@ -483,6 +508,16 @@ impl AnimalKind {
                 speed: 7.0,
                 damage: 14.0,
             },
+            Self::Shark => CreatureSpec {
+                max_hp: 90.0,
+                speed: 5.4,
+                damage: 18.0,
+            },
+            Self::Turtle => CreatureSpec {
+                max_hp: 40.0,
+                speed: 2.6,
+                damage: 0.0,
+            },
         }
     }
 
@@ -491,6 +526,8 @@ impl AnimalKind {
         match self {
             Self::Deer => 15.0,
             Self::Boar => 5.5,
+            Self::Shark => 17.0,
+            Self::Turtle => 4.0,
         }
     }
 
@@ -498,6 +535,8 @@ impl AnimalKind {
         match self {
             Self::Deer => &[(ResourceKind::Meat, 3), (ResourceKind::Bone, 1)],
             Self::Boar => &[(ResourceKind::Meat, 4), (ResourceKind::Bone, 2)],
+            Self::Shark => &[(ResourceKind::Meat, 5), (ResourceKind::Bone, 3)],
+            Self::Turtle => &[(ResourceKind::Meat, 2), (ResourceKind::Bone, 2)],
         }
     }
 }
@@ -517,6 +556,10 @@ impl LandmarkKind {
                 &[(SupplyKind::Bandage, 2), (SupplyKind::Water, 1)],
             ),
             Self::StoneCircle => (&[(VenomGland, 2), (Herb, 3)], &[(SupplyKind::Antidote, 1)]),
+            Self::SunkenShip => (
+                &[(Iron, 3), (Nails, 8), (Scrap, 4), (Canvas, 2)],
+                &[(SupplyKind::Tonic, 1), (SupplyKind::Flare, 2)],
+            ),
         }
     }
 }

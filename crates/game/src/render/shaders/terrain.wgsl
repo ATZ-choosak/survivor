@@ -119,7 +119,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // The tide leaves the sand dark and shiny.
     let level = globals.grid.z;
     let wet = 1.0 - smoothstep(0.05, 0.55, height - level + (rough - 0.5) * 0.35);
-    sand = mix(sand, WET_SAND, wet);
+    // Coral sand lies pale on the sea floor, where nothing darkens it.
+    sand = mix(sand, mix(WET_SAND, SAND * 0.80, smoothstep(0.3, 2.5, level - height)), wet);
 
     var albedo = mix(sand, grass, green);
     // From far away, the crowns of the trees that are too far to draw.

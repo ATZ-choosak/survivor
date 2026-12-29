@@ -22,12 +22,14 @@ pub struct Surroundings<'a, G> {
     pub nodes: &'a [Node],
     pub grid: &'a NodeGrid,
     pub landmarks: &'a [Landmark],
+    /// How far below the mean sea level the ground may lie.
+    pub deepest: f32,
 }
 
 impl<G: Ground> Surroundings<'_, G> {
     /// `motion`, or as much of it as the terrain and buildings allow.
     pub fn allowed_motion(&self, start: Vec3, motion: Vec2) -> Vec2 {
-        let motion = along_terrain(start, self.around_ship(start, motion), self.ground);
+        let motion = self.along_terrain(start, self.around_ship(start, motion));
         if self.enters_ship(start, motion) {
             return Vec2::ZERO;
         }
@@ -38,7 +40,7 @@ impl<G: Ground> Surroundings<'_, G> {
         [motion.with_y(0.0), motion.with_x(0.0)]
             .into_iter()
             .filter(|&motion| {
-                blocked_by(start, motion, self.ground).is_none()
+                self.blocked_by(start, motion).is_none()
                     && !self.enters_ship(start, motion)
                     && self.obstacle(start, motion).is_none()
             })
@@ -84,6 +86,7 @@ impl<G: Ground> Surroundings<'_, G> {
         }
         let ruin = (self.landmarks.iter())
             .filter(|landmark| landmark.position.xz().distance(to) < Landmark::REACH)
+            .filter(|landmark| start.y < landmark.position.y + Landmark::TOP)
             .flat_map(|landmark| landmark.solids())
             .find(|&(middle, radius)| enters(middle, radius));
         if let Some((middle, _)) = ruin {
@@ -95,6 +98,45 @@ impl<G: Ground> Surroundings<'_, G> {
             .filter(|node| node.stands())
             .find(|node| enters(node.position.xz(), node.kind.radius()))
             .map(|node| node.position.xz())
+    }
+
+    /// `motion` if the terrain allows it, else its part along the steep or deep place, else zero.
+    fn along_terrain(&self, start: Vec3, motion: Vec2) -> Vec2 {
+        let blocked = |motion| self.blocked_by(start, motion);
+        let Some(reason) = blocked(motion) else {
+            return motion;
+        };
+        let uphill =
+            slope(self.ground, start + Vec3::new(motion.x, 0.0, motion.y)).normalize_or_zero();
+        let along = motion - uphill * motion.dot(uphill);
+        // A straight step along a curved edge can end just past it, so also try leaning away.
+        let away = match reason {
+            Blocked::Steep => -uphill,
+            Blocked::Deep => uphill,
+        };
+        let leaning = along + away * along.length() * 0.2;
+        [along, leaning.clamp_length_max(along.length())]
+            .into_iter()
+            .find(|&motion| blocked(motion).is_none())
+            .unwrap_or(Vec2::ZERO)
+    }
+
+    fn blocked_by(&self, start: Vec3, motion: Vec2) -> Option<Blocked> {
+        let ground = self.ground;
+        // Absorbs rounding when walking level along a slope.
+        const LEVEL: f32 = 1e-4;
+        let end = start + Vec3::new(motion.x, 0.0, motion.y);
+        let here = ground.height_at(start.x, start.z);
+        let there = ground.height_at(end.x, end.z);
+
+        // Judge the ground itself, not the rise of this step: crossing a cliff at an angle rises gently.
+        if there - start.y > LEVEL && slope(ground, end).length() > config::MAX_SLOPE + 1e-3 {
+            return Some(Blocked::Steep);
+        }
+        // Fixed to the mean sea level: a limit that rose with the tide would trap anyone who waded
+        // out earlier behind every small dip in the seabed.
+        let too_deep = there < -self.deepest && there < here;
+        too_deep.then_some(Blocked::Deep)
     }
 
     /// The solid building that this motion would push into.
@@ -139,43 +181,6 @@ pub fn keel(ship: Vec2, at: Vec2) -> Vec2 {
 enum Blocked {
     Steep,
     Deep,
-}
-
-/// `motion` if the terrain allows it, else its part along the steep or deep place, else zero.
-fn along_terrain(start: Vec3, motion: Vec2, ground: &impl Ground) -> Vec2 {
-    let blocked = |motion| blocked_by(start, motion, ground);
-    let Some(reason) = blocked(motion) else {
-        return motion;
-    };
-    let uphill = slope(ground, start + Vec3::new(motion.x, 0.0, motion.y)).normalize_or_zero();
-    let along = motion - uphill * motion.dot(uphill);
-    // A straight step along a curved edge can end just past it, so also try leaning away.
-    let away = match reason {
-        Blocked::Steep => -uphill,
-        Blocked::Deep => uphill,
-    };
-    let leaning = along + away * along.length() * 0.2;
-    [along, leaning.clamp_length_max(along.length())]
-        .into_iter()
-        .find(|&motion| blocked(motion).is_none())
-        .unwrap_or(Vec2::ZERO)
-}
-
-fn blocked_by(start: Vec3, motion: Vec2, ground: &impl Ground) -> Option<Blocked> {
-    // Absorbs rounding when walking level along a slope.
-    const LEVEL: f32 = 1e-4;
-    let end = start + Vec3::new(motion.x, 0.0, motion.y);
-    let here = ground.height_at(start.x, start.z);
-    let there = ground.height_at(end.x, end.z);
-
-    // Judge the ground itself, not the rise of this step: crossing a cliff at an angle rises gently.
-    if there - start.y > LEVEL && slope(ground, end).length() > config::MAX_SLOPE + 1e-3 {
-        return Some(Blocked::Steep);
-    }
-    // Fixed to the mean sea level: a limit that rose with the tide would trap anyone who waded
-    // out earlier behind every small dip in the seabed.
-    let too_deep = there < -config::MAX_WADE_DEPTH && there < here;
-    too_deep.then_some(Blocked::Deep)
 }
 
 /// Uphill direction in `(x, z)`, with the rise over run as its length.

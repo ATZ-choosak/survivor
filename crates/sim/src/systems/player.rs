@@ -6,15 +6,17 @@ use super::{
 };
 use crate::{
     config::{self, TICK_SECONDS},
-    model::{Player, PlayerAction, PlayerInput, ShipPart},
+    model::{Player, PlayerAction, PlayerInput, ShipPart, ToolKind},
 };
 
-/// `recovery` is a factor on how fast stamina comes back.
+/// `recovery` is a factor on how fast stamina comes back, `water` the height of the surface of
+/// water that can be swum in.
 pub fn step(
     player: &mut Player,
     input: &PlayerInput,
     recovery: f32,
     around: &Surroundings<impl Ground>,
+    water: Option<f32>,
 ) {
     let ground = around.ground;
     if input.yaw.is_finite() {
@@ -22,6 +24,12 @@ pub fn step(
     }
     let direction = world_direction(input.movement, player.yaw);
     advance_action(player, input, direction);
+    let water = water.filter(|water| water - player.position.y > config::SWIM_DEPTH);
+    player.swimming = water.is_some();
+    if let Some(water) = water {
+        swim(player, input, recovery, around, water);
+        return;
+    }
     let velocity = match player.action {
         PlayerAction::Dodge { direction, .. } => direction * config::DODGE_SPEED,
         PlayerAction::Free | PlayerAction::Attack { .. } => {
@@ -56,6 +64,62 @@ pub fn step(
     player.position = Vec3::new(x, y.max(floor), z);
     player.velocity.x = motion.x / TICK_SECONDS;
     player.velocity.z = motion.y / TICK_SECONDS;
+}
+
+/// Moves in the direction of the view, with the feet at most [`config::FLOAT_DEPTH`] below the
+/// surface unless the player dives.
+fn swim(
+    player: &mut Player,
+    input: &PlayerInput,
+    recovery: f32,
+    around: &Surroundings<impl Ground>,
+    water: f32,
+) {
+    let start = player.position;
+    let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+    let pitch = finite(input.pitch).clamp(-1.5, 1.5);
+    let below = water - start.y > config::MOUTH_HEIGHT;
+    // At the surface, looking around does not dive.
+    let pitch = if below || pitch < -config::DIVE_PITCH {
+        pitch
+    } else {
+        0.0
+    };
+    let ahead = Vec2::new(input.movement.x, input.movement.y * pitch.cos());
+    let direction = world_direction(ahead, player.yaw);
+    let climb = finite(input.climb) + finite(input.movement.y).clamp(-1.0, 1.0) * pitch.sin();
+    let moving = direction != Vec2::ZERO || climb != 0.0;
+    let speed = spend_stamina(player, input.sprint && moving, recovery) * config::SWIM_FACTOR;
+    let rise = if climb == 0.0 {
+        config::BUOYANCY
+    } else {
+        climb
+    };
+    let wanted = Vec3::new(direction.x, rise.clamp(-1.0, 1.0), direction.y);
+    let wanted = wanted.clamp_length_max(1.0) * speed;
+    let velocity = player.velocity.lerp(wanted, config::SWIM_GRIP);
+
+    let motion = around.allowed_motion(start, Vec2::new(velocity.x, velocity.z) * TICK_SECONDS);
+    let (x, z) = (start.x + motion.x, start.z + motion.y);
+    let floor = around.floor_at(Vec2::new(x, z), start.y);
+    let mut y = start.y + velocity.y * TICK_SECONDS;
+    let top = water - config::FLOAT_DEPTH;
+    if y > top {
+        // Whoever has just waded in sinks gently.
+        y = top.max(start.y.min(y) - TICK_SECONDS);
+    }
+    let y = y.max(floor);
+    player.velocity = Vec3::new(
+        motion.x / TICK_SECONDS,
+        (y - start.y) / TICK_SECONDS,
+        motion.y / TICK_SECONDS,
+    );
+    player.position = Vec3::new(x, y, z);
+    player.grounded = false;
+    // No flame burns down there.
+    if below && player.light == Some(ToolKind::Torch) {
+        player.light = None;
+    }
 }
 
 /// Counts down the current action, or starts the one that was pressed.

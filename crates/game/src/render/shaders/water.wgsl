@@ -85,11 +85,11 @@ fn foam(at: vec2<f32>, shore: f32, pixel: f32) -> f32 {
     return clamp(max(edge, breakers * 0.8), 0.0, 1.0);
 }
 
-const SHALLOW = vec3<f32>(0.060, 0.43, 0.40);
-const DEEP = vec3<f32>(0.012, 0.115, 0.19);
+const SHALLOW = vec3<f32>(0.035, 0.36, 0.37);
+const DEEP = vec3<f32>(0.008, 0.090, 0.175);
 const FOAM = vec3<f32>(0.72, 0.75, 0.76);
-// Per metre of water that the view passes through.
-const ABSORPTION = 0.42;
+// Light scattered towards the eyes, per metre of water that the view passes through.
+const ABSORPTION = 0.115;
 
 @fragment
 fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
@@ -110,9 +110,19 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let daylight = globals.light.rgb * (to_light.y * visible) + globals.sky_light.rgb;
 
     if is_underwater() {
-        // From below: a bright ceiling.
-        let color = with_fog(SHALLOW * daylight * 1.5, world);
-        return vec4<f32>(exposed(color), 1.0);
+        // From below, the whole sky is seen through a round window overhead. Around it the
+        // surface is a mirror.
+        let water = waves(at, dx, dy);
+        let normal = normalize(vec3<f32>(water.slope.x * 1.6, -1.0, water.slope.y * 1.6));
+        let out = refract(-view, normal, 1.33);
+        var color = underwater_color(reflect(-view, normal)) * 1.25;
+        if dot(out, out) > 0.0 {
+            let sun = pow(max(dot(out, to_light), 0.0), 220.0) * 5.0;
+            let sky = sky_color(vec3<f32>(out.x, max(out.y, 0.0), out.z)) + globals.light.rgb * sun;
+            let through = smoothstep(0.0, 0.62, out.y) * (0.80 + 0.20 * smoothstep(-0.12, 0.12, water.slope.x + water.slope.y));
+            color = mix(color, sky * vec3<f32>(0.72, 0.95, 1.0), through);
+        }
+        return vec4<f32>(exposed(with_fog(color, world)), 1.0);
     }
 
     let ground = seabed(at);
@@ -145,7 +155,7 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     // Light refracts down, so even a grazing view passes through little more than the depth.
     let cos_below = sqrt(1.0 - (1.0 - view.y * view.y) * 0.565);
     let opacity = 1.0 - exp(-ABSORPTION * depth / cos_below);
-    let body = mix(DEEP, SHALLOW, exp(-0.20 * depth)) * daylight;
+    let body = mix(DEEP, SHALLOW, exp(-0.13 * depth)) * daylight;
 
     let area = abs(dx.x * dy.y - dx.y * dy.x);
     let white = foam(at, depth / clamp(ground.slope, 0.02, 1.0), sqrt(area));

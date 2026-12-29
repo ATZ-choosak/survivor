@@ -29,7 +29,7 @@ pub struct Sprout {
 pub const SMALL: [u16; 4] = [0, 0, 0, u16::MAX];
 
 /// The kinds that are spread, in the order they are stored in.
-pub const KINDS: [Plant; 9] = [
+pub const KINDS: [Plant; 15] = [
     Plant::Grass,
     Plant::Fern,
     Plant::BroadLeaf,
@@ -39,11 +39,19 @@ pub const KINDS: [Plant; 9] = [
     Plant::Reed,
     Plant::Flowers,
     Plant::Hibiscus,
+    Plant::Staghorn,
+    Plant::BrainCoral,
+    Plant::FanCoral,
+    Plant::Sponge,
+    Plant::Kelp,
+    Plant::Seagrass,
 ];
 /// Side of a cell in metres.
 pub const CELL: f32 = 16.0;
 /// Average distance between two places where something may grow.
 const SPACING: f32 = 1.25;
+/// Heights between which corals and sea grass grow.
+const REEF: std::ops::Range<f32> = -15.0..-2.0;
 /// Kept free around the ship.
 const SHIPYARD: f32 = 7.0;
 
@@ -115,8 +123,8 @@ impl Meadow {
             let corner = Vec3::new((cell % side) as f32, 0.0, (cell / side) as f32) * CELL
                 - Vec3::new(half, 0.0, half);
             let middle = corner + Vec3::new(CELL / 2.0, 0.0, CELL / 2.0);
-            // The sea bed has nothing to show.
-            if map.height_at(middle.x, middle.z) < -4.0 {
+            // Too dark for anything to grow.
+            if map.height_at(middle.x, middle.z) < REEF.start - 1.0 {
                 continue;
             }
             for i in 0..steps * steps {
@@ -167,7 +175,8 @@ impl Meadow {
             if ends[KINDS.len()] > first {
                 meadow.cells.push(Cell {
                     min: corner.with_y(low - 0.5),
-                    max: (corner + Vec3::new(CELL, 0.0, CELL)).with_y(high + 2.5),
+                    // Kelp is the tallest.
+                    max: (corner + Vec3::new(CELL, 0.0, CELL)).with_y(high + 4.2),
                     ends,
                 });
             }
@@ -185,6 +194,9 @@ pub fn thicket(x: f32, z: f32) -> f32 {
 /// Index into [`KINDS`] and size of what grows at a place.
 fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     let Vec3 { x, y, z } = place;
+    if REEF.contains(&y) {
+        return reef_at(place, steep, choice);
+    }
     if y < 1.75 || y > 108.0 || steep > 0.95 {
         return None;
     }
@@ -218,13 +230,52 @@ fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     }
 }
 
+/// Corals stand where this is above 0.1.
+fn reefs(x: f32, z: f32) -> f32 {
+    (x * 0.061 + (z * 0.043).sin() * 1.7).sin() * (z * 0.057 - 0.4).cos()
+        + 0.45 * (x * 0.21 + z * 0.16).sin()
+}
+
+/// Whether corals stand close together here.
+pub fn on_reef(place: Vec3) -> bool {
+    REEF.contains(&place.y) && reefs(place.x, place.z) > 0.5
+}
+
+/// The same for the sea floor: reefs with clear sand between them, and meadows of sea grass.
+fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
+    let Vec3 { x, y, z } = place;
+    if steep > 1.5 {
+        return None;
+    }
+    let reefs = reefs(x, z);
+    let dense = ((reefs - 0.10) * 1.8).clamp(0.0, 1.0) * ((-1.9 - y) / 1.2).clamp(0.0, 1.0);
+    if dense > 0.0 {
+        // Kelp needs room to stand upright.
+        let kelp = if y < -5.5 { 0.10 } else { 0.0 };
+        return match choice / (0.08 + 0.82 * dense) {
+            c if c < 0.34 => Some((9, 1.15)),
+            c if c < 0.56 => Some((10, 1.0)),
+            c if c < 0.74 => Some((11, 1.0)),
+            c if c < 0.90 => Some((12, 1.0)),
+            c if c < 0.90 + kelp => Some((13, 1.0)),
+            _ => None,
+        };
+    }
+    match choice {
+        c if c < 0.006 => Some((5, 1.6)),
+        c if c < 0.45 * (-0.35 - reefs).max(0.0) && y > -8.0 => Some((14, 1.0)),
+        c if c > 0.985 && y < -6.0 => Some((13, 1.0)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::world::Generated;
 
     #[test]
-    fn plants_grow_on_dry_land_inside_their_cells() {
+    fn plants_grow_inside_their_cells_and_out_of_the_surf() {
         let world = Generated::new(1).unwrap().world;
         let meadow = Meadow::grow(&world.map, world.sites.ship);
         assert!(
@@ -239,7 +290,8 @@ mod tests {
             next = cell.ends[KINDS.len()];
             for sprout in &meadow.sprouts[cell.ends[0] as usize..next as usize] {
                 assert!(sprout.place.cmpge(cell.min).all() && sprout.place.cmple(cell.max).all());
-                assert!(sprout.place.y > 1.4 && sprout.scale > 0.0);
+                assert!(sprout.place.y > 1.4 || sprout.place.y < -1.9);
+                assert!(sprout.scale > 0.0);
             }
         }
         assert_eq!(next as usize, meadow.sprouts.len());

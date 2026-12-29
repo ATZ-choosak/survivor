@@ -139,6 +139,8 @@ impl Controls {
             attack: self.presses.attack,
             interact: self.presses.interact,
             hold_breath: self.down,
+            pitch: 0.0,
+            climb: self.vertical(),
             command: None,
         };
         self.clear_presses();

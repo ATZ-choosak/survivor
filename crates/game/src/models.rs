@@ -6,6 +6,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
+mod reef;
+
 /// Must match the inputs of shaders/entity.wgsl.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -337,13 +339,46 @@ fn hull(mesh: &mut Mesh, patches: bool) {
 pub enum Small {
     Creeper,
     Pebbles,
+    Staghorn,
+    BrainCoral,
+    FanCoral,
+    Sponge,
+    Kelp,
+    Seagrass,
 }
 
 impl Small {
+    /// In the order of [`crate::flora::Plant`].
+    pub const ALL: [Self; 8] = [
+        Self::Creeper,
+        Self::Pebbles,
+        Self::Staghorn,
+        Self::BrainCoral,
+        Self::FanCoral,
+        Self::Sponge,
+        Self::Kelp,
+        Self::Seagrass,
+    ];
+
+    /// The surface in shaders/plant_form.wgsl.
+    pub fn surface(self) -> f32 {
+        match self {
+            Self::Creeper | Self::Kelp | Self::Seagrass => -1.0,
+            Self::Pebbles => -3.0,
+            Self::Staghorn | Self::BrainCoral | Self::FanCoral | Self::Sponge => -4.0,
+        }
+    }
+
     /// `detail` is 0 for the finest mesh and 2 for the simplest.
     pub fn mesh(self, detail: usize) -> Mesh {
         let mut mesh = Mesh::default();
         match self {
+            Self::Staghorn => reef::staghorn(&mut mesh, detail),
+            Self::BrainCoral => reef::brain(&mut mesh, detail),
+            Self::FanCoral => reef::fan(&mut mesh, detail),
+            Self::Sponge => reef::sponge(&mut mesh, detail),
+            Self::Kelp => reef::ribbons(&mut mesh, detail, &reef::KELP),
+            Self::Seagrass => reef::ribbons(&mut mesh, detail, &reef::SEAGRASS),
             Self::Creeper => {
                 for i in 0..[14, 8, 5][detail] {
                     let turn = chance(61, i) * TAU;
@@ -453,6 +488,18 @@ mod tests {
                 .map(|v| v.position.abs().max_element())
                 .fold(0.0, f32::max);
             assert!((0.85..=1.1).contains(&largest), "{shape:?}: {largest}");
+        }
+    }
+
+    #[test]
+    fn small_things_get_cheaper_with_distance() {
+        for small in Small::ALL {
+            let counts = [0, 1, 2].map(|detail| {
+                let mesh = small.mesh(detail);
+                check(&format!("{small:?}"), &mesh, 1300);
+                mesh.indices.len()
+            });
+            assert!(counts.is_sorted_by(|a, b| a > b), "{small:?}: {counts:?}");
         }
     }
 

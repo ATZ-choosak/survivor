@@ -25,7 +25,10 @@ mod wildlife;
 use glam::Vec3Swizzles;
 use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
-use crate::model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState};
+use crate::{
+    config,
+    model::{GameEvent, GameState, PlayerCommand, PlayerInput, Rejection, RunState},
+};
 pub use building_defense::Operation;
 pub use cave_env::{
     CAVERNS, Depths, Doors, Handle, Mark, Plan, TILE, TILES, Tile, lair_at, plan, plan_at, plans,
@@ -76,9 +79,13 @@ impl GameState {
             nodes: &self.nodes,
             grid: &self.grid,
             landmarks: &self.landmarks,
+            deepest: config::SWIM_LIMIT,
         };
         let recovery = self.recovery();
-        player::step(&mut self.player, input, recovery, &around);
+        // The water in the lairs is no place to swim.
+        let at = self.player.position;
+        let water = (self.below().is_none()).then(|| self.water_at(at, ground));
+        player::step(&mut self.player, input, recovery, &around, water);
         self.player.depth = self.depth_at(self.player.position, ground);
         survival::footsteps(self, input);
         survival::step(self, input, ground, events);

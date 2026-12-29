@@ -56,6 +56,8 @@ const USE: PlayerInput = PlayerInput {
     interact: true,
     movement: Vec2::ZERO,
     yaw: 0.0,
+    pitch: 0.0,
+    climb: 0.0,
     sprint: false,
     jump: false,
     dodge: false,
@@ -299,4 +301,83 @@ fn a_river_quenches_thirst() {
     assert!(state.player.vitals.thirst > 60.0);
     state.player.vitals.thirst = 99.0;
     assert_eq!(state.handle(), None);
+}
+
+/// A bay, eight metres deep everywhere.
+struct Bay;
+
+impl Ground for Bay {
+    fn height_at(&self, _: f32, _: f32) -> f32 {
+        -8.0
+    }
+}
+
+fn swim(state: &mut GameState, input: PlayerInput, ticks: u32) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        state.step(&input, &Bay, &mut events);
+    }
+    events
+}
+
+fn afloat(places: &[Vec3]) -> GameState {
+    let mut state = GameState::new(7, Vec3::NEG_Y, Vec3::X * 300.0, |_| Vec3::X * 400.0);
+    state.settle(places);
+    state
+}
+
+#[test]
+fn a_sunken_ship_is_searched_by_diving() {
+    let mut state = afloat(&[Vec3::new(0.0, -8.0, 0.0)]);
+    let wreck = state.landmarks[0];
+    assert_eq!(wreck.kind, LandmarkKind::SunkenShip);
+    for (middle, radius) in wreck.solids() {
+        assert!(middle.distance(wreck.chest()) > radius + config::BODY_RADIUS);
+        assert!(middle.distance(wreck.position.xz()) + radius < Landmark::REACH);
+    }
+    let chest = wreck.chest();
+    state.player.position = Vec3::new(chest.x, -1.5, chest.y);
+    let tools = &mut state.player.inventory.tools;
+    tools.insert(ToolKind::Torch, ToolTier::Wood);
+    state.player.light = Some(ToolKind::Torch);
+    swim(&mut state, PlayerInput::default(), 10);
+    assert!(state.player.swimming && state.handle().is_none());
+    assert!(state.player.light.is_some());
+    // Straight down, by looking there.
+    let dive = PlayerInput {
+        movement: Vec2::Y,
+        pitch: -1.5,
+        ..PlayerInput::default()
+    };
+    swim(&mut state, dive, seconds(4));
+    assert!(state.player.position.y < -6.5, "{}", state.player.position);
+    assert!(state.player.light.is_none(), "a torch burns under water");
+    assert_eq!(state.handle(), Some(Handle::Chest(0)));
+    let events = swim(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::LandmarkSearched(LandmarkKind::SunkenShip)));
+    assert!(state.player.breath_ticks > config::BREATH_TICKS / 2);
+    let saved = save::to_json(&state, 0).unwrap();
+    assert_eq!(save::from_json(&saved, 0).unwrap(), state);
+}
+
+#[test]
+fn sharks_circle_before_they_bite_and_turtles_never_do() {
+    let mut state = afloat(&[]);
+    for (kind, bites) in [(AnimalKind::Turtle, false), (AnimalKind::Shark, true)] {
+        state.player.hp = config::PLAYER_MAX_HP;
+        animal(&mut state, kind, Vec3::new(0.0, -4.0, -10.0));
+        swim(&mut state, PlayerInput::default(), seconds(4));
+        assert_eq!(state.player.hp, config::PLAYER_MAX_HP, "{kind:?}");
+        swim(&mut state, PlayerInput::default(), seconds(11));
+        assert_eq!(state.player.hp < config::PLAYER_MAX_HP, bites, "{kind:?}");
+        for animal in &state.animals {
+            assert!((-7.5..-0.5).contains(&animal.position.y), "{animal:?}");
+        }
+    }
+    // Nothing of the sea comes on land, and nothing of the land into the sea.
+    let sea = state.animals.iter().filter(|a| a.kind.swims()).count();
+    assert!(sea == state.animals.len() && sea <= config::SEA_ANIMALS);
+    let mut state = island();
+    run(&mut state, PlayerInput::default(), seconds(30));
+    assert!(state.animals.iter().all(|a| !a.kind.swims()));
 }

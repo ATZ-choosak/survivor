@@ -19,6 +19,8 @@ const SHIP: Vec3 = Vec3::new(5.0, 1.0, 5.0);
 const IDLE: PlayerInput = PlayerInput {
     movement: Vec2::ZERO,
     yaw: 0.0,
+    pitch: 0.0,
+    climb: 0.0,
     sprint: false,
     jump: false,
     dodge: false,
@@ -62,19 +64,25 @@ fn run_on(
 }
 
 #[test]
-fn high_tide_drowns_only_whoever_stays_under_for_too_long() {
-    let seabed = Land(|_, _| -1.0);
+fn the_sea_drowns_only_whoever_stays_under_for_too_long() {
+    let seabed = Land(|_, _| -4.0);
+    let breath = BREATH_TICKS * DIVER_BREATH as u32;
     let high = u64::from(TIDE_PERIOD_TICKS / 4);
     let mut state = new_game();
-    state.player.position.y = -1.0;
-    state.tick = high - u64::from(BREATH_TICKS / 2);
-    run_on(&mut state, IDLE, &seabed, BREATH_TICKS - 1);
+    state.player.position.y = -4.0;
+    state.tick = high - u64::from(breath / 2);
+    let down = PlayerInput {
+        climb: -1.0,
+        ..IDLE
+    };
+    run_on(&mut state, down, &seabed, breath - 4);
     assert_eq!(state.player.hp, PLAYER_MAX_HP);
-    assert_eq!(state.player.breath_ticks, 1);
+    assert!((1..=2).contains(&state.player.breath_ticks));
+    run_on(&mut state, down, &seabed, 6);
     // Dodging does not help.
     let dodge = PlayerInput {
         dodge: true,
-        ..IDLE
+        ..down
     };
     let events = run_on(&mut state, dodge, &seabed, 2 * TICK_HZ);
     assert_eq!(events.len(), 2, "{events:?}");
@@ -89,10 +97,13 @@ fn high_tide_drowns_only_whoever_stays_under_for_too_long() {
     // Standing on land that has risen under them.
     assert_eq!(state.player.breath_ticks, BREATH_TICKS);
 
-    let mut low = new_game();
-    low.player.position.y = -1.0;
-    low.tick = 3 * high - u64::from(BREATH_TICKS);
-    assert!(run_on(&mut low, IDLE, &seabed, 2 * BREATH_TICKS).is_empty());
+    // Left alone, a body rises and floats with the head above the water.
+    let mut afloat = new_game();
+    afloat.player.position.y = -4.0;
+    assert!(run_on(&mut afloat, IDLE, &seabed, 60 * TICK_HZ).is_empty());
+    assert!(afloat.player.swimming);
+    assert!((afloat.player.depth - FLOAT_DEPTH).abs() < 0.05);
+    assert_eq!(afloat.player.breath_ticks, BREATH_TICKS);
 }
 
 #[test]

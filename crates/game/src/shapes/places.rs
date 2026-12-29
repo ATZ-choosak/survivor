@@ -91,6 +91,7 @@ impl Shapes {
             LandmarkKind::Tower => self.tower(&spot),
             LandmarkKind::Camp => self.old_camp(&spot, time),
             LandmarkKind::StoneCircle => self.stone_circle(&spot),
+            LandmarkKind::SunkenShip => self.sunken_ship(&spot),
         }
         let [right, back] = landmark.kind.chest();
         self.chest(&spot.stand(right, back, 0.0), landmark.searched);
@@ -368,6 +369,150 @@ impl Shapes {
         let slab = table.block(Vec3::NEG_Y * 0.10, v(2.8, 0.3, 2.4), OLD_STONE * 0.8);
         casters.push(slab.shaped(Shape::Cylinder).stone().worn(0.3));
         moss(casters, spot, 16, 5.2);
+    }
+
+    /// The front half of a ship that broke on the reef, with its mast beside it.
+    fn sunken_ship(&mut self, spot: &Spot) {
+        let casters = &mut self.casters;
+        let old = v(0.30, 0.25, 0.16);
+        // Everything leans with the hull.
+        let hull = spot.pose.joint(
+            v(0.0, -0.25, 0.0),
+            Quat::from_euler(glam::EulerRot::XYZ, 0.06, 0.0, 0.13),
+        );
+        // Half the width of the hull at a place along it, and its height there.
+        let wide = |z: f32| 1.75 * (1.0 - ((-z - 0.6) / 3.9).clamp(0.0, 1.0).powf(2.4)).sqrt();
+        let rim = |z: f32| 1.75 + 0.9 * ((-z - 1.0) / 3.4).clamp(0.0, 1.0).powi(2);
+        let point = |z: f32, up: f32, side: f32| {
+            let round = (up * std::f32::consts::FRAC_PI_2).sin().powf(0.7);
+            v(side * wide(z) * round, rim(z) * up * up.sqrt(), z)
+        };
+        let keel = hull.board(v(0.0, 0.0, -4.2), v(0.0, 0.0, 3.2), 0.30, 0.26, old * 0.8);
+        casters.push(keel.worn(0.6));
+        let stem = hull.bar(v(0.0, 0.0, -4.2), v(0.0, 3.2, -4.75), 0.28, old * 0.8);
+        casters.push(stem.wood().worn(0.6));
+        for rib in 0..11 {
+            let z = -3.7 + 0.66 * rib as f32;
+            for side in [-1.0, 1.0] {
+                // Behind, only stumps are left.
+                let id = rib * 2 + i32::from(side > 0.0);
+                let left = if z > 1.6 {
+                    0.35 + 0.5 * spot.own(id, 41)
+                } else {
+                    1.12
+                };
+                for step in 0..4 {
+                    let (from, to) = (step as f32 / 4.0, (step + 1) as f32 / 4.0);
+                    if from * 1.12 >= left {
+                        continue;
+                    }
+                    let end = (to * 1.12).min(left);
+                    let bar = hull.bar(point(z, from * 1.12, side), point(z, end, side), 0.15, old);
+                    casters.push(bar.wood().worn(0.5));
+                }
+            }
+        }
+        for strake in 1..9 {
+            let up = strake as f32 / 8.5;
+            for part in 0..5 {
+                for side in [-1.0, 1.0] {
+                    let id = strake * 10 + part * 2 + i32::from(side > 0.0);
+                    if spot.own(id, 42) < 0.26 {
+                        continue;
+                    }
+                    let (from, to) = (-4.0 + 1.1 * part as f32, -2.93 + 1.1 * part as f32);
+                    let (a, b) = (point(from, up, side), point(to, up, side));
+                    let shade = old * (0.8 + 0.6 * spot.own(id, 43)) * v(0.9, 1.08, 0.95);
+                    let along = b - a;
+                    // As steep as the hull is there.
+                    let out =
+                        point(from, (up + 0.08).min(1.0), side) - point(from, up - 0.08, side);
+                    let axis = along.normalize_or(Vec3::Z);
+                    let rise = (out - axis * out.dot(axis)).normalize_or(Vec3::Y);
+                    let turn =
+                        Quat::from_mat3(&glam::Mat3::from_cols(axis, rise, axis.cross(rise)));
+                    let plank = hull.joint((a + b) / 2.0, turn);
+                    let size = v(along.length() * 1.02, 0.27, 0.06);
+                    casters.push(plank.block(Vec3::ZERO, size, shade).wood().worn(0.55));
+                }
+            }
+        }
+        // What is left of the deck, around the hatch above the chest.
+        for board in 0..7 {
+            let z = -3.4 + 0.30 * board as f32;
+            let half = wide(z) * 0.94;
+            let y = rim(z) * 0.82;
+            let to = half * if board > 4 { 0.1 } else { 1.0 };
+            let shade = old * (0.9 + 0.5 * spot.own(board, 44));
+            let deck = hull.joint(v((to - half) / 2.0, y, z), Quat::IDENTITY);
+            casters.push(
+                deck.block(Vec3::ZERO, v(half + to, 0.06, 0.27), shade)
+                    .wood()
+                    .worn(0.6),
+            );
+        }
+        // The mast has fallen over the side.
+        let foot = spot.stand(0.6, -1.4, 0.0);
+        let mast = foot.bar(v(0.0, 1.5, 0.0), v(4.6, 0.25, 2.4), 0.26, old * 0.9);
+        casters.push(mast.wood().worn(0.5));
+        let yard = spot.stand(4.4, 0.6, 0.5);
+        casters.push(
+            yard.bar(v(-1.5, 0.2, 0.0), v(1.6, 0.35, 0.3), 0.15, old)
+                .wood(),
+        );
+        let anchor = spot.stand(-2.9, -4.2, 0.7);
+        let iron = |bar: Block| bar.metal().worn(1.0);
+        casters.push(iron(anchor.bar(
+            v(0.0, 0.05, 0.0),
+            v(0.2, 1.3, 0.3),
+            0.12,
+            RUST,
+        )));
+        casters.push(iron(anchor.bar(
+            v(0.0, 0.05, 0.0),
+            v(-0.55, 0.45, 0.0),
+            0.12,
+            RUST,
+        )));
+        casters.push(iron(anchor.bar(
+            v(0.0, 0.05, 0.0),
+            v(0.55, 0.40, 0.1),
+            0.12,
+            RUST,
+        )));
+        casters.push(iron(anchor.bar(
+            v(-0.2, 1.15, 0.27),
+            v(0.55, 1.2, 0.27),
+            0.09,
+            RUST,
+        )));
+        // Loose planks and cargo.
+        for i in 0..12 {
+            let at = (6.0 * spot.own(i, 45) - 3.0, 1.8 + 3.6 * spot.own(i, 46));
+            let pose = spot.stand(at.0, at.1, spot.own(i, 47) * TAU);
+            let long = 0.7 + 1.3 * spot.own(i, 48);
+            let block = if i % 4 == 0 {
+                pose.bar(v(-0.4, 0.22, 0.0), v(0.4, 0.26, 0.0), 0.55, old * 1.2)
+            } else {
+                pose.block(Vec3::Y * 0.04, v(long, 0.06, 0.22), old * 1.3)
+            };
+            casters.push(block.wood().worn(0.6));
+        }
+        // Life has moved in.
+        for i in 0..26 {
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let z = -3.8 + 4.6 * spot.own(i, 50);
+            let at = point(z, 0.35 + 0.65 * spot.own(i, 51), side * 1.03);
+            let color = [
+                v(0.55, 0.16, 0.10),
+                v(0.62, 0.40, 0.10),
+                v(0.30, 0.12, 0.34),
+            ];
+            let size = Vec3::splat(0.10 + 0.16 * spot.own(i, 52));
+            let lump = hull.block(at, size, color[i as usize % 3]);
+            casters.push(lump.shaped(Shape::Rock).hide());
+        }
+        moss(casters, spot, 14, 5.0);
     }
 
     /// Rain, which is snow high up. The drops stand still in the world while the camera moves

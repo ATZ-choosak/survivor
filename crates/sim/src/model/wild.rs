@@ -17,10 +17,13 @@ pub enum LandmarkKind {
     Camp,
     /// A ring of standing stones.
     StoneCircle,
+    /// On the sea floor, for those who dive.
+    SunkenShip,
 }
 
 impl LandmarkKind {
-    pub const ALL: [Self; 4] = [Self::Shrine, Self::Tower, Self::Camp, Self::StoneCircle];
+    /// Those that stand on land.
+    pub const ON_LAND: [Self; 4] = [Self::Shrine, Self::Tower, Self::Camp, Self::StoneCircle];
 
     /// What stands in the way: places as `(right, back)` with their radius.
     pub const fn solids(self) -> &'static [([f32; 2], f32)] {
@@ -53,6 +56,20 @@ impl LandmarkKind {
                 ([-5.0, 0.0], 0.6),
                 ([-3.5, 3.5], 0.6),
             ],
+            // Its sides. The stern has broken off, so there is a way in.
+            Self::SunkenShip => &[
+                ([0.0, -4.0], 0.5),
+                ([-0.9, -3.1], 0.5),
+                ([0.9, -3.1], 0.5),
+                ([-1.4, -2.0], 0.5),
+                ([1.4, -2.0], 0.5),
+                ([-1.6, -0.9], 0.5),
+                ([1.6, -0.9], 0.5),
+                ([-1.6, 0.2], 0.5),
+                ([1.6, 0.2], 0.5),
+                ([-1.6, 1.3], 0.5),
+                ([1.6, 1.3], 0.5),
+            ],
         }
     }
 
@@ -63,6 +80,7 @@ impl LandmarkKind {
             Self::Tower => [0.0, 2.6],
             Self::Camp => [1.2, 2.2],
             Self::StoneCircle => [0.0, 0.0],
+            Self::SunkenShip => [0.0, -0.6],
         }
     }
 }
@@ -80,6 +98,8 @@ pub struct Landmark {
 impl Landmark {
     /// Nothing solid is further away from its middle.
     pub const REACH: f32 = 6.5;
+    /// Whoever swims this high above it passes over it.
+    pub const TOP: f32 = 4.0;
 
     /// World `(x, z)` of a place given as `(right, back)`.
     pub fn place(&self, [right, back]: [f32; 2]) -> Vec2 {
@@ -103,10 +123,21 @@ pub enum AnimalKind {
     Deer,
     /// Left alone it leaves others alone.
     Boar,
+    /// Circles whoever swims in deep water, and bites those who stay.
+    Shark,
+    Turtle,
 }
 
 impl AnimalKind {
-    pub const ALL: [Self; 2] = [Self::Deer, Self::Boar];
+    pub const ALL: [Self; 4] = [Self::Deer, Self::Boar, Self::Shark, Self::Turtle];
+
+    /// Whether it lives in the sea.
+    pub const fn swims(self) -> bool {
+        match self {
+            Self::Deer | Self::Boar => false,
+            Self::Shark | Self::Turtle => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

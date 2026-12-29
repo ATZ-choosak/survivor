@@ -15,6 +15,8 @@ const SHIP: Vec3 = Vec3::new(40.0, 2.0, 0.0);
 const INTERACT: PlayerInput = PlayerInput {
     movement: Vec2::ZERO,
     yaw: 0.0,
+    pitch: 0.0,
+    climb: 0.0,
     sprint: false,
     jump: false,
     dodge: false,

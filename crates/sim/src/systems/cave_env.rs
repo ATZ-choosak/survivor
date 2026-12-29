@@ -743,8 +743,13 @@ impl GameState {
 
     /// How far a place is below the surface of the sea or of a river.
     pub(super) fn depth_at(&self, position: Vec3, ground: &impl Ground) -> f32 {
+        (self.water_at(position, ground) - position.y).max(0.0)
+    }
+
+    /// Height of the surface of the sea or of a river.
+    pub(super) fn water_at(&self, position: Vec3, ground: &impl Ground) -> f32 {
         let river = (ground.river_at(position.x, position.z)).unwrap_or(f32::NEG_INFINITY);
-        (self.sea_at(position).max(river) - position.y).max(0.0)
+        self.sea_at(position).max(river)
     }
 
     /// Where a page lies. The height is only right in the lairs.
@@ -800,6 +805,10 @@ impl GameState {
                 .filter_map(|(index, landmark)| {
                     let chest = landmark.chest();
                     let place = Vec3::new(chest.x, landmark.position.y, chest.y);
+                    // Not from the surface of the sea above it.
+                    if (self.player.position.y - place.y).abs() > config::MELEE_HEIGHT {
+                        return None;
+                    }
                     Some((Handle::Chest(index), reach(place, config::HANDLE_RANGE)?))
                 });
             // Sea water would not help.

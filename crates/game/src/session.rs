@@ -419,6 +419,7 @@ impl Session {
         }
         let repair = self.controls.repair();
         let mut input = self.controls.take_input(yaw);
+        input.pitch = self.look.pitch;
         let swinging = matches!(self.state.player.action, PlayerAction::Attack { .. });
         if swinging && matches!(self.command, Some(PlayerCommand::Hold(_))) {
             // The hands change over after this swing, and before another one.

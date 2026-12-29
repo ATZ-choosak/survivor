@@ -28,7 +28,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
     let mut rng = ChaCha8Rng::seed_from_u64((u64::from(state.world_seed) << 40) ^ state.tick);
     let mut roll = || random(&mut rng);
     if state.tick.is_multiple_of(seconds(2).into())
-        && state.animals.len() < config::ANIMALS
+        && count(state, |kind| !kind.swims()) < config::ANIMALS
         && let Some(position) = find_place(state, &mut roll, ground)
     {
         let kind = if roll() < 0.65 {
@@ -48,13 +48,173 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
             },
         });
     }
+    if state.tick.is_multiple_of(seconds(1).into())
+        && count(state, AnimalKind::swims) < config::SEA_ANIMALS
+        && let Some(position) = find_water(state, &mut roll, ground)
+    {
+        let sharks = count(state, |kind| kind == AnimalKind::Shark);
+        let kind = if roll() < 0.45 && sharks < config::SHARKS {
+            AnimalKind::Shark
+        } else {
+            AnimalKind::Turtle
+        };
+        let id = state.allocate_id();
+        state.animals.push(Animal {
+            id,
+            kind,
+            position,
+            facing: Vec2::from_angle(id.0 as f32),
+            hp: kind.spec().max_hp,
+            mood: Mood::Graze { ticks_left: 1 },
+        });
+    }
     for index in 0..state.animals.len() {
         let mut animal = state.animals[index].clone();
         if animal.hp > 0.0 {
-            live(state, &mut animal, &mut roll, ground, events);
+            if animal.kind.swims() {
+                swim(state, &mut animal, &mut roll, ground, events);
+            } else {
+                live(state, &mut animal, &mut roll, ground, events);
+            }
             state.animals[index] = animal;
         }
     }
+}
+
+fn count(state: &GameState, is: impl Fn(AnimalKind) -> bool) -> usize {
+    state.animals.iter().filter(|a| is(a.kind)).count()
+}
+
+/// Somewhere in deep water that is not too far away.
+fn find_water(
+    state: &GameState,
+    roll: &mut impl FnMut() -> f32,
+    ground: &impl Ground,
+) -> Option<Vec3> {
+    let range = config::ANIMAL_FAR - config::ANIMAL_NEAR;
+    let way = Vec2::from_angle(roll() * TAU);
+    let distance = config::ANIMAL_NEAR + roll() * range;
+    let at = state.player.position.xz() + way * distance;
+    let floor = ground.height_at(at.x, at.y);
+    let deep = state.tide_level() - floor;
+    (deep > config::SEA_ANIMAL_DEPTH)
+        .then(|| Vec3::new(at.x, floor + deep * (0.3 + 0.4 * roll()), at.y))
+}
+
+/// The life of sharks and turtles.
+fn swim(
+    state: &mut GameState,
+    animal: &mut Animal,
+    roll: &mut impl FnMut() -> f32,
+    ground: &impl Ground,
+    events: &mut Vec<GameEvent>,
+) {
+    let player = &state.player;
+    // At the middle of a swimmer.
+    let offset = player.position + Vec3::Y * 0.8 - animal.position;
+    let distance = offset.length();
+    let calm = matches!(animal.mood, Mood::Graze { .. } | Mood::Roam { .. });
+    if calm && player.swimming && distance < animal.kind.shyness() {
+        match animal.kind {
+            AnimalKind::Shark => {
+                animal.mood = Mood::Threaten {
+                    ticks_left: config::SHARK_CIRCLES_TICKS,
+                };
+            }
+            AnimalKind::Turtle => {
+                animal.mood = Mood::Flee {
+                    ticks_left: seconds(5),
+                };
+            }
+            AnimalKind::Deer | AnimalKind::Boar => {}
+        }
+    }
+    let spec = animal.kind.spec();
+    let bored = Mood::Graze { ticks_left: 1 };
+    // Where it goes and how fast, and how far up or down that is.
+    let (goal, pace, rise) = match &mut animal.mood {
+        Mood::Graze { .. } => {
+            let way = Vec2::from_angle(roll() * TAU);
+            let to = animal.position.xz() + way * (15.0 + 25.0 * roll());
+            animal.mood = Mood::Roam {
+                to,
+                ticks_left: seconds(20),
+            };
+            return;
+        }
+        Mood::Roam { to, ticks_left } => {
+            *ticks_left -= 1;
+            let left = *to - animal.position.xz();
+            if *ticks_left == 0 || left.length() < 2.0 {
+                animal.mood = bored;
+                return;
+            }
+            // Up and down on the way, each in its own time.
+            let wave = state.tick as f32 * TICK_SECONDS * 0.23 + animal.id.0 as f32;
+            (left, 0.32, 0.5 * wave.sin())
+        }
+        Mood::Flee { ticks_left } => {
+            *ticks_left -= 1;
+            if *ticks_left == 0 {
+                animal.mood = bored;
+                return;
+            }
+            (-offset.xz(), 1.0, -0.4)
+        }
+        Mood::Threaten { ticks_left } => {
+            *ticks_left -= 1;
+            if !player.swimming || distance > animal.kind.shyness() * 1.5 {
+                animal.mood = bored;
+                return;
+            }
+            if *ticks_left == 0 {
+                animal.mood = Mood::Charge {
+                    ticks_left: config::SHARK_CHASE_TICKS,
+                };
+                return;
+            }
+            // Around the swimmer, a little closer all the time.
+            let flat = offset.xz();
+            let around = flat.perp().normalize_or(Vec2::X);
+            let inwards = flat.normalize_or_zero() * ((flat.length() - 6.0) / 6.0).clamp(-1.0, 1.0);
+            (around + inwards, 0.7, offset.y)
+        }
+        Mood::Charge { ticks_left } => {
+            *ticks_left -= 1;
+            let reached = combat::within_melee(animal.position, player.position, 1.7);
+            if player.swimming && reached {
+                combat::hurt_player(&mut state.player, spec.damage, events);
+                animal.mood = Mood::Flee {
+                    ticks_left: seconds(8),
+                };
+                return;
+            }
+            if *ticks_left == 0 || !player.swimming {
+                animal.mood = Mood::Flee {
+                    ticks_left: seconds(4),
+                };
+                return;
+            }
+            (offset.xz(), 1.0, offset.y)
+        }
+    };
+    turn(animal, goal);
+    let speed = spec.speed * pace;
+    let step = animal.facing * (speed * TICK_SECONDS);
+    let to = animal.position.xz() + step;
+    let floor = ground.height_at(to.x, to.y);
+    let surface = state.tide_level();
+    let (low, high) = (floor + 0.9, surface - 0.7);
+    if high - low < 0.6 || floor < -config::SWIM_LIMIT - 3.0 {
+        // Too shallow, or out into the open sea.
+        animal.facing = animal.facing.rotate(Vec2::from_angle(0.12));
+        return;
+    }
+    let climb = rise.clamp(-1.0, 1.0) * speed * 0.5 * TICK_SECONDS;
+    let wanted = (animal.position.y + climb).clamp(low, high);
+    // Rocks on the ground are passed in an arc.
+    let y = animal.position.y + (wanted - animal.position.y).clamp(-0.08, 0.08);
+    animal.position = Vec3::new(to.x, y, to.y);
 }
 
 /// Somewhere out of sight in the forest or on a meadow, away from the ship.
@@ -99,6 +259,7 @@ fn live(
             AnimalKind::Boar => Mood::Threaten {
                 ticks_left: config::BOAR_WARNING_TICKS,
             },
+            AnimalKind::Shark | AnimalKind::Turtle => return,
         };
     }
     let spec = animal.kind.spec();
@@ -181,6 +342,7 @@ fn live(
         nodes: &state.nodes,
         grid: &state.grid,
         landmarks: &state.landmarks,
+        deepest: config::MAX_WADE_DEPTH,
     };
     let wanted = animal.facing * spec.speed * pace * TICK_SECONDS;
     let motion = around.allowed_motion(animal.position, wanted);
@@ -211,10 +373,10 @@ fn turn(animal: &mut Animal, towards: Vec2) {
 pub fn hurt(animal: &mut Animal, amount: f32, events: &mut Vec<GameEvent>) {
     animal.hp -= amount;
     animal.mood = match animal.kind {
-        AnimalKind::Deer => Mood::Flee {
+        AnimalKind::Deer | AnimalKind::Turtle => Mood::Flee {
             ticks_left: seconds(9),
         },
-        AnimalKind::Boar => Mood::Charge {
+        AnimalKind::Boar | AnimalKind::Shark => Mood::Charge {
             ticks_left: seconds(7),
         },
     };

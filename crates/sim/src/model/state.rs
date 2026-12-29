@@ -69,6 +69,9 @@ pub struct Player {
     pub depth: f32,
     /// Time left under water.
     pub breath_ticks: u32,
+    /// Whether they swim, at the surface or below it.
+    #[serde(default)]
+    pub swimming: bool,
     pub action: PlayerAction,
     pub inventory: Inventory,
     /// The tool in the right hand. `None` stands for the spear, or bare hands without one.
@@ -144,6 +147,10 @@ pub struct PlayerInput {
     /// Local movement: x is right, y is forward. Length at most 1.
     pub movement: Vec2,
     pub yaw: f32,
+    /// Up is positive. Swimmers go where they look.
+    pub pitch: f32,
+    /// Up at 1 or down at -1 in the water. Held down, not a press.
+    pub climb: f32,
     pub sprint: bool,
     pub jump: bool,
     pub dodge: bool,
@@ -245,6 +252,7 @@ impl GameState {
                 stamina: config::PLAYER_MAX_STAMINA,
                 depth: 0.0,
                 breath_ticks: config::BREATH_TICKS,
+                swimming: false,
                 action: PlayerAction::Free,
                 inventory: Inventory::default(),
                 held: None,

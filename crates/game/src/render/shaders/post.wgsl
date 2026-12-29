@@ -53,6 +53,12 @@ fn flare(uv: vec2<f32>, sun: vec2<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var uv = in.uv;
+    let diving = is_underwater() && globals.light.g > 0.0;
+    if is_underwater() {
+        // Everything wavers a little.
+        let time = globals.camera.w;
+        uv += vec2<f32>(sin(uv.y * 17.0 + time * 1.9), cos(uv.x * 13.0 + time * 1.5)) * 0.0011;
+    }
     var color = textureSampleLevel(world, linear_sampler, uv, 0.0).rgb;
     if BLOOM {
         color += textureSampleLevel(bloom, linear_sampler, uv, 0.0).rgb * 0.16;
@@ -71,6 +77,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         if in.seen > 0.0 && day > 0.0 {
             color += light * flare(uv, in.light_at) * (in.seen * day * 0.42);
         }
+    }
+    if LENS && diving {
+        // Beams that fan out from where the sun stands above the waves.
+        let clip = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        let ray = normalize(globals.view_forward.xyz + globals.view_right.xyz * clip.x + globals.view_up.xyz * clip.y);
+        let axis = normalize(globals.to_light.xyz + vec3<f32>(0.0, 0.8, 0.0));
+        let side = normalize(cross(axis, vec3<f32>(0.31, 0.0, 0.95)));
+        let turn = atan2(dot(ray, cross(axis, side)), dot(ray, side));
+        let time = globals.camera.w;
+        let beams = value_noise(vec2<f32>(turn * 9.0 + 40.0, time * 0.35)) * value_noise(vec2<f32>(turn * 23.0 + 90.0, time * 0.5 + 7.0));
+        let towards = smoothstep(-0.25, 0.95, dot(ray, axis));
+        let depth = globals.grid.z - globals.camera.y;
+        color += vec3<f32>(0.10, 0.42, 0.42) * globals.light.rgb * (smoothstep(0.18, 0.75, beams) * towards * towards * exp(-0.09 * depth) * 0.55);
     }
     // Darker towards the corners.
     let corner = (uv - 0.5) * vec2<f32>(1.0, 0.85);

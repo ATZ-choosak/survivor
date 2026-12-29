@@ -154,6 +154,7 @@ impl Lang {
             LandmarkKind::Tower => self.pick("หอคอยร้าง", "Ruined tower"),
             LandmarkKind::Camp => self.pick("แคมป์ร้าง", "Lost camp"),
             LandmarkKind::StoneCircle => self.pick("วงหินตั้ง", "Stone circle"),
+            LandmarkKind::SunkenShip => self.pick("ซากเรือจม", "Sunken ship"),
         }
     }
 
@@ -161,6 +162,8 @@ impl Lang {
         match kind {
             AnimalKind::Deer => self.pick("กวาง", "Deer"),
             AnimalKind::Boar => self.pick("หมูป่า", "Boar"),
+            AnimalKind::Shark => self.pick("ฉลาม", "Shark"),
+            AnimalKind::Turtle => self.pick("เต่าทะเล", "Sea turtle"),
         }
     }
 

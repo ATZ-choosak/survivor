@@ -28,6 +28,8 @@ const SHIP: Vec3 = Vec3::new(0.0, 0.0, 100.0);
 const FORWARD: PlayerInput = PlayerInput {
     movement: Vec2::Y,
     yaw: 0.0,
+    pitch: 0.0,
+    climb: 0.0,
     sprint: false,
     jump: false,
     dodge: false,
@@ -374,7 +376,7 @@ fn no_heading_climbs_a_cliff() {
 }
 
 #[test]
-fn tide_never_changes_where_the_player_can_walk() {
+fn tide_never_changes_how_far_out_the_player_gets() {
     let shore = Plane { slope: 0.1 };
     for tick in [LOW_TIDE, HIGH_TIDE] {
         let mut state = new_game();
@@ -383,12 +385,12 @@ fn tide_never_changes_where_the_player_can_walk() {
             &mut state,
             heading(std::f32::consts::FRAC_PI_2),
             &shore,
-            10 * TICK_HZ,
+            90 * TICK_HZ,
         );
-        assert_near(state.player.position.y, -MAX_WADE_DEPTH, 0.02);
-        let deepest = state.player.position.x;
-        run(&mut state, EAST, &shore, TICK_HZ);
-        assert_near(state.player.position.x - deepest, WALK_SPEED, 0.01);
+        assert!(state.player.swimming);
+        assert_near(state.player.position.x, -10.0 * SWIM_LIMIT, 0.2);
+        run(&mut state, EAST, &shore, 90 * TICK_HZ);
+        assert!(!state.player.swimming && state.player.position.y > 1.0);
     }
 }
 

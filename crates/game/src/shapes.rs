@@ -6,6 +6,7 @@ mod creatures;
 mod hands;
 mod lairs;
 mod places;
+mod sea;
 mod ship;
 
 use bytemuck::{Pod, Zeroable};
@@ -353,7 +354,10 @@ impl Shapes {
                 self.ship(state, map, time);
                 self.entrances(state, map, time);
                 self.places(state, map, camera.position, time);
-                self.weather(state, camera, time);
+                if camera.position.y > sea {
+                    self.weather(state, camera, time);
+                }
+                self.sea_life(session, camera, map, time);
             }
         }
         self.pages(state, map, camera.position, time);
