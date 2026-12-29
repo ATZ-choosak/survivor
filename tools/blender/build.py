@@ -313,7 +313,7 @@ def make_hand():
     baked = kit.bake(high, low, SIZE, c["reach"])
     write_model(os.path.join(OUT, "hand.model"), [(kit.triangles(low), None)])
     save("hand", baked)
-    picture(low, baked, os.path.join(WORK, "hand"), None, [(None, 0, a) for a in (0, 90, 180, 230, 270)], 0.75, 0.0)
+    picture(low, baked, os.path.join(WORK, "hand"), None, [(None, 0, a) for a in (0, 90, 180, 230, 270)], 0.42, 0.0)
     bpy.data.objects.remove(high)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "hand.blend"), compress=True)
 

@@ -5,87 +5,172 @@ Laid out as in the game: the handle runs along +Z here, through the origin.
 
 import numpy as np
 
-from kit import Ball, Cone, cells, fbm, mix, noise, ridged, step
+from kit import Ball, Cone, Shape, fbm, mix, noise, ridged, step
 
 V = lambda *a: np.array(a, float)
 # From the layout in hands.rs, which has -Z in front where this has +Y.
 m = lambda x, y, z: V(x, -z, y)
+unit = lambda v: v / np.linalg.norm(v)
+
+
+class Limb(Shape):
+    """Pieces that melt into each other, but only touch what lies beside them."""
+
+    def __init__(self, pieces, k, inner):
+        self.pieces, self.inner = pieces, inner
+        super().__init__("hand", "skin", k, False, np.min([p.low for p in pieces], 0), np.max([p.high for p in pieces], 0))
+
+    def distance(self, p):
+        d = self.pieces[0].distance(p)
+        for piece in self.pieces[1:]:
+            q = piece.distance(p)
+            h = np.maximum(self.inner - np.abs(d - q), 0) / self.inner
+            d = np.minimum(d, q) - h * h * self.inner * 0.25
+        return d
+
+
+def finger(joints, thick, nail_way):
+    """From the knuckle to the tip, with pads between the joints and a nail."""
+    a, b, c, d = joints
+    r = thick
+    pieces = [Cone("hand", a, b, r * 1.04, r * 0.98), Cone("hand", b, c, r * 0.96, r * 0.92), Cone("hand", c, d, r * 0.91, r * 0.76)]
+    # The joints are bony on the back, and between them is flesh on the inside.
+    pieces += [Ball("hand", b, r * 1.03), Ball("hand", c, r * 0.95)]
+    for (p, q), size in zip([(a, b), (b, c)], [0.90, 0.84]):
+        pieces.append(Ball("hand", (p + q) / 2 + unit(m(0, (p + q)[2] / 2, 0) - (p + q) / 2) * r * 0.24, r * size))
+    along = unit(d - c)
+    out = unit(nail_way - along * (nail_way @ along))
+    pieces.append(Ball("hand", d - along * r * 0.35 - out * r * 0.16, r * 0.80))
+    side = np.cross(along, out)
+    nail = Ball("hand", d - along * r * 0.10 + out * r * 0.60, V(r * 0.62, r * 0.78, r * 0.32), part="nail", k=0.0006)
+    nail.turn = np.stack([side, along, out], 1).astype(np.float32)
+    return Limb(pieces, 0.0016, 0.005), nail
 
 
 def hand():
-    shapes = []
-    # Palm: the ball of the thumb, the heel, and the back with its tendons.
-    shapes += [
-        Ball("hand", m(0.043, -0.002, 0.004), (0.024, 0.040, 0.050), k=0.012),
-        Ball("hand", m(0.036, 0.004, 0.030), (0.022, 0.024, 0.044), k=0.014),
-        Ball("hand", m(0.022, -0.012, 0.043), (0.023, 0.019, 0.034), turn=(0, 24, 0), k=0.014),
-        Ball("hand", m(0.044, -0.036, 0.024), (0.022, 0.030, 0.024), k=0.014),
-    ]
+    shapes, joints, knuckles = [], [], []
     for i in range(4):
-        z = 0.040 - 0.0265 * i
-        long = [0.96, 1.05, 1.0, 0.86][i]
-        thick = [0.0118, 0.0122, 0.0116, 0.0102][i]
-        j = [m(0.050, z, -0.022), m(0.022, z - 0.002, -0.050 * long), m(-0.022, z - 0.004, -0.041 * long), m(-0.0335, z - 0.006, -0.004)]
-        wrist = m(0.052, -0.052 + 0.006 * i, 0.044)
-        shapes += [
-            Cone("hand", wrist, j[0], 0.0040, 0.0060, k=0.010),
-            Ball("hand", j[0] + V(0.002, 0, 0), thick * 1.12, k=0.008),
-            Cone("hand", j[0], j[1], thick * 1.02, thick * 0.98, k=0.006),
-            Ball("hand", j[1], thick * 1.10, k=0.004),
-            Cone("hand", j[1], j[2], thick * 0.95, thick * 0.90, k=0.004),
-            Ball("hand", j[2], thick * 0.99, k=0.004),
-            Cone("hand", j[2], j[3], thick * 0.90, thick * 0.80, k=0.004),
-            Ball("hand", j[3] + V(-0.0068, -0.001, 0), V(0.0040, 0.0075, 0.0062), part="nail", k=0.001),
+        y = 0.0300 - 0.0192 * i
+        long = [0.98, 1.05, 1.0, 0.86][i]
+        thick = [0.0100, 0.0103, 0.0099, 0.0088][i]
+        # Every finger closes a little more than the one above it.
+        j = [
+            m(0.047, y, -0.022 + 0.0035 * abs(i - 1)),
+            m(0.012, y - 0.001, -0.0465 * long),
+            m(-0.0265, y - 0.003, -0.0285 * long),
+            m(-0.0315, y - 0.0045, 0.0015),
         ]
-    t = [m(0.034, -0.012, 0.046), m(0.012, 0.030, 0.047), m(-0.020, 0.050, 0.034)]
-    shapes += [
-        Cone("hand", t[0], t[1], 0.0165, 0.0135, k=0.010),
-        Ball("hand", t[1], 0.0142, k=0.005),
-        Cone("hand", t[1], t[2], 0.0135, 0.0112, k=0.005),
-        Ball("hand", t[2] + V(-0.003, -0.0078, 0.002), V(0.0078, 0.0040, 0.0066), turn=(0, 30, 0), part="nail", k=0.001),
-    ]
-    wrist, elbow = m(0.050, -0.052, 0.050), m(0.170, -0.300, 0.300)
-    way = (elbow - wrist) / np.linalg.norm(elbow - wrist)
+        shapes += finger(j, thick, V(-1, 0.1, 0))
+        joints += [(j[1], unit(j[2] - j[0]), thick), (j[2], unit(j[3] - j[1]), thick * 0.9)]
+        knuckles.append(j[0])
+    wrist, elbow = m(0.056, -0.050, 0.052), m(0.170, -0.300, 0.300)
+    axis = unit(elbow - wrist)
     at = lambda u: wrist + (elbow - wrist) * u
+    # Towards the thumb.
+    wide = unit(np.cross(axis, V(1, 0, 0)))
+    wide = wide if wide[2] > 0 else -wide
+    flat = np.cross(axis, wide)
+    flat = flat if flat[0] > 0 else -flat
+
+    # The palm: a slab of four bones, with the balls of the thumb and of the little finger.
+    for i, knuckle in enumerate(knuckles):
+        root = wrist + wide * (0.0125 - 0.0085 * i) + axis * -0.006
+        shapes.append(Cone("hand", knuckle + V(-0.002, 0, 0), root, 0.0122, 0.0150, k=0.007))
+        shapes.append(Ball("hand", knuckle + V(0.0035, 0.002, 0), 0.0096, k=0.006))
+        shapes.append(Cone("hand", knuckle + V(0.0095, -0.004, 0), root + V(0.0125, 0, 0), 0.0019, 0.0022, k=0.006))
     shapes += [
-        Cone("hand", at(-0.08), at(0.12), 0.0265, 0.0265, k=0.018),
-        Cone("hand", at(0.08), at(0.62), 0.0265, 0.044, k=0.02),
-        Ball("hand", at(0.02) + V(0.022, 0.006, 0.004), 0.0095, k=0.012),
-        Cone("hand", at(0.05) + V(-0.010, 0.016, 0.006), at(0.45) + V(-0.012, 0.020, 0.010), 0.0060, 0.012, k=0.014),
-        # The sleeve, rolled up and torn.
+        Ball("hand", m(0.041, -0.030, 0.018), (0.015, 0.033, 0.016), turn=(-20, 0, 0), k=0.012),
+        Ball("hand", m(0.042, 0.004, 0.012), (0.016, 0.034, 0.030), k=0.012),
+    ]
+    thumb = [m(0.041, -0.022, 0.040), m(0.023, 0.014, 0.0405), m(-0.007, 0.0385, 0.0335), m(-0.0275, 0.0505, 0.0125)]
+    shapes += finger(thumb, 0.0113, V(-0.35, -0.75, 0.55))
+    joints += [(thumb[1], unit(thumb[2] - thumb[0]), 0.012), (thumb[2], unit(thumb[3] - thumb[1]), 0.0115)]
+    shapes += [
+        # The root of the thumb and the web towards the first finger.
+        Ball("hand", m(0.037, -0.010, 0.034), (0.0165, 0.018, 0.034), turn=(18, -24, 0), k=0.012),
+        Ball("hand", m(0.038, 0.012, 0.020), (0.0110, 0.022, 0.017), k=0.012),
+    ]
+    # Two bones side by side make the wrist wider than it is thick.
+    for side, near, far in [(1, 0.0182, 0.036), (-1, 0.0172, 0.034)]:
+        o = wide * 0.0105 * side
+        shapes += [
+            Cone("hand", at(-0.06) + o, at(0.22) + o, near, near * 1.05, k=0.012),
+            Cone("hand", at(0.20) + o, at(0.66) + o * 0.9, near * 1.05, far, k=0.018),
+        ]
+    shapes += [
+        Ball("hand", at(0.055) - wide * 0.018 + flat * 0.010, 0.0090, k=0.010),
+        Cone("hand", at(0.02) - flat * 0.0155, at(0.40) - flat * 0.020, 0.0030, 0.0065, k=0.010),
+        # A strip of cloth wound around the wrist, and the sleeve, rolled up and torn.
+    ]
+    for turn in range(5):
+        u = 0.115 + 0.036 * turn
+        lean = wide * 0.004 * (-1) ** turn
+        for side in (1, -1):
+            o = wide * 0.0105 * side
+            shapes.append(Cone("hand", at(u) + o + axis * 0.0035 * side + lean * 0.3, at(u + 0.026) + o + axis * 0.0035 * side - lean * 0.3, 0.0230 + 0.0007 * turn, part="cloth", k=0.0022))
+    shapes += [
         Cone("hand", at(0.60), at(1.0), 0.055, 0.066, part="sleeve", k=0.004),
         Cone("hand", at(0.575), at(0.615), 0.0585, 0.0600, part="sleeve", k=0.006),
         Cone("hand", at(0.635), at(0.665), 0.0600, 0.0605, part="sleeve", k=0.006),
     ]
-    axis = way
+
+    def near_joints(p):
+        """How close to a joint of a finger, and how far along the finger from it."""
+        close, along = np.zeros(len(p)), np.zeros(len(p))
+        for j, way, r in joints:
+            q = p - j
+            mask = np.exp(-((q @ way) / (r * 0.62)) ** 2) * (np.linalg.norm(q, axis=1) < r * 1.7)
+            along = np.where(mask > close, q @ way, along)
+            close = np.maximum(close, mask)
+        return close, along
+
+    def veins(p, n):
+        lines = step(0.93, 0.995, 1 - np.abs(noise(p, 17, 8)))
+        return lines * step(0.35, 0.8, n @ flat) * step(-0.015, 0.02, (p - wrist) @ axis + 0.055)
 
     def sculpt(p, n, part):
         skin = part["skin"]
         along = (p - wrist) @ axis
-        lines = ridged(p, 120, 2, 3) - 0.5
-        veins = step(0.90, 0.99, 1 - np.abs(noise(p * 1.0, 24, 8))) * step(0.0, 0.5, n[:, 0])
+        close, u = near_joints(p)
+        creases = close * np.abs(np.sin(u * 1150 + 1.2 * noise(p, 260, 12))) ** 0.7
+        pores = ridged(p, 420, 2, 3) - 0.5
         round_ = p - wrist - along[:, None] * axis
         angle = np.arctan2(round_ @ np.cross(axis, V(0, 0, 1)), round_[:, 2])
         folds = np.sin(along * 210 + 2.5 * noise(p, 18, 4) + 1.5 * np.sin(angle * 2))
         weave = np.sin(angle * 150) * np.sin(along * 2600)
-        return skin * (0.00075 * lines + 0.0011 * veins + 0.0003 * noise(p, 420, 3)) + part["sleeve"] * (0.0024 * folds + 0.0022 * fbm(p, 40, 3, 5) + 0.0002 * weave)
+        threads = np.sin(along * 3400 + 3 * noise(p, 60, 3)) + 0.7 * np.sin(angle * 110)
+        body = skin * (0.00013 * pores + 0.00055 * veins(p, n) + 0.00042 * (creases - 0.5 * close) + 0.00035 * noise(p, 75, 5))
+        cloth = part["cloth"] * (0.0009 * fbm(p, 95, 3, 7) + 0.00016 * threads)
+        return body + cloth + part["sleeve"] * (0.0024 * folds + 0.0022 * fbm(p, 40, 3, 5) + 0.0002 * weave)
 
     def color(p, n, deep, part):
-        base = mix((0.40, 0.205, 0.125), (0.56, 0.315, 0.205), step(-0.5, 0.6, fbm(p, 26, 4, 11)))
-        # Redder at the joints and the tips, blue veins, dirt in the creases, and a few cuts.
-        tips = step(0.012, -0.03, p[:, 0]) + 0.6 * step(0.035, 0.055, p[:, 1])
-        base = mix(base, (0.52, 0.20, 0.145), 0.45 * np.clip(tips, 0, 1))
-        base = mix(base, (0.26, 0.17, 0.16), 0.35 * step(0.90, 0.99, 1 - np.abs(noise(p, 24, 8))) * step(0.0, 0.5, n[:, 0]))
-        base = mix(base, (0.13, 0.060, 0.035), 0.75 * step(0.1, 1.0, deep))
-        base = mix(base, (0.10, 0.065, 0.040), 0.62 * step(0.05, 0.5, fbm(p, 30, 4, 31)))
-        base = mix(base, (0.24, 0.020, 0.015), 0.85 * step(0.975, 0.995, 1 - np.abs(noise(p * [1, 1, 0.5], 21, 44))) * step(0.2, 0.4, noise(p, 9, 45)))
-        nail = mix((0.60, 0.40, 0.31), (0.16, 0.10, 0.07), step(0.0, 0.6, noise(p, 160, 6)))
+        base = mix((0.47, 0.245, 0.155), (0.60, 0.345, 0.230), step(-0.5, 0.6, fbm(p, 32, 4, 11)))
+        base = mix(base, (0.53, 0.30, 0.205), 0.4 * step(-0.2, 0.5, noise(p, 260, 13)))
+        base = base * np.array((0.86, 0.80, 0.76), np.float32)
+        # Redder at the joints and the tips, blue veins, dirt in the creases, and a few scratches.
+        close, _ = near_joints(p)
+        tips = np.zeros(len(p))
+        for j, _, r in joints[1::2]:
+            tips = np.maximum(tips, 1 - step(0.012, 0.036, np.linalg.norm(p - j, axis=1)))
+        base = mix(base, (0.57, 0.225, 0.155), np.clip(0.42 * close + 0.30 * tips, 0, 0.6))
+        base = mix(base, (0.34, 0.225, 0.205), 0.30 * veins(p, n))
+        base = mix(base, (0.21, 0.095, 0.055), 0.70 * step(0.12, 1.0, deep))
+        base = mix(base, (0.17, 0.110, 0.070), 0.55 * step(0.05, 0.55, fbm(p, 34, 4, 31)))
+        scratch = step(0.985, 0.997, 1 - np.abs(noise(p * [1, 1, 0.4], 26, 52))) * step(0.25, 0.4, noise(p, 13, 45))
+        base = mix(base, (0.30, 0.035, 0.025), 0.75 * scratch)
+        nail = mix((0.70, 0.49, 0.40), (0.42, 0.29, 0.22), step(0.0, 0.7, noise(p, 160, 6)))
+        nail = mix(nail, (0.12, 0.075, 0.050), 0.8 * step(0.05, 0.8, deep))
         base = mix(base, nail, part["nail"])
+        strip = mix((0.34, 0.285, 0.195), (0.50, 0.43, 0.315), step(-0.5, 0.5, fbm(p, 40, 4, 19)))
+        strip = mix(strip, (0.16, 0.115, 0.070), 0.85 * step(-0.25, 0.5, fbm(p, 24, 3, 23)))
+        strip = mix(strip, (0.06, 0.042, 0.028), step(0.05, 0.9, deep))
+        base = mix(base, strip, part["cloth"])
         cloth = mix((0.115, 0.095, 0.062), (0.215, 0.180, 0.120), step(-0.5, 0.6, fbm(p, 22, 4, 9)))
         cloth = mix(cloth, (0.030, 0.022, 0.016), step(0.0, 1.0, deep))
         base = mix(base, cloth, part["sleeve"])
-        rough = 0.50 + 0.14 * fbm(p, 60, 3, 4) + 0.12 * step(0.1, 0.8, deep)
-        return base, rough + (0.92 - rough) * part["sleeve"] + (0.32 - rough) * part["nail"]
+        rough = 0.52 + 0.08 * fbm(p, 60, 3, 4) + 0.12 * step(0.1, 0.8, deep)
+        rough = rough + (0.92 - rough) * (part["sleeve"] + part["cloth"]) + (0.30 - rough) * part["nail"]
+        return base, rough
 
-    return dict(name="hand", shapes=shapes, voxel=0.00082, sculpt=sculpt, color=color, triangles=6000, reach=0.005,
+    return dict(name="hand", shapes=shapes, voxel=0.00070, sculpt=sculpt, color=color, triangles=16000, reach=0.004,
                 eye=((0, 0, 0), 0.0))
