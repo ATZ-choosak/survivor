@@ -1,14 +1,16 @@
 // What covers the ground where. Prepended to terrain.wgsl and turf.wgsl, so that the blades have
 // the color of the ground that they stand on.
-const GRASS = vec3<f32>(0.112, 0.205, 0.042);
-const DRY_GRASS = vec3<f32>(0.235, 0.240, 0.078);
-const DEEP_GRASS = vec3<f32>(0.060, 0.135, 0.034);
-// The rainforest ends where it gets cold, and snow lies on the highest ground. Must match
+const GRASS = vec3<f32>(0.128, 0.148, 0.045);
+const DRY_GRASS = vec3<f32>(0.240, 0.215, 0.088);
+// Moss in the shade of the trees.
+const DEEP_GRASS = vec3<f32>(0.056, 0.076, 0.020);
+// The forest ends where it gets cold, and snow lies on the highest ground. Must match
 // `TREE_LINE` and `SNOW_LINE` in the rules.
 const TREE_LINE = 92.0;
 const SNOW_LINE = 118.0;
 const NO_RIVER = -1000.0;
-const SOIL = vec3<f32>(0.135, 0.098, 0.058);
+// Fallen needles.
+const SOIL = vec3<f32>(0.082, 0.056, 0.034);
 
 struct Ground {
     // Shares of the ground: grown over, and too steep for anything but rock.
@@ -38,7 +40,7 @@ fn ground_at(at: vec2<f32>, height: f32, up: f32) -> Ground {
     out.grass = mix(mix(GRASS, DRY_GRASS, dry), DEEP_GRASS, 0.75 * smoothstep(0.0, 1.0, thicket + patches * 0.5));
     // Beaten paths and hollows without grass.
     let open = value_noise(at * 0.22 + 91.0) * 0.7 + out.rough * 0.3;
-    out.bare = smoothstep(0.50, 0.74, open + 0.14 * thicket);
+    out.bare = smoothstep(0.50, 0.74, open + 0.17 * thicket);
     // Thin and brown between the last trees and the snow.
     let high = smoothstep(TREE_LINE - 22.0, SNOW_LINE - 8.0, height + (out.wide - 0.5) * 22.0);
     out.grass = mix(out.grass, vec3<f32>(0.175, 0.150, 0.085), high * 0.85);

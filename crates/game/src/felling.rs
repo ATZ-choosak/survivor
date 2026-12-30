@@ -370,7 +370,7 @@ mod tests {
             .map(|i| i as f32)
             .find(|x| {
                 ground(*x) > 3.0
-                    && (-10..4).all(|d| (ground(x + d as f32) - ground(*x)).abs() < 1.0)
+                    && (-28..4).all(|d| (ground(x + d as f32) - ground(*x)).abs() < 2.0)
             })
             .unwrap();
         let at = Vec3::new(x, ground(x), 0.0);

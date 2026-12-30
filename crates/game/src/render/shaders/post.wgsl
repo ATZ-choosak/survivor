@@ -63,25 +63,32 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if BLOOM {
         color += textureSampleLevel(bloom, linear_sampler, uv, 0.0).rgb * 0.16;
     }
-    if LENS && in.light_at.x > -8.0 {
+    let clip = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let ray = normalize(globals.view_forward.xyz + globals.view_right.xyz * clip.x + globals.view_up.xyz * clip.y);
+    var shaft = vec2<f32>(0.0);
+    if LENS && !is_underwater() {
         let texel = 1.0 / vec2<f32>(textureDimensions(rays));
-        var shaft = 0.0;
+        // From a corner, four samples are the mean of the 4x4 pixels that rays.wgsl made together.
+        let corner = round(uv / texel) * texel;
         for (var i = 0; i < 4; i++) {
             let side = vec2<f32>(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0);
-            shaft += textureSampleLevel(rays, linear_sampler, uv + texel * side, 0.0).r * 0.25;
+            shaft += textureSampleLevel(rays, linear_sampler, corner + texel * side, 0.0).rg * 0.25;
         }
+        // Drops of water throw most of the light forward.
+        let ahead = max(dot(ray, globals.to_light.xyz), 0.0);
+        color += globals.light.rgb * vec3<f32>(1.0, 0.98, 0.86) * (shaft.g * (0.40 + 1.9 * pow(ahead, 5.0)));
+    }
+    if LENS && in.light_at.x > -8.0 {
         let light = globals.light.rgb;
-        color += light * (shaft * 0.30 * haze());
+        color += light * (shaft.r * 0.30 * haze());
         // The moon is too weak for the lens.
         let day = smoothstep(0.25, 0.9, light.r);
         if in.seen > 0.0 && day > 0.0 {
-            color += light * flare(uv, in.light_at) * (in.seen * day * 0.42);
+            color += light * flare(uv, in.light_at) * (in.seen * day * 0.42 * (1.0 - 0.85 * globals.mist.y));
         }
     }
     if LENS && diving {
         // Beams that fan out from where the sun stands above the waves.
-        let clip = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        let ray = normalize(globals.view_forward.xyz + globals.view_right.xyz * clip.x + globals.view_up.xyz * clip.y);
         let axis = normalize(globals.to_light.xyz + vec3<f32>(0.0, 0.8, 0.0));
         let side = normalize(cross(axis, vec3<f32>(0.31, 0.0, 0.95)));
         let turn = atan2(dot(ray, cross(axis, side)), dot(ray, side));
@@ -94,8 +101,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Darker towards the corners.
     let corner = (uv - 0.5) * vec2<f32>(1.0, 0.85);
     color *= 1.0 - 0.55 * dot(corner, corner);
-    // A little more color and contrast.
+    // More contrast and less color, as on old film; most of all in the forest, whose shadows are
+    // cool and green.
+    let forest = globals.mist.y;
     let gray = dot(color, vec3<f32>(0.25, 0.62, 0.13));
-    color = max(mix(vec3<f32>(gray), color, 1.07), vec3<f32>(0.0));
+    color = max(mix(vec3<f32>(gray), color, mix(0.97, 0.80, forest)), vec3<f32>(0.0));
+    let shade = 1.0 - smoothstep(0.0, 0.30, gray);
+    color *= mix(vec3<f32>(1.0), mix(vec3<f32>(1.02, 1.0, 0.95), vec3<f32>(0.92, 1.03, 0.98), shade), forest);
+    color = 0.20 * pow(color / 0.20, vec3<f32>(mix(1.03, 1.14, forest)));
     return vec4<f32>(dithered(color, in.clip.xy), 1.0);
 }

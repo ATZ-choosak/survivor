@@ -88,6 +88,18 @@
 - ท่า 11 ท่า: `idle grip swing punch aim shoot cradle hold take pinch throw` แบบเดียวกับ action ใน Blender ท่าในไฟล์ขยับแค่นิ้วและข้อมือ ส่วนทางที่แขนเคลื่อนอยู่ใน `crates/game/src/shapes/hands.rs`
 - แขนต้องยาวต่อจากข้อมือไปถึงปลายแขนเสื้อ ไม่อย่างนั้นจะเห็นปลายที่ขาดตอนแทงหอก
 
+## ป่าสน
+
+ต้นสน หินมอส กอหญ้าแห้ง ลูพิน ขอนไม้ และลายของมันทำด้วย `tools/blender/forest.py` ถ้าไม่ใส่ชื่อ สคริปต์จะทำเฉพาะไฟล์ที่ยังไม่มี **ถ้าใส่ชื่อจะเขียนทับไฟล์นั้น**
+
+```powershell
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python tools/blender/forest.py -- pictures plants
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python-exit-code 1 --python tools/blender/cook.py -- foliage plants
+```
+
+- `spruce_far` คือภาพต้นสนทั้งต้นที่ใช้มองไกล ถ้าแก้ลาย `spruce`, `spruce_hang` หรือทรงต้น ให้ทำใหม่ด้วย `forest.py -- pictures spruce_far`
+- `tree` กับ `tall_tree` ของป่าเดิมยังอยู่ในไฟล์ แต่เกมไม่วาดแล้ว ปาล์ม `boulder` และ `crag` ใช้เฉพาะริมหาด
+
 ## สัตว์ป่า
 
 กวาง หมูป่า แพะภูเขา หมี หมาป่า จระเข้ หมาจิ้งจอก และกระต่าย มาจากชุดโมเดลที่ผู้ใช้ให้มา ชุดนั้นเป็นรูปนิ่งเกือบทั้งหมด `tools/blender/wildlife.py` จัดให้ยืนตรง ใส่กระดูกชุดเดียวกับสัตว์ประหลาด และทำท่าทั้งหมด ฉลามกับเต่าปั้นเอง

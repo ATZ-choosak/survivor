@@ -89,7 +89,7 @@ fn vs_main(in: TurfVertex, @builtin(instance_index) instance: u32) -> VertexOutp
         return out;
     }
     // Higher in some places than in others.
-    size *= 0.55 + 1.05 * value_noise(at * 0.30 + 17.0) + 0.35 * more.x;
+    size *= (0.55 + 1.05 * value_noise(at * 0.30 + 17.0) + 0.35 * more.x) * mix(1.0, 1.35, smoothstep(4.0, 9.0, height));
     let angle = more.y * 6.2831853;
     let c = cos(angle);
     let s = sin(angle);

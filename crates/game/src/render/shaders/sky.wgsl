@@ -120,12 +120,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let from_sun = dot(direction, globals.to_sun.xyz);
     // Far brighter than white, so that it blinds and glows.
     let blaze = smoothstep(0.99955, 0.99972, from_sun) * 22.0
-        + 0.9 * pow(max(from_sun, 0.0), 1400.0) + 0.16 * pow(max(from_sun, 0.0), 90.0);
+        + 0.9 * pow(max(from_sun, 0.0), 1400.0) + 0.16 * pow(max(from_sun, 0.0), 90.0)
+        // In the mist it is a wide glow.
+        + 2.2 * globals.mist.y * pow(max(from_sun, 0.0), 40.0);
     color += globals.sun_disc.rgb * (clear * blaze * smoothstep(-0.06, 0.02, globals.to_sun.y));
     let night = 1.0 - smoothstep(0.0, 0.10, globals.zenith.b);
     if direction.y > 0.0 && globals.to_sun.y < 0.05 {
         let haze = smoothstep(0.0, 0.22, direction.y);
-        color += stars(direction) * (night * night * haze);
+        color += stars(direction) * (night * night * haze * (1.0 - 0.75 * globals.mist.y));
         color += moon(direction, -from_sun) * (clear * smoothstep(0.02, -0.08, globals.to_sun.y));
     }
 
@@ -134,7 +136,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let sun = globals.light.rgb * (0.30 + 0.75 * cloud.y);
         let white = sun * 0.80 + globals.sky_light.rgb * 0.85;
         // They melt into the haze far away.
-        let amount = cloud.x * smoothstep(0.0, 0.16, direction.y) * 0.96;
+        // The mist of the forest hides them.
+        let amount = cloud.x * smoothstep(0.0, 0.16, direction.y) * 0.96 * (1.0 - 0.97 * globals.mist.y);
         color = mix(color, white, amount);
     }
 

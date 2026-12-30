@@ -21,6 +21,9 @@ struct Globals {
     // w: how far trees are drawn.
     sky_light: vec4<f32>,
     ground_light: vec4<f32>,
+    // How thick the mist is per metre where it is thickest, and how much forest is around the
+    // camera, from 0 to 1.
+    mist: vec4<f32>,
     // x: metres between terrain samples, y: half the map size in metres, z: sea level,
     // w: metres at which fog hides everything but a third.
     grid: vec4<f32>,
@@ -132,6 +135,21 @@ fn sunken_light(world: vec3<f32>) -> f32 {
     return left * mix(1.0, 0.55 + 4.6 * min(caustics(at), 0.9), shown);
 }
 
+// How much of its thickness the mist has at a height. It hangs in the forest, and neither over the
+// beach nor over the peaks.
+fn mist_at(height: f32) -> f32 {
+    return smoothstep(1.0, 14.0, height) * (1.0 - smoothstep(60.0, 112.0, height));
+}
+
+// Share of the light that gets through the mist between the camera and a place.
+fn through_mist(world: vec3<f32>, distance: f32) -> f32 {
+    let eye = globals.camera.y;
+    let thick = (mist_at(eye) + mist_at((eye + world.y) * 0.5) + mist_at(world.y)) / 3.0;
+    // Thinner towards the tree tops, and hardly any right in front of the eyes.
+    let low = 0.45 + 0.55 * exp(-max(world.y - eye - 3.0, 0.0) * 0.045);
+    return exp(-globals.mist.x * thick * low * distance * distance / (distance + 22.0));
+}
+
 fn with_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let offset = world - globals.camera.xyz;
     let distance = length(offset);
@@ -145,7 +163,7 @@ fn with_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let sunk = max(globals.grid.z - world.y, 0.0);
     let steep = offset.y / distance;
     let way = min(sunk / sqrt(1.0 - (1.0 - steep * steep) * 0.565), distance);
-    return mix(sky_color(offset / distance), color * exp(-way * 1.3 * THROUGH_WATER), exp(-depth * depth));
+    return mix(sky_color(offset / distance), color * exp(-way * 1.3 * THROUGH_WATER), exp(-depth * depth) * through_mist(world, distance));
 }
 
 fn cascade_light(cascade: i32, world: vec3<f32>) -> f32 {

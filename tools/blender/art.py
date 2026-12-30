@@ -34,13 +34,20 @@ FIGURES = WHOLE + QUARTERS
 MATERIALS = ["sand", "grass", "soil", "rock", "plank", "bark", "metal", "cloth", "masonry", "hide", "chipped", "rope"]
 # In the order of the layers in shaders/plant.wgsl.
 FOLIAGE = ["broad", "narrow", "palm", "fern", "big", "rings", "grass", "reed", "flowers"]
+# From forest.py.
+FOLIAGE += ["spruce", "spruce_hang", "lupine", "dry_grass", "spruce_far"]
 # In the order of `Plant` in flora.rs.
 PLANTS = (
     ["palm", "leaning_palm", "tree", "tall_tree"]
     + ["palm_stump", "leaning_palm_stump", "tree_stump", "tall_tree_stump"]
     + ["boulder", "crag", "iron_vein", "coal_seam"]
     + ["broken_boulder", "broken_crag", "broken_iron_vein", "broken_coal_seam"]
-    + ["rubble", "fern", "broad_leaf", "bush", "grass", "reed", "flowers", "hibiscus", "turf"]
+    + ["rubble"]
+    # From forest.py.
+    + ["spruce", "old_spruce", "snag", "spruce_stump", "old_spruce_stump", "snag_stump"]
+    + ["mossy_boulder", "tall_rock", "broken_mossy_boulder", "broken_tall_rock", "outcrop"]
+    + ["fern", "broad_leaf", "bush", "grass", "reed", "flowers", "hibiscus", "turf"]
+    + ["sapling", "dry_grass", "lupine", "log", "mossy_stones"]
 )
 # Surfaces of plants that are not pictures of leaves, as materials in the FBX files.
 SURFACES = {"plain": -1, "bark": -2, "rock": -3, "turf": -4} | {"leaf_" + n: i for i, n in enumerate(FOLIAGE)}

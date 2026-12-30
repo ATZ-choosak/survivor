@@ -2,10 +2,16 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use sim::{HerbKind, Patch, config::PATCH_SIZE};
+use sim::{
+    HerbKind, Patch,
+    config::{PATCH_SIZE, TREE_LINE},
+};
 use worldgen::Heightmap;
 
-use crate::{flora::Plant, models::chance};
+use crate::{
+    flora::{Plant, SHORE},
+    models::chance,
+};
 
 /// One plant; also the instance format, which must match shaders/plant.wgsl and
 /// shaders/plant_shadow.wgsl.
@@ -26,11 +32,17 @@ pub struct Sprout {
     pub state: [u16; 4],
 }
 
-/// See [`Sprout::state`].
-pub const SMALL: [u16; 4] = [0, 0, 0, u16::MAX];
+/// Largest factor on the distance at which small plants have shrunk to nothing. Must match
+/// shaders/plant.wgsl.
+pub const FURTHEST: f32 = 4.0;
 
 /// The kinds that are spread, in the order they are stored in.
-pub const KINDS: [Plant; 15] = [
+pub const KINDS: [Plant; 20] = [
+    Plant::Sapling,
+    Plant::Log,
+    Plant::MossyStones,
+    Plant::DryGrass,
+    Plant::Lupine,
     Plant::Grass,
     Plant::Fern,
     Plant::BroadLeaf,
@@ -55,6 +67,32 @@ const REEF: std::ops::Range<f32> = -15.0..-2.0;
 pub const MARGIN: f32 = 0.35;
 /// Kept free around the ship.
 const SHIPYARD: f32 = 7.0;
+/// Between the places that are tried for the large things of [`Meadow::giants`].
+const GIANT_SPACING: f32 = 6.5;
+/// Ground steeper than this cannot be walked on, so nobody finds out that what stands there is
+/// not solid.
+const CLIFF: f32 = sim::config::MAX_SLOPE + 0.05;
+
+/// How much further than most small plants this kind can be seen.
+pub fn reach_of(plant: Plant) -> f32 {
+    match plant {
+        Plant::Sapling => 2.7,
+        Plant::MossyStones | Plant::Log => 1.4,
+        _ => 1.0,
+    }
+}
+
+/// How much forest is around a place, from 0 to 1. The mist hangs there, and it is dark and green.
+/// Beaches and peaks have none.
+pub fn forest_at(place: Vec3) -> f32 {
+    let Vec3 { x, y, z } = place;
+    let ease = |from: f32, to: f32, x: f32| {
+        let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let height = ease(4.0, 11.0, y) * (1.0 - ease(TREE_LINE - 25.0, TREE_LINE + 8.0, y));
+    height * (0.55 + 0.45 * ease(-1.1, -0.3, thicket(x, z)))
+}
 
 /// Everything that grows in one square.
 #[derive(Debug, Clone)]
@@ -71,6 +109,9 @@ pub struct Meadow {
     /// part of a range thins it out evenly.
     pub sprouts: Vec<Sprout>,
     pub cells: Vec<Cell>,
+    /// Trees and outcrops on ground that is too steep to walk on. They are drawn like the trees
+    /// and rocks of the rules, which know nothing about them.
+    pub giants: Vec<(Plant, Sprout)>,
     /// Where the ship lies, which keeps its surroundings free.
     pub ship: Vec3,
 }
@@ -97,6 +138,7 @@ impl Meadow {
         let mut meadow = Self {
             sprouts: Vec::with_capacity(parts.iter().map(|part| part.sprouts.len()).sum()),
             cells: Vec::new(),
+            giants: giants(map),
             ship,
         };
         for part in parts {
@@ -154,8 +196,8 @@ impl Meadow {
             if ends[KINDS.len()] > first {
                 meadow.cells.push(Cell {
                     min: corner.with_y(low - 0.5),
-                    // Kelp is the tallest.
-                    max: (corner + Vec3::new(CELL, 0.0, CELL)).with_y(high + 4.2),
+                    // Young trees are the tallest.
+                    max: (corner + Vec3::new(CELL, 0.0, CELL)).with_y(high + 6.5),
                     ends,
                 });
             }
@@ -196,7 +238,8 @@ fn plant_in(map: &Heightmap, ship: Vec3, patch: Patch) -> Option<(usize, Sprout)
     if map.river_at(x, z).is_some() {
         return None;
     }
-    let (kind, scale) = kind_at(place, steep, random(3))?;
+    let (plant, scale) = kind_at(place, steep, random(3))?;
+    let kind = KINDS.iter().position(|kind| *kind == plant)?;
     let (sin, cos) = (random(4) * std::f32::consts::TAU).sin_cos();
     let sprout = Sprout {
         place: place - Vec3::Y * (0.02 + 0.10 * steep * scale),
@@ -204,7 +247,12 @@ fn plant_in(map: &Heightmap, ship: Vec3, patch: Patch) -> Option<(usize, Sprout)
         turn: [cos, sin],
         tint: 0.75 + 0.5 * random(6),
         lean: 0.0,
-        state: SMALL,
+        state: [
+            0,
+            ((reach_of(plant) - 1.0) / (FURTHEST - 1.0) * f32::from(u16::MAX)) as u16,
+            0,
+            u16::MAX,
+        ],
     };
     Some((kind, sprout))
 }
@@ -214,14 +262,14 @@ pub fn herb_in(map: &Heightmap, ship: Vec3, patch: Patch) -> Option<(HerbKind, V
     let (kind, sprout) = plant_in(map, ship, patch)?;
     let herb = match KINDS[kind] {
         Plant::Grass => HerbKind::Grass,
-        Plant::Reed => HerbKind::TallGrass,
+        Plant::Reed | Plant::DryGrass => HerbKind::TallGrass,
         Plant::Fern => HerbKind::Fern,
         Plant::BroadLeaf => HerbKind::BroadLeaf,
         Plant::Creeper => HerbKind::Creeper,
         Plant::Bush => HerbKind::Bush,
-        Plant::Flowers => HerbKind::Flowers,
+        Plant::Flowers | Plant::Lupine => HerbKind::Flowers,
         Plant::Hibiscus => HerbKind::Hibiscus,
-        // Pebbles, and what grows in the sea.
+        // Stones, wood, young trees, and what grows in the sea.
         _ => return None,
     };
     Some((herb, sprout.place))
@@ -233,8 +281,8 @@ pub fn thicket(x: f32, z: f32) -> f32 {
     (x * 0.023 + 1.3).sin() * (z * 0.019 - 0.7).cos() + 0.5 * (x * 0.05 + z * 0.04).sin()
 }
 
-/// Index into [`KINDS`] and size of what grows at a place.
-fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
+/// What grows at a place, and its size.
+fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(Plant, f32)> {
     let Vec3 { x, y, z } = place;
     if REEF.contains(&y) {
         return reef_at(place, steep, choice);
@@ -247,12 +295,17 @@ fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     // The first plants on the sand, then grass that thins out towards the peaks.
     let green = ((y - 2.5) / 1.4).clamp(0.0, 1.0) * ((112.0 - y) / 35.0).clamp(0.0, 1.0);
     if choice < 0.012 {
-        return Some((5, 1.0));
+        // Stones in the forest have moss on them.
+        return Some(if y > SHORE {
+            (Plant::MossyStones, 1.0)
+        } else {
+            (Plant::Pebbles, 1.0)
+        });
     }
     if green < 0.5 {
         return match choice {
-            c if c < 0.03 + 0.10 * green && patches > 0.1 => Some((4, 1.0)),
-            c if c > 0.97 - 0.30 * green => Some((0, 0.9)),
+            c if c < 0.03 + 0.10 * green && patches > 0.1 => Some((Plant::Creeper, 1.0)),
+            c if c > 0.97 - 0.30 * green => Some((Plant::Grass, 0.9)),
             _ => None,
         };
     }
@@ -260,16 +313,122 @@ fn kind_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
     let beds = (x * 0.13 + (z * 0.09).cos() * 2.0).sin() * (z * 0.11 - x * 0.05).sin();
     let sunny = ((0.5 - wild) * 1.4).clamp(0.0, 1.0);
     let forest = ((wild + 0.4) * 1.2).clamp(0.0, 1.0);
-    match choice {
-        c if c < 0.012 + 0.13 * forest => Some((1, 0.95)),
-        c if c < 0.012 + 0.23 * forest => Some((2, 0.72)),
-        c if c < 0.012 + 0.28 * forest => Some((3, 0.9)),
-        c if c < 0.017 + 0.31 * forest => Some((8, 0.8)),
-        c if c > 1.0 - 0.45 * sunny * (beds - 0.25).max(0.0) => Some((7, 1.0)),
-        c if c > 1.0 - 0.55 * sunny * (-beds - 0.30).max(0.0) => Some((6, 1.0)),
-        c if c < 0.10 + 0.40 * green * (0.5 + 0.5 * patches) => Some((0, 1.1)),
-        _ => None,
+    if y + 1.5 * patches < SHORE {
+        // Between the palms.
+        return match choice {
+            c if c < 0.012 + 0.10 * forest => Some((Plant::Fern, 0.95)),
+            c if c < 0.012 + 0.18 * forest => Some((Plant::BroadLeaf, 0.72)),
+            c if c < 0.012 + 0.23 * forest => Some((Plant::Bush, 0.9)),
+            c if c < 0.017 + 0.25 * forest => Some((Plant::Hibiscus, 0.8)),
+            c if c > 1.0 - 0.30 * sunny * (beds - 0.25).max(0.0) => Some((Plant::Flowers, 1.0)),
+            c if c > 1.0 - 0.55 * sunny * (-beds - 0.30).max(0.0) => Some((Plant::Reed, 1.0)),
+            c if c < 0.10 + 0.40 * green * (0.5 + 0.5 * patches) => Some((Plant::Grass, 1.1)),
+            _ => None,
+        };
     }
+    // Young trees stand in groups, and none where it is too high for old ones.
+    let warm = ((TREE_LINE - y) / 25.0).clamp(0.0, 1.0);
+    let groups = ((x * 0.19 + (z * 0.07).sin() * 2.0).sin() * (z * 0.16 - x * 0.06).cos()).max(0.0);
+    let young = warm * (0.022 + 0.115 * groups * groups);
+    let level = if steep < 0.22 { 0.0035 * warm } else { 0.0 };
+    let spikes = (beds - 0.10).max(0.0) * (1.0 - 0.55 * forest);
+    // The rest of the line from 0 to 1 is shared out in this order.
+    let mut rest = choice - 0.012;
+    for (share, plant, size) in [
+        (level, Plant::Log, 1.0),
+        (0.012, Plant::MossyStones, 1.25),
+        (young, Plant::Sapling, 0.95),
+        (0.030 + 0.110 * forest, Plant::Fern, 0.80),
+        (0.030 * forest, Plant::Bush, 0.62),
+        (0.012 + 0.42 * spikes, Plant::Lupine, 1.0),
+        (
+            green * (0.62 - 0.30 * forest + 0.12 * patches),
+            Plant::DryGrass,
+            0.95,
+        ),
+    ] {
+        if rest < share {
+            return Some((plant, size));
+        }
+        rest -= share;
+    }
+    None
+}
+
+/// What stands on the cliffs of the forest.
+fn giants(map: &Heightmap) -> Vec<(Plant, Sprout)> {
+    let half = map.config().half_size() - 20.0;
+    let side = (2.0 * half / GIANT_SPACING) as u32;
+    let seed = map.config().seed;
+    let slope = |x: f32, z: f32| {
+        let height = map.height_at(x, z);
+        Vec3::new(
+            map.height_at(x + 0.5, z) - height,
+            0.0,
+            map.height_at(x, z + 0.5) - height,
+        ) * 2.0
+    };
+    let mut found: Vec<(Plant, Sprout)> = Vec::new();
+    for i in 0..side * side {
+        let random = |k: u32| chance(seed.wrapping_add(k), i);
+        let x = ((i % side) as f32 + random(31)) * GIANT_SPACING - half;
+        let z = ((i / side) as f32 + random(32)) * GIANT_SPACING - half;
+        let y = map.height_at(x, z);
+        if !(SHORE + 2.0..TREE_LINE).contains(&y) {
+            continue;
+        }
+        let rise = slope(x, z);
+        let steep = rise.length();
+        let river = |away: f32| {
+            let around = [
+                (0.0, 0.0),
+                (away, 0.0),
+                (-away, 0.0),
+                (0.0, away),
+                (0.0, -away),
+            ];
+            (around.into_iter()).any(|(dx, dz)| map.river_at(x + dx, z + dz).is_some())
+        };
+        if steep < CLIFF || river(1.5) {
+            continue;
+        }
+        let around = |away: f32| {
+            (0..8).all(|k| {
+                let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                slope(x + cos * away, z + sin * away).length() > CLIFF
+            })
+        };
+        let place = Vec3::new(x, y, z);
+        let far_from = |others: &[(Plant, Sprout)], room: f32| {
+            let near = |other: &(Plant, Sprout)| {
+                other.0 == Plant::Outcrop && other.1.place.distance(place) < room
+            };
+            !others.iter().any(near)
+        };
+        let sprout = |down: f32, scale: f32, turn: f32| Sprout {
+            place: place - Vec3::Y * down,
+            scale,
+            turn: [turn.cos(), turn.sin()],
+            tint: 0.85 + 0.3 * random(35),
+            lean: 0.0,
+            state: [0; 4],
+        };
+        if random(33) < 0.45 && !river(7.0) && around(3.4) && far_from(&found, 13.0) {
+            // Its long side follows the hill.
+            let along = rise.z.atan2(rise.x) + std::f32::consts::FRAC_PI_2;
+            let scale = 0.62 + 0.45 * random(34);
+            found.push((Plant::Outcrop, sprout(0.9 * scale, scale, along)));
+        } else if random(33) > 0.62 && steep < 1.7 && far_from(&found, 7.0) {
+            let turn = random(36) * std::f32::consts::TAU;
+            let (plant, scale) = if random(37) < 0.7 {
+                (Plant::Spruce, 0.55 + 0.4 * random(34))
+            } else {
+                (Plant::OldSpruce, 0.5 + 0.4 * random(34))
+            };
+            found.push((plant, sprout(0.35 * steep, scale, turn)));
+        }
+    }
+    found
 }
 
 /// Corals stand where this is above 0.1.
@@ -284,7 +443,7 @@ pub fn on_reef(place: Vec3) -> bool {
 }
 
 /// The same for the sea floor: reefs with clear sand between them, and meadows of sea grass.
-fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
+fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(Plant, f32)> {
     let Vec3 { x, y, z } = place;
     if steep > 1.5 {
         return None;
@@ -295,18 +454,18 @@ fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
         // Kelp needs room to stand upright.
         let kelp = if y < -5.5 { 0.10 } else { 0.0 };
         return match choice / (0.08 + 0.82 * dense) {
-            c if c < 0.34 => Some((9, 1.15)),
-            c if c < 0.56 => Some((10, 1.0)),
-            c if c < 0.74 => Some((11, 1.0)),
-            c if c < 0.90 => Some((12, 1.0)),
-            c if c < 0.90 + kelp => Some((13, 1.0)),
+            c if c < 0.34 => Some((Plant::Staghorn, 1.15)),
+            c if c < 0.56 => Some((Plant::BrainCoral, 1.0)),
+            c if c < 0.74 => Some((Plant::FanCoral, 1.0)),
+            c if c < 0.90 => Some((Plant::Sponge, 1.0)),
+            c if c < 0.90 + kelp => Some((Plant::Kelp, 1.0)),
             _ => None,
         };
     }
     match choice {
-        c if c < 0.006 => Some((5, 1.6)),
-        c if c < 0.45 * (-0.35 - reefs).max(0.0) && y > -8.0 => Some((14, 1.0)),
-        c if c > 0.985 && y < -6.0 => Some((13, 1.0)),
+        c if c < 0.006 => Some((Plant::Pebbles, 1.6)),
+        c if c < 0.45 * (-0.35 - reefs).max(0.0) && y > -8.0 => Some((Plant::Seagrass, 1.0)),
+        c if c > 0.985 && y < -6.0 => Some((Plant::Kelp, 1.0)),
         _ => None,
     }
 }
@@ -315,7 +474,7 @@ fn reef_at(place: Vec3, steep: f32, choice: f32) -> Option<(usize, f32)> {
 mod tests {
     use super::*;
     use crate::world::Generated;
-    use glam::Vec3Swizzles;
+    use glam::{Vec2, Vec3Swizzles};
 
     #[test]
     fn plants_grow_inside_their_cells_and_out_of_the_surf() {
@@ -349,5 +508,33 @@ mod tests {
         }
         let again = Meadow::grow(&world.map, world.sites.ship);
         assert_eq!(again.sprouts, meadow.sprouts);
+    }
+
+    #[test]
+    fn giants_stand_where_nobody_can_walk() {
+        let world = Generated::new(2).unwrap().world;
+        let giants = giants(&world.map);
+        let outcrops = (giants.iter()).filter(|(plant, _)| *plant == Plant::Outcrop);
+        assert!((20..2_000).contains(&outcrops.count()));
+        assert!(giants.len() < 12_000, "{}", giants.len());
+        for (plant, sprout) in &giants {
+            let Vec3 { x, y, z } = sprout.place;
+            let ground = world.map.height_at(x, z);
+            assert!(y <= ground && y > ground - 1.5, "{plant:?}");
+            let rise = Vec2::new(
+                world.map.height_at(x + 0.5, z) - ground,
+                world.map.height_at(x, z + 0.5) - ground,
+            ) * 2.0;
+            assert!(rise.length() > sim::config::MAX_SLOPE);
+        }
+    }
+
+    #[test]
+    fn forest_ends_at_the_beach_and_the_peaks() {
+        for (x, z) in [(0.0, 0.0), (120.0, -80.0), (-300.0, 210.0)] {
+            assert_eq!(forest_at(Vec3::new(x, 2.0, z)), 0.0);
+            assert_eq!(forest_at(Vec3::new(x, TREE_LINE + 20.0, z)), 0.0);
+            assert!(forest_at(Vec3::new(x, 30.0, z)) >= 0.5);
+        }
     }
 }
