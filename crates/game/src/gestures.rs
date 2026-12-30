@@ -39,7 +39,12 @@ impl Gesture {
                 SupplyKind::Water | SupplyKind::Antidote | SupplyKind::Tonic => {
                     Some(Self::Drink(*kind))
                 }
-                SupplyKind::Meal | SupplyKind::Roast => Some(Self::Eat(*kind)),
+                SupplyKind::Meal
+                | SupplyKind::Roast
+                | SupplyKind::GrilledFish
+                | SupplyKind::SmokedMeat
+                | SupplyKind::FishSoup
+                | SupplyKind::Stew => Some(Self::Eat(*kind)),
                 SupplyKind::Bandage => Some(Self::Wrap),
                 SupplyKind::Bolt
                 | SupplyKind::VenomBolt
@@ -55,6 +60,8 @@ impl Gesture {
             | GameEvent::ShipRepaired
             | GameEvent::ShipPartInstalled(_) => Some(Self::Hammer),
             GameEvent::LootPickedUp(_)
+            | GameEvent::Supplied { .. }
+            | GameEvent::Dismantled { .. }
             | GameEvent::MarkerTaken(_)
             | GameEvent::BuildingTended { .. }
             | GameEvent::LandmarkSearched(_)

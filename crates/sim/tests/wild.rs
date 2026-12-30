@@ -467,9 +467,144 @@ fn sharks_circle_before_they_bite_and_turtles_never_do() {
         }
     }
     // Nothing of the sea comes on land, and nothing of the land into the sea.
+    let fish = (state.animals.iter())
+        .filter(|a| a.kind == AnimalKind::Fish)
+        .count();
     let sea = state.animals.iter().filter(|a| a.kind.swims()).count();
-    assert!(sea == state.animals.len() && sea <= config::SEA_ANIMALS);
+    assert!(sea == state.animals.len() && sea - fish <= config::SEA_ANIMALS);
+    assert!(fish <= config::FISH);
     let mut state = island();
     run(&mut state, PlayerInput::default(), seconds(30));
     assert!(state.animals.iter().all(|a| !a.kind.swims()));
+}
+
+/// A bank at height 6 in the west, and a river with a bed at 5.2 that flows to the south.
+struct River;
+
+impl Ground for River {
+    fn height_at(&self, x: f32, _: f32) -> f32 {
+        6.0 - 0.16 * (x - 3.0).clamp(0.0, 5.0)
+    }
+
+    fn river_at(&self, x: f32, _: f32) -> Option<f32> {
+        (x > 3.0).then_some(6.05)
+    }
+
+    fn flow_at(&self, x: f32, _: f32) -> Vec2 {
+        if x > 3.0 { Vec2::Y } else { Vec2::ZERO }
+    }
+}
+
+fn at_the_river(x: f32) -> GameState {
+    let mut state = island();
+    state.player.position = Vec3::new(x, River.height_at(x, 40.0), 40.0);
+    state.animals.clear();
+    state
+}
+
+fn wade(state: &mut GameState, input: PlayerInput, ticks: u32) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        state.step(&input, &River, &mut events);
+    }
+    events
+}
+
+#[test]
+fn fish_live_in_rivers_flee_from_haste_and_end_on_a_spear() {
+    let mut state = at_the_river(9.0);
+    let still = PlayerInput::default();
+    wade(&mut state, still, seconds(20));
+    let fish = |state: &GameState| {
+        (state.animals.iter())
+            .filter(|a| a.kind == AnimalKind::Fish)
+            .map(|a| a.position)
+            .collect::<Vec<_>>()
+    };
+    let shoal = fish(&state);
+    assert!((4..=config::FISH).contains(&shoal.len()), "{shoal:?}");
+    for at in &shoal {
+        assert!(at.x > 3.0 && at.y < 6.05 && at.y > River.height_at(at.x, at.z));
+    }
+
+    let try_it = |hasty: bool| {
+        let mut state = at_the_river(9.0);
+        let place = state.player.position + Vec3::new(0.0, 0.4, -1.6);
+        animal(&mut state, AnimalKind::Fish, place);
+        state.animals[0].mood = Mood::Graze { ticks_left: 500 };
+        if hasty {
+            let back_and_forth = |state: &mut GameState, way: f32| {
+                let input = PlayerInput {
+                    movement: Vec2::Y * way,
+                    ..still
+                };
+                wade(state, input, 20);
+            };
+            back_and_forth(&mut state, 1.0);
+            back_and_forth(&mut state, -1.0);
+        }
+        let attack = PlayerInput {
+            attack: true,
+            ..still
+        };
+        let events = wade(&mut state, attack, config::ATTACK_TICKS);
+        let caught = state.player.inventory.count(ResourceKind::Fish);
+        let kind = AnimalKind::Fish;
+        let killed =
+            |e: &GameEvent| matches!(e, GameEvent::AnimalKilled { kind: k, .. } if *k == kind);
+        assert_eq!(events.iter().any(killed), caught > 0);
+        caught
+    };
+    assert_eq!(try_it(false), 1);
+    assert_eq!(try_it(true), 0);
+}
+
+#[test]
+fn water_slows_a_wader_and_a_river_takes_them_along() {
+    let walk = PlayerInput {
+        movement: Vec2::Y,
+        ..PlayerInput::default()
+    };
+    let way = |x: f32, input: PlayerInput| {
+        let mut state = at_the_river(x);
+        let from = state.player.position;
+        wade(&mut state, input, seconds(1));
+        state.player.position.z - from.z
+    };
+    let dry = -way(-20.0, walk);
+    let wet = -way(20.0, walk);
+    assert!((dry - config::WALK_SPEED).abs() < 0.1, "{dry}");
+    assert!(wet < dry * 0.75 && wet > dry * 0.4, "{wet}");
+    let drift = way(20.0, PlayerInput::default());
+    assert!((0.05..0.6).contains(&drift), "{drift}");
+    assert_eq!(way(-20.0, PlayerInput::default()), 0.0);
+}
+
+#[test]
+fn whoever_falls_into_deep_water_goes_under_and_comes_up_again() {
+    struct Sea;
+    impl Ground for Sea {
+        fn height_at(&self, _: f32, _: f32) -> f32 {
+            -9.0
+        }
+    }
+    let mut state = island();
+    state.player.position = Vec3::new(700.0, 9.0, 0.0);
+    state.player.grounded = false;
+    let mut events = Vec::new();
+    let mut deepest: f32 = 0.0;
+    for _ in 0..seconds(12) {
+        state.step(&PlayerInput::default(), &Sea, &mut events);
+        deepest = deepest.max(state.player.depth);
+    }
+    let splashes: Vec<_> = (events.iter())
+        .filter_map(|e| match e {
+            GameEvent::Splashed { speed } => Some(*speed),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(splashes.len(), 1);
+    assert!(splashes[0] > 8.0);
+    assert!((2.2..6.0).contains(&deepest), "{deepest}");
+    assert!((state.player.depth - config::FLOAT_DEPTH).abs() < 0.1);
 }

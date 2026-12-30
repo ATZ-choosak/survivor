@@ -1,9 +1,10 @@
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use super::{
     Ailment, AnimalKind, BossKind, BuildingKind, DayPhase, EnemyKind, EntityId, Gear, HerbKind,
-    LandmarkKind, Loot, NodeKind, NoteId, Puzzle, Recipe, ShipPart, Station, SupplyKind, ToolKind,
-    ToolTier, Zone,
+    LandmarkKind, Loot, NodeKind, NoteId, Puzzle, Recipe, ResourceKind, ShipPart, Station, Strike,
+    SupplyKind, ToolKind, ToolTier, Zone,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +53,9 @@ pub enum Rejection {
     TooManyMarkers,
     /// Stone does not give way to bare hands.
     NeedsPickaxe,
+    /// It would hang in the air.
+    NeedsSupport,
+    TooManyBlueprints,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -63,6 +67,10 @@ pub enum GameEvent {
         amount: f32,
     },
     LootPickedUp(Loot),
+    /// The player has got into water, falling at this speed.
+    Splashed {
+        speed: f32,
+    },
     PhaseChanged {
         day: u32,
         phase: DayPhase,
@@ -75,6 +83,20 @@ pub enum GameEvent {
         tier: ToolTier,
     },
     BuildingPlaced {
+        id: EntityId,
+        kind: BuildingKind,
+    },
+    BlueprintPlaced {
+        id: EntityId,
+        kind: BuildingKind,
+    },
+    /// One piece of material was brought to a blueprint.
+    Supplied {
+        id: EntityId,
+        material: ResourceKind,
+    },
+    /// A blueprint or a building was taken away.
+    Dismantled {
         id: EntityId,
         kind: BuildingKind,
     },
@@ -115,6 +137,25 @@ pub enum GameEvent {
     StormEnded,
     SlipwayBuilt,
     CommandRejected(Rejection),
+    /// It winds up for this attack.
+    EnemyThreatens {
+        id: EntityId,
+        strike: Strike,
+    },
+    /// The attack itself begins.
+    EnemyStrikes {
+        id: EntityId,
+        strike: Strike,
+    },
+    /// A blow met its raised arms.
+    EnemyGuarded {
+        id: EntityId,
+    },
+    EnemyEvaded {
+        id: EntityId,
+    },
+    /// Venom hit something.
+    SpitBurst(Vec3),
     EnemyDefeated {
         id: EntityId,
         kind: EnemyKind,

@@ -9,14 +9,22 @@ use crate::{
     model::{Player, PlayerAction, PlayerInput, ShipPart, ToolKind},
 };
 
-/// `recovery` is a factor on how fast stamina comes back, `water` the height of the surface of
-/// water that can be swum in.
+/// Water that can be swum in.
+#[derive(Debug, Clone, Copy)]
+pub struct Water {
+    /// Height of its surface.
+    pub surface: f32,
+    /// How it moves, in metres per second.
+    pub flow: Vec2,
+}
+
+/// `recovery` is a factor on how fast stamina comes back.
 pub fn step(
     player: &mut Player,
     input: &PlayerInput,
     recovery: f32,
     around: &Surroundings<impl Ground>,
-    water: Option<f32>,
+    water: Option<Water>,
 ) {
     let ground = around.ground;
     if input.yaw.is_finite() {
@@ -24,12 +32,20 @@ pub fn step(
     }
     let direction = world_direction(input.movement, player.yaw);
     advance_action(player, input, direction);
-    let water = water.filter(|water| water - player.position.y > config::SWIM_DEPTH);
-    player.swimming = water.is_some();
-    if let Some(water) = water {
+    let depth = water.map_or(0.0, |water| (water.surface - player.position.y).max(0.0));
+    player.swimming = depth > config::SWIM_DEPTH;
+    if let Some(water) = water
+        && player.swimming
+    {
         swim(player, input, recovery, around, water);
         return;
     }
+    // Water holds back whoever wades, and the more of it there is, the more it takes them along.
+    let share = (depth - config::WADE_FROM) / (config::SWIM_DEPTH - config::WADE_FROM);
+    let share = share.clamp(0.0, 1.0);
+    let drag = 1.0 - (1.0 - config::WADE_FACTOR) * share;
+    let pull = ((depth - config::FLOW_DEPTH) / (config::SWIM_DEPTH - config::FLOW_DEPTH)).max(0.0);
+    let drift = water.map_or(Vec2::ZERO, |water| water.flow * pull * pull);
     let velocity = match player.action {
         PlayerAction::Dodge { direction, .. } => direction * config::DODGE_SPEED,
         PlayerAction::Free | PlayerAction::Attack { .. } => {
@@ -38,7 +54,7 @@ pub fn step(
     };
 
     let start = player.position;
-    let motion = around.allowed_motion(start, velocity * TICK_SECONDS);
+    let motion = around.allowed_motion(start, (velocity * drag + drift) * TICK_SECONDS);
     let (x, z) = (start.x + motion.x, start.z + motion.y);
     let floor = around.floor_at(Vec2::new(x, z), start.y);
 
@@ -54,8 +70,18 @@ pub fn step(
         // Follow gentle ground downhill instead of hopping off every bump.
         floor
     } else {
-        player.velocity.y -= config::GRAVITY * TICK_SECONDS;
+        // Whoever falls into water is slowed down by it.
+        let resistance = 1.0 - 0.06 * share;
+        player.velocity.y = player.velocity.y * resistance - config::GRAVITY * TICK_SECONDS;
         start.y + player.velocity.y * TICK_SECONDS
+    };
+    // No jump goes through a ceiling.
+    let ceiling = around.ceiling_at(Vec2::new(x, z), start.y) - config::BODY_HEIGHT;
+    let y = if y > ceiling.max(floor) {
+        player.velocity.y = player.velocity.y.min(0.0);
+        ceiling.max(floor)
+    } else {
+        y
     };
     player.grounded = y <= floor;
     if player.grounded {
@@ -73,8 +99,12 @@ fn swim(
     input: &PlayerInput,
     recovery: f32,
     around: &Surroundings<impl Ground>,
-    water: f32,
+    water: Water,
 ) {
+    let Water {
+        surface: water,
+        flow,
+    } = water;
     let start = player.position;
     let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
     let pitch = finite(input.pitch).clamp(-1.5, 1.5);
@@ -91,12 +121,14 @@ fn swim(
     let moving = direction != Vec2::ZERO || climb != 0.0;
     let speed = spend_stamina(player, input.sprint && moving, recovery) * config::SWIM_FACTOR;
     let rise = if climb == 0.0 {
-        config::BUOYANCY
+        // Air in the chest lifts more the further there is to go.
+        let left = water - config::FLOAT_DEPTH - start.y;
+        (left * 0.35).clamp(config::BUOYANCY, config::BUOYANCY_MAX)
     } else {
         climb
     };
     let wanted = Vec3::new(direction.x, rise.clamp(-1.0, 1.0), direction.y);
-    let wanted = wanted.clamp_length_max(1.0) * speed;
+    let wanted = wanted.clamp_length_max(1.0) * speed + Vec3::new(flow.x, 0.0, flow.y);
     let velocity = player.velocity.lerp(wanted, config::SWIM_GRIP);
 
     let motion = around.allowed_motion(start, Vec2::new(velocity.x, velocity.z) * TICK_SECONDS);

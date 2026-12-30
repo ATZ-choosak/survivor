@@ -1,6 +1,8 @@
 //! Buildings, things on the ground or in the hands, and parts of the ship: the models from
 //! `art/models` as tools/blender/cook.py packs them. Plain data, no GPU.
 
+use std::sync::LazyLock;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
 use sim::{BuildingKind, Condition, ResourceKind, ShipPart};
@@ -47,6 +49,20 @@ props! {
     Generator "buildings/generator",
     GeneratorSpent "buildings/generator_spent",
     Spotlight "buildings/spotlight",
+    Foundation "buildings/foundation",
+    Floor "buildings/floor",
+    Wall "buildings/wall",
+    WindowWall "buildings/window_wall",
+    StoneWall "buildings/stone_wall",
+    HalfWall "buildings/half_wall",
+    Doorway "buildings/doorway",
+    Door "buildings/door",
+    DoorOpen "buildings/door_open",
+    Stairs "buildings/stairs",
+    Roof "buildings/roof",
+    Gable "buildings/gable",
+    Pillar "buildings/pillar",
+    Bed "buildings/bed",
     Wood "items/wood",
     Stone "items/stone",
     Fiber "items/fiber",
@@ -66,13 +82,18 @@ props! {
     IronOre "items/iron_ore",
     Coal "items/coal",
     Meat "items/meat",
+    Fish "items/fish",
     Crossbow "items/crossbow",
     Torch "items/torch",
     PhosphorTorch "items/phosphor_torch",
     Marker "items/marker",
     Cup "items/cup",
     Bowl "items/bowl",
+    Soup "items/soup",
+    Stew "items/stew",
     Roast "items/roast",
+    GrilledFish "items/grilled_fish",
+    SmokedMeat "items/smoked_meat",
     Bandage "items/bandage",
     Antidote "items/antidote",
     Tonic "items/tonic",
@@ -85,7 +106,7 @@ impl Prop {
     /// Only some buildings look different once they are used up.
     pub fn of_building(kind: BuildingKind, condition: Condition) -> Self {
         let either = |ready, spent| match condition {
-            Condition::Ready | Condition::Active { .. } => ready,
+            Condition::Ready | Condition::Active { .. } | Condition::Open => ready,
             Condition::Spent => spent,
         };
         match kind {
@@ -106,6 +127,22 @@ impl Prop {
             BuildingKind::Hammock => Self::Hammock,
             BuildingKind::Generator => either(Self::Generator, Self::GeneratorSpent),
             BuildingKind::Spotlight => Self::Spotlight,
+            BuildingKind::Foundation => Self::Foundation,
+            BuildingKind::Floor => Self::Floor,
+            BuildingKind::Wall => Self::Wall,
+            BuildingKind::WindowWall => Self::WindowWall,
+            BuildingKind::StoneWall => Self::StoneWall,
+            BuildingKind::HalfWall => Self::HalfWall,
+            BuildingKind::Doorway => Self::Doorway,
+            BuildingKind::Door => match condition {
+                Condition::Open => Self::DoorOpen,
+                Condition::Ready | Condition::Active { .. } | Condition::Spent => Self::Door,
+            },
+            BuildingKind::Stairs => Self::Stairs,
+            BuildingKind::Roof => Self::Roof,
+            BuildingKind::Gable => Self::Gable,
+            BuildingKind::Pillar => Self::Pillar,
+            BuildingKind::Bed => Self::Bed,
         }
     }
 
@@ -130,7 +167,13 @@ impl Prop {
             ResourceKind::IronOre => Self::IronOre,
             ResourceKind::Coal => Self::Coal,
             ResourceKind::Meat => Self::Meat,
+            ResourceKind::Fish => Self::Fish,
         }
+    }
+
+    /// The corners of its model.
+    pub fn bounds(self) -> (Vec3, Vec3) {
+        BOUNDS[self as usize]
     }
 
     pub fn of_part(part: ShipPart) -> Self {
@@ -153,8 +196,11 @@ pub struct Placed {
     pub turn: Vec4,
     /// A factor on the colors of the model, or the only color of something see-through.
     pub color: Vec3,
-    /// Below 1 only for the preview of a building.
+    /// Below 1 only for a building that is not there yet.
     pub alpha: f32,
+    /// A direction in the model, and how far along it the solid part reaches. What is
+    /// see-through is drawn only beyond.
+    pub cut: Vec4,
     /// Rust on its metal in addition to that of the model, from 0 to 1.
     pub wear: f32,
     /// Makes the wood and stone of two of the same kind differ. Must not change over time.
@@ -173,6 +219,7 @@ impl Placed {
             turn: turn.into(),
             color: Vec3::ONE,
             alpha: 1.0,
+            cut: Vec4::W,
             wear: 0.0,
             seed: 0.0,
             wind: 0.0,
@@ -205,6 +252,18 @@ pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
 }
+
+/// Worked out when the renderer is made, which reads the meshes anyway.
+static BOUNDS: LazyLock<[(Vec3, Vec3); Prop::COUNT]> = LazyLock::new(|| {
+    let mut bounds = [(Vec3::ZERO, Vec3::ZERO); Prop::COUNT];
+    for (bounds, mesh) in bounds.iter_mut().zip(meshes()) {
+        let points = mesh.vertices.iter().map(|v| Vec3::from_array(v.position));
+        *bounds = points.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+    }
+    bounds
+});
 
 /// The meshes in the order of [`Prop`].
 pub fn meshes() -> Vec<Mesh> {

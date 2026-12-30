@@ -4,15 +4,14 @@ use std::{cmp::Reverse, f32::consts::FRAC_PI_8};
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Animal, AnimalKind, BossAttack, BossKind, BossState, Building, BuildingKind, Condition, Enemy,
-    EnemyKind, EnemyTarget, Flare, GameEvent, GameState, Gear, GridCell, LandmarkKind, Loot, Mark,
-    Marker, Mood, NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart, Shower,
-    SupplyKind, ToolKind, ToolTier, Zone, config,
+    Animal, AnimalKind, Blueprint, BossAttack, BossKind, BossState, Building, BuildingKind,
+    Condition, Enemy, EnemyKind, Flare, GameEvent, GameState, Gear, GridCell, LandmarkKind, Loot,
+    Mark, Marker, Mood, NodeKind, Phantom, Puzzle, ResourceKind, Rockfall, RunState, ShipPart,
+    Shower, Spot, Stance, Strike, SupplyKind, ToolKind, ToolTier, Zone, config,
 };
-use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
 
-use crate::{camera::Camera, session::Session};
+use crate::{book::Chapter, camera::Camera, session::Session};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scene {
@@ -107,10 +106,28 @@ pub enum Scene {
     Shoot,
     Punch,
     EmptyHands,
+    /// A house of four rooms, with one wall of it still missing.
+    House,
+    /// Pieces of a house at different stages.
+    Blueprints,
+    /// Out at sea, at the surface.
+    Swim,
+    /// Up to the hips in the sea.
+    Wade,
+    /// Fish in the shallows.
+    Fishing,
+    /// What the creatures of the night do besides running.
+    Prowlers,
+    /// One of them comes down from a tree.
+    Pounce,
+    /// Chapters of the book.
+    BookPack,
+    BookHouse,
+    BookFood,
 }
 
 impl Scene {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 67] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -168,6 +185,16 @@ impl Scene {
         Self::Shoot,
         Self::Punch,
         Self::EmptyHands,
+        Self::House,
+        Self::Blueprints,
+        Self::Swim,
+        Self::Wade,
+        Self::Fishing,
+        Self::Prowlers,
+        Self::Pounce,
+        Self::BookPack,
+        Self::BookHouse,
+        Self::BookFood,
     ];
 
     pub fn name(self) -> &'static str {
@@ -229,6 +256,16 @@ impl Scene {
             Self::Shoot => "shoot",
             Self::Punch => "punch",
             Self::EmptyHands => "empty-hands",
+            Self::House => "house",
+            Self::Blueprints => "blueprints",
+            Self::Swim => "swim",
+            Self::Wade => "wade",
+            Self::Fishing => "fishing",
+            Self::Prowlers => "prowlers",
+            Self::Pounce => "pounce",
+            Self::BookPack => "book-pack",
+            Self::BookHouse => "book-house",
+            Self::BookFood => "book-food",
         }
     }
 }
@@ -305,6 +342,58 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 };
             }
             Scene::Workshop => workshop(state, look, map),
+            Scene::House => house(state, look, map, |_, _, _| true),
+            Scene::Blueprints => {
+                // The front wall and the roof are still to come.
+                house(state, look, map, |kind, right, _| {
+                    kind != BuildingKind::Roof && (kind != BuildingKind::Wall || right < 0.0)
+                });
+                look.pitch = 0.28;
+            }
+            Scene::Swim => {
+                let out = offshore(state, map, 2.6);
+                float(
+                    state,
+                    ground(map, out).with_y(state.tide_level() - config::FLOAT_DEPTH),
+                );
+                state.player.inventory.tools.clear();
+                *look = Camera::facing(state.player.position, state.shipyard.position);
+                look.yaw += 0.35;
+                look.pitch = -0.12;
+            }
+            Scene::Wade => {
+                let out = offshore(state, map, 0.75);
+                state.player.position = ground(map, out);
+                state.player.light = None;
+                *look = Camera::facing(state.player.position, state.shipyard.position);
+                look.yaw += 2.4;
+                look.pitch = -0.80;
+            }
+            Scene::Fishing => {
+                let out = offshore(state, map, 1.0);
+                state.player.position = ground(map, out);
+                state.player.light = None;
+                *look = Camera::facing(state.player.position, state.shipyard.position);
+                look.yaw += 2.6;
+                look.pitch = -0.55;
+                let ahead = Vec2::new(look.yaw.sin(), -look.yaw.cos());
+                for (far, across) in [(1.9, 0.1), (2.6, -0.9), (3.0, 0.8), (3.8, 0.0)] {
+                    let place = out + ahead * far + ahead.perp() * across;
+                    let id = state.allocate_id();
+                    state.animals.push(Animal {
+                        id,
+                        kind: AnimalKind::Fish,
+                        position: ground(map, place).with_y(state.tide_level() - 0.55),
+                        facing: Vec2::from_angle(across * 2.0).rotate(ahead.perp()),
+                        hp: 1.0,
+                        mood: Mood::Flee { ticks_left: 300 },
+                    });
+                }
+            }
+            Scene::Prowlers | Scene::Pounce => prowlers(state, look, map, scene),
+            Scene::BookPack | Scene::BookHouse | Scene::BookFood => {
+                near_ship(state, look, map);
+            }
             Scene::Wreck => {
                 inside(state, look, Zone::Forest, (18.0, 11.5), (19.5, 16.0));
                 lair_boss(state, 0, (19.6, 14.4), BossState::Chase);
@@ -656,8 +745,26 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             session.rehearse(&input, 1, map);
         }
     }
-    if matches!(scene, Scene::Build | Scene::BuildBlocked) {
-        session.key(KeyCode::KeyB, true, true);
+    let moving = match scene {
+        Scene::Swim => Some((1.0, 200)),
+        Scene::Wade => Some((0.6, 60)),
+        _ => None,
+    };
+    if let Some((forwards, ticks)) = moving {
+        let input = sim::PlayerInput {
+            yaw: -session.view(map).yaw,
+            movement: Vec2::new(0.0, forwards),
+            ..Default::default()
+        };
+        session.rehearse(&input, ticks, map);
+    }
+    match scene {
+        Scene::Build | Scene::BuildBlocked => session.hold_up(BuildingKind::Fence),
+        Scene::Blueprints => session.hold_up(BuildingKind::Roof),
+        Scene::BookPack => session.open_book(Chapter::Pack),
+        Scene::BookHouse => session.open_book(Chapter::House),
+        Scene::BookFood => session.open_book(Chapter::Food),
+        _ => {}
     }
 }
 
@@ -801,6 +908,186 @@ fn telegraph(attack: BossAttack, ticks_left: u32) -> BossState {
     BossState::Telegraph { attack, ticks_left }
 }
 
+/// Where the sea is this deep now, straight out from the ship.
+fn offshore(state: &GameState, map: &Heightmap, deep: f32) -> Vec2 {
+    let out = state.shipyard.position.xz().normalize_or(Vec2::X);
+    let mut at = state.shipyard.position.xz();
+    while map.height_at(at.x, at.y) > state.tide_level() - deep && at.length() < 900.0 {
+        at += out * 0.5;
+    }
+    at
+}
+
+/// A house of two by two modules with a roof. What is not `done`, by kind and place, is still a
+/// blueprint, and each has got more than the one before.
+fn house(
+    state: &mut GameState,
+    look: &mut Camera,
+    map: &Heightmap,
+    done: impl Fn(BuildingKind, f32, f32) -> bool,
+) {
+    use BuildingKind::{Bed, Campfire, Door, Foundation, Gable, Roof, StoneWall, Wall, WindowWall};
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let ship = state.shipyard.position.xz();
+    let inland = (-ship).normalize_or(Vec2::X);
+    let middle = ship + inland * 26.0;
+    let from = middle + Vec2::from_angle(0.55).rotate(-inland) * 9.0;
+    stand(state, look, map, from, middle);
+    look.pitch = 0.10;
+    state.player.light = None;
+    let high = (-3..=3)
+        .flat_map(|x| (-3..=3).map(move |z| middle + Vec2::new(x as f32, z as f32)))
+        .map(|at| map.height_at(at.x, at.y))
+        .fold(f32::MIN, f32::max);
+    let whole = Spot {
+        middle,
+        base: Some(high + 0.10),
+        yaw: inland.x.atan2(inland.y),
+    };
+    let (floor, eaves) = (config::FOUNDATION, config::FOUNDATION + config::STOREY);
+    let mut late = 0;
+    for (kind, right, back, up, turn) in [
+        (Foundation, -1.5, -1.5, 0.0, 0.0),
+        (Foundation, 1.5, -1.5, 0.0, 0.0),
+        (Foundation, -1.5, 1.5, 0.0, 0.0),
+        (Foundation, 1.5, 1.5, 0.0, 0.0),
+        (Door, -1.5, -3.0, floor, 0.0),
+        (Wall, 1.5, -3.0, floor, 0.0),
+        (WindowWall, 3.0, -1.5, floor, FRAC_PI_2),
+        (Wall, 3.0, 1.5, floor, FRAC_PI_2),
+        (WindowWall, -3.0, -1.5, floor, FRAC_PI_2),
+        (Wall, -3.0, 1.5, floor, FRAC_PI_2),
+        (StoneWall, -1.5, 3.0, floor, 0.0),
+        (Wall, 1.5, 3.0, floor, 0.0),
+        (Gable, 3.0, -1.5, eaves, -FRAC_PI_2),
+        (Gable, 3.0, 1.5, eaves, FRAC_PI_2),
+        (Gable, -3.0, -1.5, eaves, -FRAC_PI_2),
+        (Gable, -3.0, 1.5, eaves, FRAC_PI_2),
+        (Roof, -1.5, -1.5, eaves, PI),
+        (Roof, 1.5, -1.5, eaves, PI),
+        (Roof, -1.5, 1.5, eaves, 0.0),
+        (Roof, 1.5, 1.5, eaves, 0.0),
+        (Bed, 2.0, 1.4, floor, 0.0),
+        (Campfire, 0.0, -6.0, f32::NAN, 0.0),
+    ] {
+        let spot = Spot {
+            middle: whole.place(Vec2::new(right, back)),
+            base: whole
+                .base
+                .map(|base| base + up)
+                .filter(|base| !base.is_nan()),
+            yaw: whole.yaw + turn,
+        };
+        let id = state.allocate_id();
+        if done(kind, right, back) {
+            state.buildings.push(Building {
+                id,
+                kind,
+                spot,
+                hp: kind.spec().max_hp,
+                condition: match kind {
+                    Campfire => Condition::Active {
+                        ticks_left: config::seconds(200),
+                    },
+                    _ => Condition::Ready,
+                },
+            });
+        } else {
+            late += 1;
+            let share = |amount: u32| (amount * late).div_ceil(6);
+            state.blueprints.push(Blueprint {
+                id,
+                kind,
+                spot,
+                delivered: (kind.spec().cost.iter())
+                    .map(|(_, amount)| share(*amount).min(*amount))
+                    .collect(),
+            });
+        }
+    }
+}
+
+/// In the forest at night, with creatures that lie in wait, circle, spit and guard.
+fn prowlers(state: &mut GameState, look: &mut Camera, map: &Heightmap, scene: Scene) {
+    let ship = state.shipyard.position.xz();
+    // A tree with room in front of it, and another one not far away.
+    let trees: Vec<(usize, Vec3)> = (state.nodes.iter().enumerate())
+        .filter(|(_, node)| node.kind == NodeKind::Tree && node.hp > 0.0)
+        .map(|(i, node)| (i, node.position))
+        .collect();
+    let crowd = |at: Vec2, far: f32| {
+        (trees.iter())
+            .filter(|(_, tree)| tree.xz().distance(at) < far)
+            .count()
+    };
+    let chosen = (trees.iter().copied())
+        .filter(|(_, at)| at.xz().distance(ship) < 260.0 && crowd(at.xz(), 24.0) >= 5)
+        .filter(|(_, at)| map.normal_at(at.x, at.z)[1] > 0.985)
+        .min_by_key(|(_, at)| 100 * crowd(at.xz(), 5.0) + 99 - crowd(at.xz(), 24.0).min(99));
+    let Some((node, tree)) = chosen else { return };
+    let from = (0..16)
+        .map(|i| tree.xz() + Vec2::from_angle(i as f32 * FRAC_PI_8) * 6.5)
+        .min_by(|a, b| {
+            let rise = |at: &Vec2| (map.height_at(at.x, at.y) - tree.y).abs();
+            rise(a).total_cmp(&rise(b))
+        })
+        .expect("there are sixteen");
+    state.player.position = ground(map, from);
+    state.player.grounded = true;
+    state.player.light = Some(ToolKind::Torch);
+    *look = Camera::facing(state.player.position, tree);
+    look.pitch = 0.10;
+    let ahead = (tree.xz() - from).normalize_or(Vec2::X);
+    let side = ahead.perp();
+    let trunk = NodeKind::Tree.radius() + config::BODY_RADIUS + 0.02;
+    let mut add = |kind, at: Vec3, stance, velocity| {
+        let id = state.allocate_id();
+        let mut enemy = Enemy::new(id, kind, at);
+        enemy.stance = stance;
+        enemy.velocity = velocity;
+        enemy.facing = (from - at.xz()).normalize_or(Vec2::X);
+        state.enemies.push(enemy);
+    };
+    let clings = tree.xz() - (ahead + side * 0.6).normalize() * trunk;
+    if scene == Scene::Pounce {
+        let at = Vec3::new(from.x, tree.y + 2.6, from.y) + (ahead * 3.2).extend(0.0).xzy();
+        let stance = Stance::Strike {
+            strike: Strike::Pounce,
+            ticks_left: 30,
+            landed: false,
+        };
+        let down = Vec3::new(-ahead.x * 7.0, -3.0, -ahead.y * 7.0);
+        add(EnemyKind::Crawler, at, stance, down);
+        return;
+    }
+    let perch = Stance::Perch {
+        node: node as u32,
+        ticks_left: 200,
+    };
+    let up = Vec3::new(clings.x, tree.y + 2.9, clings.y);
+    add(EnemyKind::Crawler, up, perch, Vec3::ZERO);
+    let calm = Vec3::ZERO;
+    let at = |far: f32, across: f32| ground(map, from + ahead * far + side * across);
+    let spits = Stance::Windup {
+        strike: Strike::Spit,
+        ticks_left: 6,
+    };
+    add(EnemyKind::Crawler, at(6.8, -2.6), spits, calm);
+    let circles = Stance::Circle {
+        ticks_left: 90,
+        left: true,
+    };
+    add(EnemyKind::Crawler, at(4.6, 2.8), circles, calm);
+    let guards = Stance::Guard { ticks_left: 30 };
+    add(EnemyKind::Brute, at(4.4, -1.1), guards, calm);
+    let gob = at(3.6, -0.9) + Vec3::Y * 1.5;
+    state.spits.push(sim::Spit {
+        position: gob,
+        velocity: Vec3::new(-ahead.x, 0.1, -ahead.y) * 9.0,
+        ticks_left: 60,
+    });
+}
+
 /// Something of everything, as in the middle of a game.
 fn supplies(state: &mut GameState) {
     let inventory = &mut state.player.inventory;
@@ -894,8 +1181,7 @@ fn add_building(state: &mut GameState, kind: BuildingKind, at: Vec2) {
     state.buildings.push(Building {
         id,
         kind,
-        cell,
-        rotation: u8::from(way.x > way.y),
+        spot: Spot::of_cell(cell, u8::from(way.x > way.y)),
         hp: kind.spec().max_hp,
         condition: match kind {
             BuildingKind::Campfire | BuildingKind::Generator => Condition::Active {
@@ -946,16 +1232,15 @@ fn camp(state: &mut GameState, look: &mut Camera, map: &Heightmap) {
     .enumerate()
     {
         let id = state.allocate_id();
-        state.enemies.push(Enemy {
-            id,
-            kind,
-            position: ground(map, player + facing * ahead + side * across),
-            hp: kind.spec().max_hp,
-            target: EnemyTarget::Player,
-            attack_cooldown_ticks: if i == 0 { 60 } else { 0 },
-            venom_ticks: 0,
-            held_ticks: 0,
-        });
+        let position = ground(map, player + facing * ahead + side * across);
+        let mut enemy = Enemy::new(id, kind, position);
+        if i == 0 {
+            enemy.stance = Stance::Windup {
+                strike: kind.plain_strike(),
+                ticks_left: 8,
+            };
+        }
+        state.enemies.push(enemy);
     }
     state.shipyard.installed.insert(ShipPart::Rudder);
     state.player.light = Some(ToolKind::Torch);

@@ -3,10 +3,10 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::Ground;
+use super::{Ground, structures::foot};
 use crate::{
     config,
-    model::{Building, Landmark, Node, NodeGrid},
+    model::{Building, BuildingKind, Landmark, Node, NodeGrid, Part},
 };
 
 /// Distance over which the steepness of the ground is measured, in metres.
@@ -33,11 +33,15 @@ impl<G: Ground> Surroundings<'_, G> {
         if self.enters_ship(start, motion) {
             return Vec2::ZERO;
         }
-        if self.obstacle(start, motion).is_none() {
+        // Buildings are boxes, so sliding along a side is motion along one of their axes.
+        let Some(building) = self.obstacle(start, motion) else {
             return motion;
-        }
-        // Cells are aligned with the axes, so sliding along a side is motion along one axis.
-        [motion.with_y(0.0), motion.with_x(0.0)]
+        };
+        [Vec2::X, Vec2::Y]
+            .map(|side| {
+                let way = building.spot.turned(side);
+                way * motion.dot(way)
+            })
             .into_iter()
             .filter(|&motion| {
                 self.blocked_by(start, motion).is_none()
@@ -144,31 +148,108 @@ impl<G: Ground> Surroundings<'_, G> {
         let from = start.xz();
         let to = from + motion;
         self.buildings.iter().find(|building| {
-            let centre = building.cell.centre();
-            building.cell.distance(to) < config::BODY_RADIUS
-                // Moving away is always possible, so nobody can get stuck inside.
-                && to.distance_squared(centre) < from.distance_squared(centre)
-                && self
-                    .top(building)
-                    .is_some_and(|top| start.y < top - TOP_TOLERANCE)
+            if building.distance(to) >= config::BODY_RADIUS {
+                return false;
+            }
+            let foot = foot(&building.spot, self.ground);
+            let step = step(building.kind);
+            let (from, to) = (building.spot.local(from), building.spot.local(to));
+            let sloped = building.kind.slope(to.y).is_some_and(|(height, thick)| {
+                let top = foot + height;
+                start.y < top - step
+                    && start.y + config::BODY_HEIGHT > top - thick
+                    && to.abs().max_element() < from.abs().max_element()
+            });
+            sloped
+                || (building.kind.parts(building.condition).iter()).any(|part| {
+                    let (near, before) = (beside(part, to), beside(part, from));
+                    // Moving away is always possible, so nobody can get stuck inside.
+                    let middle = ((part.min + part.max) / 2.0).xz();
+                    let deeper = near < before
+                        || before == 0.0
+                            && to.distance_squared(middle) < from.distance_squared(middle);
+                    near < config::BODY_RADIUS
+                        && deeper
+                        && start.y < foot + part.max.y - step.max(TOP_TOLERANCE)
+                        && start.y + config::BODY_HEIGHT > foot + part.min.y
+                })
         })
     }
 
-    /// Height of the terrain, or of the building top that carries feet at height `feet`.
+    /// Height of the terrain, or of what carries feet at height `feet`.
     pub fn floor_at(&self, at: Vec2, feet: f32) -> f32 {
         self.buildings
             .iter()
-            .filter(|building| building.cell.distance(at) < config::BODY_RADIUS)
-            .filter_map(|building| self.top(building))
-            .filter(|top| feet >= top - TOP_TOLERANCE)
+            .filter(|building| building.distance(at) < config::BODY_RADIUS)
+            .filter_map(|building| self.top(building, at, feet))
             .fold(self.ground.height_at(at.x, at.y), f32::max)
     }
 
-    fn top(&self, building: &Building) -> Option<f32> {
-        let centre = building.cell.centre();
-        let height = building.kind.spec().solid_height?;
-        Some(self.ground.height_at(centre.x, centre.y) + height)
+    /// The highest surface of a building that carries feet at height `feet`.
+    fn top(&self, building: &Building, at: Vec2, feet: f32) -> Option<f32> {
+        let foot = foot(&building.spot, self.ground);
+        let step = step(building.kind).max(TOP_TOLERANCE);
+        let at = building.spot.local(at);
+        let sloped = building.kind.slope(at.y).map(|(height, _)| height);
+        (building.kind.parts(building.condition).iter())
+            .filter(|part| beside(part, at) < config::BODY_RADIUS)
+            .map(|part| part.max.y)
+            .chain(sloped)
+            .map(|height| foot + height)
+            .filter(|top| feet >= top - step)
+            .reduce(f32::max)
     }
+
+    /// The lowest ceiling above a head, for a body with its feet at `feet`.
+    pub fn ceiling_at(&self, at: Vec2, feet: f32) -> f32 {
+        let over = |height: f32| height > feet + 1.0;
+        let mut lowest = f32::INFINITY;
+        for building in self.buildings {
+            // Walls are kept away from the sides, so only what lies flat counts.
+            if !building.kind.is_step() || building.distance(at) > 0.0 {
+                continue;
+            }
+            let foot = foot(&building.spot, self.ground);
+            let local = building.spot.local(at);
+            let flat = (building.kind.parts(building.condition).iter()).map(|part| part.min.y);
+            let sloped = building.kind.slope(local.y);
+            let sloped = sloped.map(|(height, thick)| height - thick);
+            lowest = (flat.chain(sloped).map(|height| foot + height))
+                .filter(|height| over(*height))
+                .fold(lowest, f32::min);
+        }
+        lowest
+    }
+}
+
+impl Surroundings<'_, ()> {
+    /// Whether a body with its feet at `at` would be inside a building whose underside is at
+    /// `foot`.
+    pub fn is_inside(building: &Building, foot: f32, at: Vec3, radius: f32) -> bool {
+        let local = building.spot.local(at.xz());
+        (building.kind.parts(building.condition).iter()).any(|part| {
+            beside(part, local) < radius
+                && at.y < foot + part.max.y - step(building.kind)
+                && at.y + config::BODY_HEIGHT > foot + part.min.y
+        })
+    }
+}
+
+/// How high a surface of this kind may be to be stepped onto.
+fn step(kind: BuildingKind) -> f32 {
+    if kind.is_step() {
+        config::STEP_HEIGHT
+    } else {
+        0.0
+    }
+}
+
+/// Horizontal distance from a place, as `(right, back)`, to a part; 0 inside it.
+fn beside(part: &Part, at: Vec2) -> f32 {
+    (part.min.xz() - at)
+        .max(at - part.max.xz())
+        .max(Vec2::ZERO)
+        .length()
 }
 
 /// The point on the keel of a ship at `ship` that is closest to `at`.

@@ -1,6 +1,6 @@
 //! Versioned JSON saves. File access belongs to the caller.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeSet, f32::consts::TAU, fmt};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,8 +9,8 @@ use glam::{Vec2, Vec3};
 use crate::{
     config,
     model::{
-        Animal, Boss, BossState, Condition, GameState, Lair, Mood, PlayerAction, Puzzle, RunState,
-        Shower, Weather, Zone,
+        Animal, Blueprint, Boss, BossState, BuildingKind, Condition, Enemy, GameState, Lair, Mood,
+        PlayerAction, Puzzle, RunState, Shower, Spot, Stance, Weather, Zone,
     },
     systems::CAVERNS,
 };
@@ -128,6 +128,28 @@ fn boss_fits(boss: &Boss) -> bool {
         && (boss.facing.length() - 1.0).abs() < 1e-3
 }
 
+fn stance_fits(enemy: &Enemy) -> bool {
+    const LONG: u32 = config::seconds(60);
+    let left = match enemy.stance {
+        Stance::Rush | Stance::Climb { .. } => 0,
+        Stance::Windup { strike, ticks_left } => {
+            return ticks_left <= strike.spec().windup_ticks;
+        }
+        Stance::Strike {
+            strike, ticks_left, ..
+        } => return ticks_left <= strike.spec().ticks,
+        Stance::Lurk { ticks_left }
+        | Stance::Flank { ticks_left, .. }
+        | Stance::Perch { ticks_left, .. }
+        | Stance::Circle { ticks_left, .. }
+        | Stance::Recover { ticks_left }
+        | Stance::Sidestep { ticks_left, .. }
+        | Stance::Guard { ticks_left }
+        | Stance::Retreat { ticks_left } => ticks_left,
+    };
+    left <= LONG && enemy.wary_ticks <= config::WARY_TICKS
+}
+
 fn lair_fits(lair: &Lair) -> bool {
     match lair.puzzle {
         Puzzle::Dials { set } => set.iter().all(|n| (1..=config::DIAL_MAX).contains(n)),
@@ -143,18 +165,29 @@ fn lair_fits(lair: &Lair) -> bool {
 fn validate(state: &GameState) -> Result<(), SaveError> {
     const MAX_COUNT: u32 = u32::MAX / 2;
     const MAX_COORDINATE: f32 = 100_000.0;
-    const MAX_CELL: u32 = (MAX_COORDINATE / config::BUILDING_CELL) as u32;
     let in_world = |p: Vec3| p.abs().max_element() <= MAX_COORDINATE;
     let player = &state.player;
     let day_night = &state.day_night;
     let ids = || {
         (state.buildings.iter().map(|b| b.id))
+            .chain(state.blueprints.iter().map(|b| b.id))
             .chain(state.pickups.iter().map(|p| p.id))
             .chain(state.enemies.iter().map(|e| e.id))
             .chain(state.animals.iter().map(|a| a.id))
     };
     let unique_ids: BTreeSet<_> = ids().collect();
-    let unique_cells: BTreeSet<_> = state.buildings.iter().map(|b| b.cell).collect();
+    let spot_fits = |spot: &Spot| {
+        spot.middle.abs().max_element() <= MAX_COORDINATE
+            && spot.base.is_none_or(|base| base.abs() <= MAX_COORDINATE)
+            && (0.0..TAU).contains(&spot.yaw)
+    };
+    let blueprint_fits = |blueprint: &Blueprint| {
+        let cost = blueprint.kind.spec().cost;
+        spot_fits(&blueprint.spot)
+            && blueprint.delivered.len() == cost.len()
+            && (cost.iter().zip(&blueprint.delivered)).all(|((_, most), have)| have <= most)
+            && !blueprint.is_complete()
+    };
     let action_fits = match player.action {
         PlayerAction::Free => true,
         PlayerAction::Attack { ticks_left } => ticks_left <= config::ATTACK_TICKS,
@@ -210,7 +243,8 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
     let positions = [player.position, player.velocity, state.shipyard.position]
         .into_iter()
         .chain(state.pickups.iter().map(|p| p.position))
-        .chain(state.enemies.iter().map(|e| e.position))
+        .chain((state.enemies.iter()).flat_map(|e| [e.position, e.velocity]))
+        .chain((state.spits.iter()).flat_map(|s| [s.position, s.velocity]))
         .chain(state.nodes.iter().map(|n| n.position))
         .chain(state.lairs.iter().map(|l| l.entrance))
         .chain(state.caverns.iter().copied())
@@ -241,14 +275,13 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
         (ids().all(|id| id.0 < state.next_id), "id"),
         (unique_ids.len() == ids().count(), "duplicate id"),
         (
-            unique_cells.len() == state.buildings.len(),
-            "duplicate cell",
+            state.buildings.iter().all(|b| spot_fits(&b.spot)),
+            "building",
         ),
         (
-            state.buildings.iter().all(|b| {
-                b.rotation < 4 && b.cell.x.unsigned_abs().max(b.cell.z.unsigned_abs()) <= MAX_CELL
-            }),
-            "building",
+            state.blueprints.len() <= config::BLUEPRINT_MAX
+                && state.blueprints.iter().all(blueprint_fits),
+            "blueprint",
         ),
         (
             (state.buildings.iter()).all(|b| hp_fits(b.hp, b.kind.spec().max_hp)),
@@ -269,9 +302,15 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             "enemy ailment",
         ),
         (
+            (state.enemies.iter()).all(|e| is_way(e.facing) && stance_fits(e))
+                && (state.spits.iter()).all(|s| counting(s.ticks_left, config::SPIT_TICKS)),
+            "enemy stance",
+        ),
+        (
             (state.buildings.iter()).all(|b| match b.condition {
                 Condition::Active { ticks_left } => ticks_left <= b.kind.active_ticks(),
                 Condition::Ready | Condition::Spent => true,
+                Condition::Open => b.kind == BuildingKind::Door,
             }),
             "building condition",
         ),
@@ -286,7 +325,8 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             "place",
         ),
         (
-            state.animals.len() <= config::ANIMALS && state.animals.iter().all(animal_fits),
+            state.animals.len() <= config::ANIMALS + config::SEA_ANIMALS + config::FISH
+                && state.animals.iter().all(animal_fits),
             "animal",
         ),
         (

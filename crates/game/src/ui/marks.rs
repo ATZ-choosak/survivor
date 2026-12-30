@@ -10,9 +10,10 @@ use sim::{
 
 use super::{ACCENT, BAD, EDGE, FAINT, GOOD, GameView, TEXT, icons::Icon, pen::Pen, skin, text};
 use crate::{
-    aim::{Action, Interaction},
+    aim::{Action, Aimed, Interaction},
     camera::Camera,
     session::Ghost,
+    shapes::buildings::foot,
 };
 
 /// Room at the edges of the screen for the rest of the HUD.
@@ -159,15 +160,8 @@ fn sign(pen: &Pen, at: Pos2, edge: f32, number: u32, fade: f32) {
 
 /// The name of what is about to be built, beside its ghost.
 pub fn ghost(pen: &Pen, game: &GameView, ghost: &Ghost) {
-    let centre = ghost.cell.centre();
-    // Building ground is level, so it is about as high as the player stands.
-    let ground = game.session.state().player.position.y + 0.3;
-    let from = on_screen(
-        game.camera,
-        pen.screen,
-        Vec3::new(centre.x, ground, centre.y),
-    )
-    .unwrap_or(pen.screen.center());
+    let middle = foot(&ghost.spot, game.map) + Vec3::Y * (ghost.kind.tall() * 0.5);
+    let from = on_screen(game.camera, pen.screen, middle).unwrap_or(pen.screen.center());
     let name = text::building(ghost.kind).to_uppercase();
     let refused = ghost.allowed.err().map(text::rejection);
     let wide = pen
@@ -186,6 +180,41 @@ pub fn ghost(pen: &Pen, game: &GameView, ghost: &Ghost) {
     if let Some(refused) = refused {
         let at = at + vec2(0.0, 23.0);
         pen.text(at, Align2::LEFT_CENTER, refused, 16.0, BAD);
+    }
+}
+
+/// How far the blueprints around the player are, on a small label over each.
+pub fn plans(pen: &Pen, game: &GameView) {
+    /// Further away they would only be in the way of the view.
+    const SIGHT: f32 = 14.0;
+    let state = game.session.state();
+    if state.below().is_some() || game.session.is_flying() {
+        return;
+    }
+    let shown = match game.aimed {
+        Some(Aimed::Blueprint(blueprint)) => Some(blueprint.id),
+        Some(Aimed::Building(_)) | None => None,
+    };
+    let eye = game.camera.position;
+    for blueprint in &state.blueprints {
+        if blueprint.spot.middle.distance(eye.xz()) > SIGHT || shown == Some(blueprint.id) {
+            continue;
+        }
+        let middle = foot(&blueprint.spot, game.map) + Vec3::Y * (blueprint.kind.tall() * 0.5);
+        let Some(at) = on_screen(game.camera, pen.screen, middle) else {
+            continue;
+        };
+        let away = middle.distance(eye);
+        let fade = (1.2 - away / SIGHT).clamp(0.0, 0.9);
+        let text = format!("{:.0}%", blueprint.progress() * 100.0);
+        let wide = pen.heading_width(&text, 16.0) + 42.0;
+        let back = Rect::from_center_size(at, vec2(wide, 26.0));
+        skin::put(pen.painter, skin::LABEL, back, skin::faded(fade));
+        let icon = Icon::Building(blueprint.kind);
+        pen.icon(back.left_center() + vec2(17.0, 0.0), 22.0, icon, fade);
+        let color = ACCENT.gamma_multiply(fade);
+        let at = back.right_center() - vec2(9.0, 0.0);
+        pen.heading(at, Align2::RIGHT_CENTER, &text, 16.0, color);
     }
 }
 

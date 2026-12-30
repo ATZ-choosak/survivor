@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use glam::{Vec2, Vec3};
 use rand_chacha::rand_core::Rng;
 use sim::{
+    Spot, Stance,
     save::{self, SaveError},
     *,
 };
@@ -72,8 +73,7 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
     state.buildings.push(Building {
         id,
         kind: BuildingKind::Fence,
-        cell: GridCell { x: -3, z: 4 },
-        rotation: 1,
+        spot: Spot::of_cell(GridCell { x: -3, z: 4 }, 1),
         hp: 42.5,
         condition: Condition::Ready,
     });
@@ -87,6 +87,10 @@ fn save_round_trip_preserves_everything_including_future_randomness() {
         attack_cooldown_ticks: 3,
         venom_ticks: 0,
         held_ticks: 0,
+        stance: Stance::Lurk { ticks_left: 9 },
+        facing: Vec2::NEG_Y,
+        velocity: Vec3::ZERO,
+        wary_ticks: 0,
     });
     let id = state.allocate_id();
     state.pickups.push(Pickup {

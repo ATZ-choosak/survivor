@@ -86,7 +86,9 @@ impl GameState {
     }
 
     pub fn is_sheltered(&self) -> bool {
-        self.below().is_some() || self.is_near(BuildingKind::Tent, config::SHELTER_RANGE)
+        self.below().is_some()
+            || self.is_near(BuildingKind::Tent, config::SHELTER_RANGE)
+            || self.is_roofed(self.player.position)
     }
 
     pub fn is_raining(&self) -> bool {
@@ -131,7 +133,10 @@ impl GameState {
             DayPhase::Night => self.is_by_fire(),
         };
         let base = if rested { config::HEAL_PER_SECOND } else { 0.0 };
-        if self.is_near(BuildingKind::Hammock, config::SHELTER_RANGE) {
+        let rests = [BuildingKind::Hammock, BuildingKind::Bed]
+            .into_iter()
+            .any(|kind| self.is_near(kind, config::SHELTER_RANGE));
+        if rests {
             base + config::HAMMOCK_HEAL_PER_SECOND
         } else {
             base

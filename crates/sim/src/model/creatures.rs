@@ -17,6 +17,95 @@ pub enum EnemyTarget {
     Ship,
 }
 
+/// Ways in which the creatures of the night attack the player. Each has a wind-up that shows what
+/// is coming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Strike {
+    Bite,
+    /// A long leap along the ground.
+    Lunge,
+    /// Down from a tree, or high through the air.
+    Pounce,
+    /// Venom from a distance.
+    Spit,
+    /// Both arms, all across the front.
+    Sweep,
+    /// A straight run that ends at the first tree or wall.
+    Charge,
+    /// Shakes the ground. Misses whoever is in the air.
+    Slam,
+}
+
+/// What an enemy is up to while it hunts the player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum Stance {
+    /// Goes straight at its target and chews through what stops it.
+    #[default]
+    Rush,
+    /// Keeps out of the light, behind a tree if there is one, and waits.
+    Lurk {
+        ticks_left: u32,
+    },
+    /// Makes for the side or the back of the player.
+    Flank {
+        ticks_left: u32,
+        left: bool,
+    },
+    /// Up the trunk of this node.
+    Climb {
+        node: u32,
+    },
+    /// Clings to the trunk and waits for somebody to come close.
+    Perch {
+        node: u32,
+        ticks_left: u32,
+    },
+    /// Goes round the player just out of reach.
+    Circle {
+        ticks_left: u32,
+        left: bool,
+    },
+    Windup {
+        strike: Strike,
+        ticks_left: u32,
+    },
+    Strike {
+        strike: Strike,
+        ticks_left: u32,
+        /// Whether it has already hurt somebody.
+        landed: bool,
+    },
+    /// Open to a blow.
+    Recover {
+        ticks_left: u32,
+    },
+    /// Jumps out of the way of a blow.
+    Sidestep {
+        ticks_left: u32,
+        left: bool,
+    },
+    /// Arms before the chest: blows from the front do little.
+    Guard {
+        ticks_left: u32,
+    },
+    /// Runs for cover.
+    Retreat {
+        ticks_left: u32,
+    },
+}
+
+fn ahead() -> Vec2 {
+    Vec2::NEG_Y
+}
+
+/// A gob of venom in the air.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Spit {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub ticks_left: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Enemy {
     pub id: EntityId,
@@ -31,6 +120,47 @@ pub struct Enemy {
     /// Stuck in a steel trap for this long.
     #[serde(default)]
     pub held_ticks: u32,
+    #[serde(default)]
+    pub stance: Stance,
+    /// Unit `(x, z)` direction that it looks in.
+    #[serde(default = "ahead")]
+    pub facing: Vec2,
+    /// Of a leap or a fall.
+    #[serde(default)]
+    pub velocity: Vec3,
+    /// Until it can sidestep or guard again.
+    #[serde(default)]
+    pub wary_ticks: u32,
+}
+
+impl Enemy {
+    /// One that comes straight at the player.
+    pub fn new(id: EntityId, kind: EnemyKind, position: Vec3) -> Self {
+        Self {
+            id,
+            kind,
+            position,
+            hp: kind.spec().max_hp,
+            target: EnemyTarget::Player,
+            attack_cooldown_ticks: 0,
+            venom_ticks: 0,
+            held_ticks: 0,
+            stance: Stance::Rush,
+            facing: ahead(),
+            velocity: Vec3::ZERO,
+            wary_ticks: 0,
+        }
+    }
+
+    /// Whether it is about to hurt somebody.
+    pub fn is_striking(&self) -> bool {
+        matches!(self.stance, Stance::Windup { .. } | Stance::Strike { .. })
+    }
+
+    /// Whether it holds on to a tree.
+    pub fn is_up_a_tree(&self) -> bool {
+        matches!(self.stance, Stance::Climb { .. } | Stance::Perch { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -34,6 +34,8 @@ pub enum Chip {
     Rust,
     Coal,
     Dust,
+    Water,
+    Venom,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -123,6 +125,28 @@ impl Felling {
     pub fn notice(&mut self, event: &GameEvent, state: &GameState, map: &Heightmap) {
         if let GameEvent::NodeStruck { index } = event {
             self.strike(*index, state);
+        }
+        if let GameEvent::Splashed { speed } = event {
+            let player = &state.player;
+            let surface = player.position.y + player.depth;
+            self.burst(Burst {
+                at: player.position.with_y(surface) + ahead(state) * 0.45,
+                way: Vec3::Y * (0.55 + 0.09 * speed) + ahead(state) * 0.2,
+                spread: 0.28,
+                chip: Chip::Water,
+                count: 12 + (speed * 5.0).min(34.0) as u32,
+                begin: self.seconds,
+            });
+        }
+        if let GameEvent::SpitBurst(at) = event {
+            self.burst(Burst {
+                at: *at,
+                way: Vec3::Y * 0.5,
+                spread: 0.12,
+                chip: Chip::Venom,
+                count: 14,
+                begin: self.seconds,
+            });
         }
         // The blow that did it has just been reported.
         if let GameEvent::Harvested(kind) = event
@@ -290,6 +314,8 @@ impl Felling {
                     Chip::Stone | Chip::Rust | Chip::Coal => (2.9, 9.8, 0.3),
                     Chip::Leaf => (0.9, 1.6, 1.4),
                     Chip::Dust => (0.7, -0.25, 1.6),
+                    Chip::Water => (3.4, 9.8, 0.9),
+                    Chip::Venom => (2.2, 9.8, 0.8),
                 };
                 let velocity =
                     (burst.way + Vec3::new(wild(4), wild(5) * 0.7, wild(6)) * 0.75) * speed;
@@ -312,11 +338,22 @@ impl Felling {
                         age * (6.0 + 5.0 * wild(9))
                     },
                     seed: wild(10),
-                    age: age / CHIPS,
+                    // Drops are gone once they are back in the water.
+                    age: if burst.chip == Chip::Water && at.y < burst.at.y - 0.05 {
+                        0.99
+                    } else {
+                        age / CHIPS
+                    },
                 }
             })
         })
     }
+}
+
+/// Where the player looks, along the ground.
+fn ahead(state: &GameState) -> Vec3 {
+    let (sin, cos) = state.player.yaw.sin_cos();
+    Vec3::new(-sin, 0.0, -cos)
 }
 
 /// How far a bent trunk rolls so that its bend lies flat on the ground instead of holding the

@@ -1,29 +1,22 @@
 //! Everything that the player builds.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 
 use glam::{Quat, Vec3};
-use sim::{Building, BuildingKind, GameState, config};
+use sim::{Blueprint, Building, BuildingKind, Condition, GameState, Spot, config};
 
 use super::*;
 
 impl Shapes {
     pub(super) fn building(&mut self, building: &Building, at: Vec3, state: &GameState, time: f32) {
         let worn = building.hp / building.kind.spec().max_hp;
-        let Building {
-            kind,
-            condition,
-            rotation,
-            ..
-        } = *building;
-        let pose = Pose {
-            origin: at,
-            turn: turn_of(rotation),
-        };
+        let (kind, condition) = (building.kind, building.condition);
+        let turn = turn_of(&building.spot);
+        let pose = Pose { origin: at, turn };
         self.props.push(Placed {
             // Damage makes it darker.
             color: Vec3::splat(0.45 + 0.55 * worn),
-            seed: at.dot(v(3.17, 5.31, 7.73)).rem_euclid(1.0),
+            seed: seed(at),
             ..pose.prop(Prop::of_building(kind, condition))
         });
         let active = building.is_active();
@@ -38,7 +31,7 @@ impl Shapes {
                 self.lamp(at + Vec3::Y * 0.8, 2.2, 18.0, FIRE_LIGHT, time);
             }
             BuildingKind::Forge => {
-                let mouth = at + turn_of(rotation) * v(0.0, 0.42, -0.72);
+                let mouth = at + turn * v(0.0, 0.42, -0.72);
                 self.fire(mouth, 0.40, FIRE_LIGHT, time);
                 self.lamp(mouth + Vec3::Y * 0.2, 0.9, 9.0, FIRE_LIGHT, time);
             }
@@ -58,7 +51,6 @@ impl Shapes {
                 self.lamp(at + Vec3::Y * 1.1, 0.5, 7.0, COLD_LIGHT, time);
             }
             BuildingKind::Spotlight if state.is_powered(building) => {
-                let turn = turn_of(rotation);
                 let head = at + turn * v(0.0, 1.65, -0.25);
                 let halo = Pose::new(head, Vec2::NEG_Y).block(
                     Vec3::ZERO,
@@ -93,7 +85,7 @@ impl Shapes {
                 // Smoke puffs.
                 for i in 0..4 {
                     let age = (time * 0.6 + i as f32 * 0.25).fract();
-                    let place = turn_of(rotation) * v(0.45, 1.75 + age * 1.3, 0.35);
+                    let place = turn * v(0.45, 1.75 + age * 1.3, 0.35);
                     let puff = Pose::new(at, Vec2::NEG_Y).block(
                         place,
                         Vec3::splat(0.15 + 0.35 * age),
@@ -118,11 +110,119 @@ impl Shapes {
             | BuildingKind::Tent
             | BuildingKind::Hammock
             | BuildingKind::Generator
-            | BuildingKind::Spotlight => {}
+            | BuildingKind::Spotlight
+            | BuildingKind::Foundation
+            | BuildingKind::Floor
+            | BuildingKind::Wall
+            | BuildingKind::WindowWall
+            | BuildingKind::StoneWall
+            | BuildingKind::HalfWall
+            | BuildingKind::Doorway
+            | BuildingKind::Door
+            | BuildingKind::Stairs
+            | BuildingKind::Roof
+            | BuildingKind::Gable
+            | BuildingKind::Pillar
+            | BuildingKind::Bed => {}
         }
     }
 }
 
-pub(super) fn turn_of(rotation: u8) -> Quat {
-    Quat::from_rotation_y(f32::from(rotation) * FRAC_PI_2)
+impl Shapes {
+    /// What was brought stands there already, and the rest shows as a shade of itself.
+    pub(super) fn blueprint(&mut self, blueprint: &Blueprint, at: Vec3, time: f32) {
+        let prop = Prop::of_building(blueprint.kind, Condition::Ready);
+        let pose = Pose {
+            origin: at,
+            turn: turn_of(&blueprint.spot),
+        };
+        let share = blueprint.progress();
+        let cut = cut(blueprint.kind, prop, share);
+        let base = Placed {
+            seed: seed(at),
+            cut,
+            ..pose.prop(prop)
+        };
+        if share > 0.0 {
+            self.props.push(base);
+        }
+        self.clear_props.push(Placed {
+            color: PLANNED,
+            alpha: 0.30 + 0.05 * (time * 2.0).sin(),
+            glow: 0.45,
+            ..base
+        });
+    }
+
+    /// What is held up to be placed.
+    pub(super) fn ghost(&mut self, ghost: &Ghost, map: &Heightmap) {
+        let tint = match ghost.allowed {
+            Ok(()) => v(0.10, 0.85, 0.25),
+            Err(_) => v(0.95, 0.10, 0.06),
+        };
+        let at = foot(&ghost.spot, map);
+        let turn = turn_of(&ghost.spot);
+        self.clear_props.push(Placed {
+            color: tint,
+            alpha: 0.55,
+            glow: 0.35,
+            cut: Vec4::NEG_W,
+            ..Pose { origin: at, turn }.prop(Prop::of_building(ghost.kind, Condition::Ready))
+        });
+        if ghost.spot.base.is_some() {
+            return;
+        }
+        // Its outline, following the ground.
+        let half = ghost.kind.half();
+        for (local, size) in [
+            (Vec2::new(0.0, -half.y), v(2.0 * half.x, 0.05, 0.06)),
+            (Vec2::new(0.0, half.y), v(2.0 * half.x, 0.05, 0.06)),
+            (Vec2::new(-half.x, 0.0), v(0.06, 0.05, 2.0 * half.y)),
+            (Vec2::new(half.x, 0.0), v(0.06, 0.05, 2.0 * half.y)),
+        ] {
+            let place = ghost.spot.place(local);
+            let ground = map.height_at(place.x, place.y);
+            let edge = Pose {
+                origin: v(place.x, ground + 0.06, place.y),
+                turn,
+            };
+            self.clear.push(Block {
+                alpha: 0.55,
+                glow: 0.35,
+                ..edge.block(Vec3::ZERO, size, tint)
+            });
+        }
+    }
+}
+
+/// Chalk and moonlight.
+const PLANNED: Vec3 = v(0.34, 0.62, 0.85);
+
+/// The plane that ends the finished `share` of a model: upwards, or across what lies flat.
+fn cut(kind: BuildingKind, prop: Prop, share: f32) -> Vec4 {
+    /// Boards and stones are this much ahead of others or behind. Must match shaders/prop.wgsl.
+    const SPREAD: f32 = 0.12;
+    let (low, high) = prop.bounds();
+    let (way, from, to) = match kind {
+        BuildingKind::Foundation | BuildingKind::Floor => (Vec3::Z, low.z, high.z),
+        _ if high.y - low.y < 0.5 => (Vec3::Z, low.z, high.z),
+        // Some reach into the ground, where nobody sees them grow.
+        _ => (Vec3::Y, low.y.max(-0.05), high.y),
+    };
+    let end = from - SPREAD + (to - from + 2.0 * SPREAD) * share;
+    way.extend(end)
+}
+
+fn seed(at: Vec3) -> f32 {
+    at.dot(v(3.17, 5.31, 7.73)).rem_euclid(1.0)
+}
+
+pub(super) fn turn_of(spot: &Spot) -> Quat {
+    Quat::from_rotation_y(spot.yaw)
+}
+
+/// The middle of the underside of what stands there.
+pub fn foot(spot: &Spot, map: &Heightmap) -> Vec3 {
+    let Vec2 { x, y: z } = spot.middle;
+    v(x, spot.base.unwrap_or_else(|| map.height_at(x, z)), z)
 }

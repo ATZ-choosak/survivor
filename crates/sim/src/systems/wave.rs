@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use super::{Ground, departure, movement::slope, random};
 use crate::{
     config,
-    model::{DayPhase, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, GridCell, RunState},
+    model::{DayPhase, Enemy, EnemyKind, GameEvent, GameState, RunState, Stance},
 };
 
 /// Places tried for each enemy.
@@ -58,16 +58,16 @@ fn spawn(state: &mut GameState, kind: EnemyKind, centre: Vec3, ground: &impl Gro
         return;
     };
     let id = state.allocate_id();
-    state.enemies.push(Enemy {
-        id,
-        kind,
-        position,
-        hp: kind.spec().max_hp,
-        target: EnemyTarget::Player,
-        attack_cooldown_ticks: 0,
-        venom_ticks: 0,
-        held_ticks: 0,
-    });
+    let mut enemy = Enemy::new(id, kind, position);
+    let departing = matches!(state.run, RunState::Departing { .. });
+    if !departing {
+        // Nobody storms out of the forest at once.
+        let (least, more) = config::LURK_TICKS;
+        enemy.stance = Stance::Lurk {
+            ticks_left: least + (random(&mut state.rng) * more as f32) as u32,
+        };
+    }
+    state.enemies.push(enemy);
 }
 
 fn size(day: u32) -> u32 {
@@ -96,10 +96,12 @@ fn find_place(state: &mut GameState, centre: Vec2, ground: &impl Ground) -> Opti
             + random(&mut state.rng) * (config::SPAWN_MAX_DISTANCE - config::SPAWN_MIN_DISTANCE);
         let at = centre + Vec2::new(cos, sin) * distance;
         let place = Vec3::new(at.x, ground.height_at(at.x, at.y), at.y);
-        let cell = GridCell::containing(at.x, at.y);
         if place.y < -config::MAX_WADE_DEPTH
             || slope(ground, place).length() > config::MAX_SLOPE
-            || state.buildings.iter().any(|building| building.cell == cell)
+            || state
+                .buildings
+                .iter()
+                .any(|building| building.distance(at) == 0.0)
         {
             continue;
         }

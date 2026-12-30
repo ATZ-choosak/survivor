@@ -11,6 +11,7 @@ use crate::camera::Frustum;
 
 pub const SHADER: &str = concat!(
     include_str!("shaders/bed.wgsl"),
+    include_str!("shaders/ripples.wgsl"),
     include_str!("shaders/rivers.wgsl")
 );
 pub const SPRAY_SHADER: &str = include_str!("shaders/spray.wgsl");

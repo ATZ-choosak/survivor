@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::{EulerRot, Mat3, Quat, Vec3};
+use glam::{EulerRot, Mat3, Quat, Vec2, Vec3};
 use sim::{PlayerAction, SupplyKind, ToolKind, ToolTier, config};
 
 use super::*;
@@ -23,6 +23,9 @@ pub(super) struct Holding {
     right: Change,
     left: Change,
     seconds: f64,
+    /// How many strokes a swimmer has made, and how far the arms are out for them, from 0 to 1.
+    strokes: f32,
+    swims: f32,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -112,12 +115,25 @@ impl Shapes {
         let state = session.state();
         let player = &state.player;
         let seconds = session.seconds();
-        let (held, right_down, light, left_down) = {
+        // Arms that swim cannot hold on to everything.
+        let free = player.action == PlayerAction::Free;
+        let strokes = player.swimming && free && session.gestures().current().is_none();
+        let kept = player
+            .weapon()
+            .filter(|tool| !strokes || matches!(tool, ToolKind::Spear | ToolKind::Crossbow));
+        let (held, right_down, light, left_down, stroke, swims) = {
             let Holding {
                 right,
                 left,
                 seconds: last,
+                strokes: done,
+                swims,
             } = &mut self.holding;
+            let step = (seconds - *last).clamp(0.0, 0.1) as f32;
+            // One a second and a half at full speed, and slowly to stay afloat.
+            *done += step * (0.30 + 0.17 * player.velocity.length());
+            let wanted = if strokes { 1.0 } else { 0.0 };
+            *swims += (wanted - *swims) * (1.0 - (-7.0 * step).exp());
             if !(0.0..2.0).contains(&(seconds - *last)) {
                 // Another game.
                 let still = |tool| Change {
@@ -125,12 +141,13 @@ impl Shapes {
                     new: tool,
                     begin: f64::NEG_INFINITY,
                 };
-                (*right, *left) = (still(player.weapon()), still(player.light));
+                (*right, *left) = (still(kept), still(player.light));
+                *swims = wanted;
             }
             *last = seconds;
-            let (held, right) = right.follow(player.weapon(), seconds);
+            let (held, right) = right.follow(kept, seconds);
             let (light, left) = left.follow(player.light, seconds);
-            (held, right, light, left)
+            (held, right, light, left, *done, *swims)
         };
 
         // Back first, then fast forward until the hit, then slowly back.
@@ -180,6 +197,21 @@ impl Shapes {
         // The left hand is only there when it has something to do.
         let mut left_seen = light.is_some() || held == Some(ToolKind::Crossbow);
         let (mut tool, mut other) = (held, None);
+        if swims > 0.02 {
+            let speed = (player.velocity.length() / 1.6).min(1.0);
+            let arm = swimming(stroke, speed);
+            if held.is_none() {
+                let phase = right.phase;
+                right.go(arm.at, arm.turn, swims);
+                right.elbow = right.elbow.lerp(arm.elbow, swims);
+                right.does(HandClip::Idle, phase);
+            }
+            if light.is_none() && held != Some(ToolKind::Crossbow) {
+                left = mirrored_arm(arm);
+                left.sink(1.0 - swims);
+                left_seen = true;
+            }
+        }
 
         if let Some((gesture, t)) = session.gestures().current() {
             match gesture {
@@ -207,6 +239,10 @@ impl Shapes {
                             SupplyKind::Water
                             | SupplyKind::Meal
                             | SupplyKind::Roast
+                            | SupplyKind::GrilledFish
+                            | SupplyKind::SmokedMeat
+                            | SupplyKind::FishSoup
+                            | SupplyKind::Stew
                             | SupplyKind::Bandage
                             | SupplyKind::Bolt
                             | SupplyKind::VenomBolt
@@ -230,12 +266,18 @@ impl Shapes {
                         // Three bites.
                         let bite = (((t - 0.30) / 0.46 * 3.0 * PI).sin().abs())
                             * hump([0.28, 0.33, 0.74, 0.80], t);
-                        if kind == SupplyKind::Roast {
+                        let stick = match kind {
+                            SupplyKind::Roast => Some(Prop::Roast),
+                            SupplyKind::GrilledFish => Some(Prop::GrilledFish),
+                            SupplyKind::SmokedMeat => Some(Prop::SmokedMeat),
+                            _ => None,
+                        };
+                        if let Some(stick) = stick {
                             right = arm(v(0.17, -0.235, -0.50), Quat::from_rotation_x(0.35));
                             right.does(HandClip::Grip, None);
                             let turn = Quat::from_rotation_x(0.75) * Quat::from_rotation_z(0.55);
                             right.go(v(0.085, -0.195, -0.37), turn, bite);
-                            other = Some(held_up(Prop::Roast));
+                            other = Some(held_up(stick));
                         } else {
                             // The palm carries the bowl from below.
                             let up = Quat::from_rotation_z(-FRAC_PI_2);
@@ -245,7 +287,11 @@ impl Shapes {
                             let back = right.turn.inverse();
                             let tilt = Quat::from_rotation_x(0.10 + 0.45 * bite);
                             other = Some(Held {
-                                prop: Prop::Bowl,
+                                prop: match kind {
+                                    SupplyKind::FishSoup => Prop::Soup,
+                                    SupplyKind::Stew => Prop::Stew,
+                                    _ => Prop::Bowl,
+                                },
                                 offset: back * (Vec3::Y * -0.012),
                                 turn: back * tilt,
                             });
@@ -429,6 +475,51 @@ impl Shapes {
         self.figures
             .hand(model, pose.origin, pose.turn, elbow, arm.clip, arm.phase);
         pose
+    }
+}
+
+/// The right arm of a swimmer: it reaches ahead, sweeps out and back, and comes in below the chest.
+/// `speed` runs from 0, treading water, to 1.
+fn swimming(strokes: f32, speed: f32) -> Arm {
+    // When, where the hand is, and how far it is turned outwards and rolled with the palm down.
+    const KEYS: [(f32, Vec3, f32, f32); 5] = [
+        (0.00, v(0.075, -0.17, -0.74), 0.10, 1.75),
+        (0.24, v(0.090, -0.17, -0.76), 0.02, 1.95),
+        (0.52, v(0.460, -0.21, -0.52), -0.75, 2.05),
+        (0.74, v(0.270, -0.36, -0.36), 0.40, 1.10),
+        (1.00, v(0.075, -0.17, -0.74), 0.10, 1.75),
+    ];
+    let t = strokes.rem_euclid(1.0);
+    let next = KEYS.iter().position(|key| key.0 > t).unwrap_or(4).max(1);
+    let (from, to) = (KEYS[next - 1], KEYS[next]);
+    let share = smooth(from.0, to.0, t);
+    let mix = |a: f32, b: f32| a + (b - a) * share;
+    let turned = |inwards: f32, roll: f32| Quat::from_euler(EulerRot::YXZ, inwards, 0.05, roll);
+    let mut moving = arm(
+        from.1.lerp(to.1, share),
+        turned(mix(from.2, to.2), mix(from.3, to.3)),
+    );
+    // Small circles keep the head above the water.
+    let round = Vec2::from_angle(strokes * TAU * 1.6);
+    let still = v(
+        0.33 + 0.07 * round.x,
+        -0.36 + 0.02 * round.y,
+        -0.50 + 0.05 * round.y,
+    );
+    moving.go(still, turned(-0.15, 1.55 + 0.25 * round.x), 1.0 - speed);
+    moving.elbow = v(0.46, -0.52, -0.08);
+    moving
+}
+
+/// The same movement of the other arm.
+fn mirrored_arm(right: Arm) -> Arm {
+    let flip = v(-1.0, 1.0, 1.0);
+    let [x, y, z, w] = right.turn.to_array();
+    Arm {
+        at: right.at * flip,
+        turn: Quat::from_xyzw(x, -y, -z, w),
+        elbow: right.elbow * flip,
+        ..right
     }
 }
 

@@ -2,8 +2,8 @@
 
 use egui::{Align2, Color32, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use sim::{
-    Ailment, Boss, BossState, BuildingKind, DayNightState, DayPhase, GameEvent, GameState, Gear,
-    NodeKind, RunState, ShipPart, Target, ToolTier, Weather, Zone,
+    Ailment, Blueprint, Boss, BossState, DayNightState, DayPhase, GameEvent, GameState, Gear,
+    NodeKind, Rejection, RunState, ShipPart, Target, ToolTier, Weather, Zone,
     config::{self, Cost},
 };
 
@@ -11,7 +11,8 @@ use super::{
     ACCENT, BAD, EDGE, FAINT, GOOD, GameView, TEXT, icons::Icon, marks, pen::Pen, skin, story, text,
 };
 use crate::{
-    aim::{self, Action, Interaction},
+    aim::{self, Action, Aimed, Interaction},
+    collision::Terrain,
     hotbar::{Content, Slot},
     session::Ghost,
 };
@@ -148,7 +149,7 @@ pub fn show(ui: &mut egui::Ui, game: &GameView) {
     top_center(&pen, state);
     let hunted = marks::dread(&pen, state, time);
     match game.ghost {
-        Some(ghost) => build_menu(&pen, game, ghost),
+        Some(ghost) => placing(&pen, game, ghost),
         None => {
             hotbar(&pen, state);
             warnings(&pen, state, hunted);
@@ -730,12 +731,7 @@ fn hotbar(pen: &Pen, state: &GameState) {
     }
     let markers = inventory.supply(sim::SupplyKind::Marker);
     let marker = format!("Marker ({markers})");
-    let keys = [
-        ("B", "Build"),
-        ("I", "Inventory"),
-        ("E", "Interact"),
-        ("M", marker.as_str()),
-    ];
+    let keys = [("B", "Book"), ("E", "Interact"), ("M", marker.as_str())];
     let at = rect.center_top() - vec2(0.0, 25.0);
     pen.legend(at, &keys, 17.0);
     // Bolts for the crossbow.
@@ -751,70 +747,80 @@ fn hotbar(pen: &Pen, state: &GameState) {
     }
 }
 
-/// Cards of the buildings around the chosen one, and its name beside its ghost.
-fn build_menu(pen: &Pen, game: &GameView, ghost: &Ghost) {
-    const CARD: egui::Vec2 = vec2(116.0, 138.0);
+/// What the keys do while something is held up to be placed.
+fn placing(pen: &Pen, game: &GameView, ghost: &Ghost) {
+    let keys = [
+        ("L-CLICK", "Mark out"),
+        ("WHEEL", "Turn"),
+        ("R", "Quarter turn"),
+        ("R-CLICK", "Put away"),
+    ];
+    let at = pen.screen.center_bottom() - vec2(0.0, MARGIN + 130.0);
+    pen.legend(at, &keys, 17.0);
+    marks::ghost(pen, game, ghost);
+}
+
+/// What has been brought to the blueprint under the crosshair, and what is still missing.
+fn plan_panel(pen: &Pen, game: &GameView, blueprint: &Blueprint, reached: bool) {
     let state = game.session.state();
-    let all = BuildingKind::ALL;
-    let index = all.iter().position(|kind| *kind == ghost.kind).unwrap_or(0);
-    let row = index / ROW;
-    let (centers, rect) = frame(pen, CARD, 0.0);
-    for (i, center) in centers.into_iter().enumerate() {
-        let Some(kind) = all.get(row * ROW + i).copied() else {
-            break;
-        };
-        let spec = kind.spec();
-        let unlocked = (spec.part).is_none_or(|part| state.shipyard.installed.contains(&part));
-        let fade = if unlocked { 1.0 } else { 0.25 };
-        let card = Rect::from_center_size(center, CARD);
-        slot(pen, card, kind == ghost.kind);
-        let at = card.left_top() + vec2(8.0, 13.0);
-        let number = (i + 1).to_string();
-        pen.heading(at, Align2::LEFT_CENTER, &number, 15.0, FAINT);
-        let at = card.center_top() + vec2(0.0, 45.0);
-        pen.icon(at, 60.0, Icon::Building(kind), fade);
-        let name = text::building(kind);
-        // Long ones shrink instead of leaving the card.
-        let size = (16.0 * 106.0 / pen.heading_width(name, 16.0).max(1.0)).min(16.0);
-        let at = card.center_top() + vec2(0.0, 89.0);
-        pen.heading(
-            at,
-            Align2::CENTER_CENTER,
-            name,
-            size,
-            TEXT.gamma_multiply(fade),
+    let cost = blueprint.kind.spec().cost;
+    let reason = (state.can_supply(blueprint, &Terrain(game.map))).err();
+    let size = vec2(330.0, 92.0 + 30.0 * cost.len() as f32);
+    let top = pen.screen.center() + vec2(0.0, 58.0);
+    let rect = Rect::from_min_size(top - vec2(size.x / 2.0, 0.0), size);
+    pen.board(rect, if reason.is_none() { ACCENT } else { EDGE });
+    let name = text::building(blueprint.kind).to_uppercase();
+    let at = rect.left_top() + vec2(18.0, 22.0);
+    pen.heading(at, Align2::LEFT_CENTER, &name, 20.0, TEXT);
+    let share = blueprint.progress();
+    let at = rect.right_top() + vec2(-18.0, 22.0);
+    let text = format!("{:.0}%", share * 100.0);
+    pen.heading(at, Align2::RIGHT_CENTER, &text, 20.0, ACCENT);
+    let bar = Rect::from_min_size(rect.left_top() + vec2(18.0, 38.0), vec2(size.x - 36.0, 9.0));
+    pen.bar(bar, share, ACCENT);
+    for (i, ((kind, wanted), have)) in cost.iter().zip(&blueprint.delivered).enumerate() {
+        let y = rect.top() + 66.0 + 30.0 * i as f32;
+        pen.icon(
+            pos2(rect.left() + 32.0, y),
+            25.0,
+            Icon::Resource(*kind),
+            1.0,
         );
-        let step = 42.0_f32.min(108.0 / spec.cost.len().max(1) as f32);
-        let mut x = card.center().x - step * spec.cost.len() as f32 / 2.0;
-        for (kind, amount) in spec.cost {
-            let y = card.top() + 116.0;
-            pen.icon(pos2(x + 10.0, y), 19.0, Icon::Resource(*kind), fade);
-            let enough = state.player.inventory.count(*kind) >= *amount;
-            let color = if enough { TEXT } else { BAD }.gamma_multiply(fade);
-            let at = pos2(x + 20.0, y);
-            pen.heading(at, Align2::LEFT_CENTER, &amount.to_string(), 15.0, color);
-            x += step;
+        let name = format!("{} {have}/{wanted}", text::resource(*kind));
+        let done = have >= wanted;
+        let color = if done { GOOD } else { TEXT };
+        let at = pos2(rect.left() + 52.0, y);
+        pen.heading(at, Align2::LEFT_CENTER, &name, 18.0, color);
+        if !done {
+            let owned = state.player.inventory.count(*kind);
+            let color = if owned > 0 { FAINT } else { BAD };
+            let at = pos2(rect.right() - 18.0, y);
+            let text = format!("you carry {owned}");
+            pen.text(at, Align2::RIGHT_CENTER, &text, 16.0, color);
         }
     }
-    let keys = [
-        ("L-CLICK", "Place"),
-        ("R", "Rotate"),
-        ("WHEEL", "Choose"),
-        ("B", "Cancel"),
-    ];
-    let legend = pen.legend(rect.center_top() - vec2(0.0, 25.0), &keys, 17.0);
-    let pages = all.len().div_ceil(ROW);
-    for i in 0..pages {
-        let x = legend.right() + 20.0 + 14.0 * i as f32;
-        let color = if i == row { ACCENT } else { EDGE };
-        let at = pos2(x, legend.center().y);
-        pen.picture(at, 13.0, "light", color);
-    }
-    marks::ghost(pen, game, ghost);
+    let at = rect.center_bottom() - vec2(0.0, 16.0);
+    let words = match reason {
+        _ if !reached => text::rejection(Rejection::OutOfReach),
+        Some(reason) => text::rejection(reason),
+        None => "Hold [E] to add material",
+    };
+    let color = if reason.is_some() { BAD } else { GOOD };
+    pen.text(at, Align2::CENTER_CENTER, words, 16.0, color);
+    let below = pos2(rect.center().x, rect.bottom() + 24.0);
+    pen.legend(below, &[("X", "Remove this plan")], 16.0);
 }
 
 fn prompt(pen: &Pen, game: &GameView) {
     let state = game.session.state();
+    marks::plans(pen, game);
+    if let Some(aimed @ Aimed::Blueprint(blueprint)) = game.aimed {
+        // Loot in front of it is picked up first.
+        if !matches!(game.action, Some(Action::Interact(_))) {
+            plan_panel(pen, game, blueprint, aimed.is_in_reach(state));
+            return;
+        }
+    }
     let nothing: Cost = &[];
     let mut what = game.action.map(|action| match action {
         Action::Interact(Interaction::PickUp(loot)) => {
@@ -833,6 +839,10 @@ fn prompt(pen: &Pen, game: &GameView) {
             ("E", format!("Repair {name}"), kind.spec().repair)
         }
         Action::Tend(_, kind, operation, cost) => ("E", text::operation(kind, operation), cost),
+        Action::Supply(_, kind) => {
+            let name = text::building(kind);
+            ("E", format!("Add material to {name}"), nothing)
+        }
         Action::Gather(_, kind) => ("E", format!("Gather {}", text::herb(kind)), nothing),
         Action::Open(station) => ("E", format!("Use {}", text::station(station)), nothing),
     });
@@ -875,14 +885,22 @@ fn prompt(pen: &Pen, game: &GameView) {
             at.y += 26.0;
         }
     }
-    if let Some(building) = game.aimed_building {
+    if let Some(aimed @ Aimed::Building(building)) = game.aimed {
         let max_hp = building.kind.spec().max_hp;
         let name = text::building(building.kind);
         let mut text = format!("{name} {:.0}/{max_hp:.0}", building.hp);
         if building.hp < max_hp && !matches!(game.action, Some(Action::Repair(..))) {
             text += "  [H] Repair";
         }
+        if aimed.is_in_reach(state) {
+            text += "  hold [X] Take down";
+        }
         pen.text(at, Align2::CENTER_CENTER, &text, 17.0, FAINT);
+        if let Some(share) = game.session.dismantling() {
+            let size = vec2(180.0, 10.0);
+            let bar = Rect::from_center_size(at + vec2(0.0, 22.0), size);
+            pen.bar(bar, share, BAD);
+        }
     }
 }
 
@@ -937,7 +955,7 @@ fn messages(pen: &Pen, feed: &Feed) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{EntityId, Rejection};
+    use sim::EntityId;
     use std::f32::consts::FRAC_PI_2;
 
     #[test]

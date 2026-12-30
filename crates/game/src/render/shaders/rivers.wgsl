@@ -75,18 +75,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let right = value_noise(a + vec2<f32>(e * 1.3, 0.0)) + 0.5 * value_noise(b + vec2<f32>(e * 3.4, 0.0));
     let next = value_noise(a + vec2<f32>(0.0, e * 1.5)) + 0.5 * value_noise(b + vec2<f32>(0.0, e * 3.1));
     let bumps = vec2<f32>(right - here, next - here) * (0.55 + 1.6 * steep) * calm;
-    let slope = aside * bumps.x + ahead * bumps.y;
+    let spread = rings(in.world.xz, away);
+    let slope = aside * bumps.x + ahead * bumps.y + spread.slope;
     let normal = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
     let facing = max(dot(normal, view), 0.0);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - min(facing + 0.08, 1.0), 5.0);
+    let bent = lens(spread.slope, view);
+    let fresnel = bent.x + 0.02 + (0.98 - bent.x) * pow(1.0 - min(facing + 0.08, 1.0), 5.0);
     var mirrored = reflect(-view, normal);
     mirrored.y = abs(mirrored.y) + 0.03;
     // Trees and banks take most of the sky above a river.
     let reflection = sky_color(normalize(mirrored)) * mix(0.55, 1.0, smoothstep(0.0, 0.5, mirrored.y));
     let shine = globals.light.rgb * visible * min(shininess(normal, view, globals.to_light.xyz, 0.18), 6.0) * 0.05;
 
-    let opacity = 1.0 - exp(-ABSORPTION * depth / max(view.y, 0.35));
+    let opacity = max(1.0 - exp(-ABSORPTION * depth / max(view.y, 0.35)), bent.y);
     let body = mix(DARK, CLEAR, exp(-0.7 * depth)) * daylight;
 
     // White where it rushes, and in thin lines along the banks and around the foot of a fall.
@@ -94,7 +96,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let rush = smoothstep(0.05, 0.30, steep);
     let edge = 1.0 - smoothstep(0.02, 0.22, depth);
     let foam = clamp(smoothstep(0.78 - 0.55 * rush, 0.98 - 0.35 * rush, patches) * (0.25 + rush)
-        + edge * smoothstep(0.35, 0.7, patches) * 0.5, 0.0, 1.0) * globals.quality.z;
+        + edge * smoothstep(0.35, 0.7, patches) * 0.5
+        + spread.foam * smoothstep(0.4, 0.7, patches), 0.0, 1.0) * globals.quality.z;
 
     let rim = smoothstep(0.0, 0.05, depth);
     var alpha = 1.0 - (1.0 - opacity) * (1.0 - fresnel * rim);

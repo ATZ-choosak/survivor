@@ -9,6 +9,7 @@ struct Vertex {
     @location(6) turn: vec4<f32>,
     @location(7) tint: vec4<f32>,     // w: alpha
     @location(8) state: vec3<f32>,    // wear, seed, and how far a pennant is in its movement
+    @location(9) cut: vec4<f32>,      // where a half-finished building ends
 }
 
 struct VertexOutput {
@@ -22,6 +23,8 @@ struct VertexOutput {
     // Layer, wear, a number of its own.
     @location(5) @interpolate(flat) look: vec3<f32>,
     @location(6) @interpolate(flat) alpha: f32,
+    // How far beyond the end of the finished part.
+    @location(7) beyond: f32,
 }
 
 const NO_PICTURE = 255;
@@ -58,6 +61,8 @@ fn vs_main(in: Vertex) -> VertexOutput {
     out.uv = in.uv;
     out.local = in.position.xyz;
     out.alpha = in.tint.a;
+    // Whole boards and stones are ahead of others. Must match shaders/prop_shadow.wgsl.
+    out.beyond = dot(in.cut.xyz, in.position.xyz) - in.cut.w + (in.look.z - 0.5) * 0.24 * length(in.cut.xyz);
     return out;
 }
 
@@ -82,6 +87,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let down = dpdy(in.world);
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
+    if (in.beyond > 0.0) == (in.alpha >= 1.0) {
+        discard;
+    }
     let flat_normal = normalize(in.normal);
     let layer = i32(in.look.x);
     var look = Surface(in.color.rgb, 0.7, 0.0, flat_normal);
@@ -95,7 +103,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             look.color = mix(look.color, in.color.rgb, smoothstep(40.0, 60.0, distance));
         }
     }
-    let color = lighting(in.world, look.normal, flat_normal, look.color, look.rough, look.metal) + look.color * in.color.a;
+    // The newest part still shines a little.
+    let fresh = in.color.a + select(0.0, 1.6 * smoothstep(0.05, 0.0, abs(in.beyond)), in.alpha < 1.0);
+    let color = lighting(in.world, look.normal, flat_normal, look.color, look.rough, look.metal) + look.color * fresh;
     // Premultiplied, which changes nothing for solid ones.
     return vec4<f32>(exposed(with_fog(color, in.world)) * in.alpha, in.alpha);
 }

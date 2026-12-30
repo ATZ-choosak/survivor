@@ -69,10 +69,13 @@ impl Pilot {
                 ..self.walk(state, map, ship)
             };
         }
+        if let Some(evasion) = evade(state) {
+            return evasion;
+        }
         if let Some(enemy) = nearest_enemy(state, at, 6.0) {
             return PlayerInput {
                 command: hold(state, ToolKind::Spear),
-                ..strike(state, enemy)
+                ..strike_at(state, enemy)
             };
         }
         let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
@@ -356,7 +359,7 @@ impl Pilot {
             _ => None,
         };
         let place = workplace.map_or(camp(state), |building| {
-            let centre = building.cell.centre();
+            let centre = building.centre();
             Vec3::new(centre.x, at.y, centre.y)
         });
         if at.xz().distance(place.xz()) > 3.0 {
@@ -374,12 +377,9 @@ impl Pilot {
                         x: here.x + x,
                         z: here.z + z,
                     })
-                    .find(|cell| state.can_build(kind, *cell, &Terrain(map)).is_ok())
-                    .map(|cell| PlayerCommand::Build {
-                        kind,
-                        cell,
-                        rotation: 0,
-                    })
+                    .map(|cell| Spot::of_cell(cell, 0))
+                    .find(|spot| state.can_build(kind, spot, &Terrain(map)).is_ok())
+                    .map(|spot| PlayerCommand::Build { kind, spot })
             }
             _ => None,
         };
@@ -397,6 +397,9 @@ impl Pilot {
     fn defend(&mut self, state: &GameState, map: &Heightmap) -> PlayerInput {
         let at = state.player.position;
         let ship = state.shipyard.position;
+        if let Some(evasion) = evade(state) {
+            return evasion;
+        }
         let intruder = (state.enemies.iter())
             .filter(|enemy| enemy.position.distance(ship) < 20.0)
             .min_by(|a, b| {
@@ -406,7 +409,7 @@ impl Pilot {
         match intruder {
             Some(enemy) if enemy.position.distance(at) < 3.0 => PlayerInput {
                 command: hold(state, ToolKind::Spear),
-                ..strike(state, enemy)
+                ..strike_at(state, enemy)
             },
             Some(enemy) => self.walk(state, map, enemy.position),
             None if at.distance(ship) > 6.0 => self.walk(state, map, ship),
@@ -463,19 +466,77 @@ fn use_here(state: &GameState, place: Vec3) -> PlayerInput {
 fn nearest_enemy(state: &GameState, at: Vec3, reach: f32) -> Option<&Enemy> {
     let distance = |enemy: &Enemy| enemy.position.distance(at);
     (state.enemies.iter())
-        .filter(|enemy| distance(enemy) < reach)
+        .filter(|enemy| distance(enemy) < reach && !enemy.is_up_a_tree())
         .min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
+/// Reads the wind-up of whoever is about to strike, and gets out of the way just in time.
+fn evade(state: &GameState) -> Option<PlayerInput> {
+    let player = &state.player;
+    let away = |enemy: &Enemy| (enemy.position - player.position).xz().length();
+    let left = |enemy: &Enemy| match enemy.stance {
+        Stance::Windup { strike, ticks_left } => Some((strike, ticks_left)),
+        Stance::Strike { strike, landed, .. } => (!landed).then_some((strike, 0)),
+        Stance::Rush
+        | Stance::Lurk { .. }
+        | Stance::Flank { .. }
+        | Stance::Climb { .. }
+        | Stance::Perch { .. }
+        | Stance::Circle { .. }
+        | Stance::Recover { .. }
+        | Stance::Sidestep { .. }
+        | Stance::Guard { .. }
+        | Stance::Retreat { .. } => None,
+    };
+    let (enemy, strike, ticks) = (state.enemies.iter())
+        .filter_map(|enemy| left(enemy).map(|(strike, ticks)| (enemy, strike, ticks)))
+        .filter(|(enemy, strike, _)| {
+            let spec = strike.spec();
+            let run = spec.speed * spec.ticks as f32 * TICK_SECONDS;
+            away(enemy) < (spec.reach + run + 0.5).max(spec.to)
+        })
+        .min_by_key(|(_, _, ticks)| *ticks)?;
+    let input = facing(state, enemy.position);
+    let soon = ticks <= 4;
+    let can_dodge = player.stamina >= DODGE_STAMINA && player.action == PlayerAction::Free;
+    let stab = strike_at(state, enemy);
+    match strike {
+        // Time for a blow before it comes.
+        Strike::Bite | Strike::Sweep if ticks > ATTACK_TICKS => Some(stab),
+        Strike::Bite | Strike::Sweep => Some(PlayerInput {
+            movement: Vec2::NEG_Y,
+            dodge: soon && can_dodge && away(enemy) < strike.spec().reach + 0.4,
+            ..input
+        }),
+        Strike::Lunge | Strike::Charge | Strike::Pounce if ticks > ATTACK_TICKS => Some(stab),
+        Strike::Lunge | Strike::Charge | Strike::Pounce => Some(PlayerInput {
+            movement: Vec2::X,
+            dodge: soon && can_dodge && away(enemy) < 4.5,
+            ..input
+        }),
+        Strike::Spit => Some(PlayerInput {
+            movement: Vec2::X,
+            sprint: true,
+            ..input
+        }),
+        Strike::Slam => Some(PlayerInput {
+            movement: Vec2::NEG_Y,
+            jump: soon,
+            ..input
+        }),
+    }
+}
+
 /// Swings as it comes into range, then steps back until the next swing.
-fn strike(state: &GameState, enemy: &Enemy) -> PlayerInput {
+fn strike_at(state: &GameState, enemy: &Enemy) -> PlayerInput {
     let distance = enemy.position.distance(state.player.position);
     // How far it comes closer before the swing connects.
     let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;
     let range = ATTACK_RANGE + enemy.kind.spec().speed * lead;
     let swinging = matches!(state.player.action, PlayerAction::Attack { .. });
     PlayerInput {
-        attack: distance < range,
+        // Raised arms are waited out.
+        attack: distance < range && !matches!(enemy.stance, Stance::Guard { .. }),
         movement: if swinging && distance < ENEMY_REACH + 0.5 {
             Vec2::NEG_Y
         } else {
@@ -617,10 +678,10 @@ impl Route {
             mark(middle, reach, &|at| at.distance(middle) < reach);
         }
         for building in &state.buildings {
-            if building.kind.spec().solid_height.is_some() {
-                let reach = BUILDING_CELL / 2.0 + BODY_RADIUS;
-                let inside = |at: Vec2| building.cell.distance(at) < BODY_RADIUS;
-                mark(building.cell.centre(), reach, &inside);
+            if !building.kind.parts(building.condition).is_empty() {
+                let reach = building.kind.half().length() + BODY_RADIUS;
+                let inside = |at: Vec2| building.distance(at) < BODY_RADIUS;
+                mark(building.centre(), reach, &inside);
             }
         }
     }
@@ -780,6 +841,27 @@ mod tests {
         (state, events)
     }
 
+    /// How often each attack was tried and has hurt the player, and how many enemies fell.
+    fn wounds(events: &[GameEvent]) -> String {
+        let mut tried = std::collections::BTreeMap::<String, u32>::new();
+        let mut hurt = std::collections::BTreeMap::<i32, u32>::new();
+        let mut fallen = 0;
+        for event in events {
+            match event {
+                GameEvent::EnemyStrikes { strike, .. } => {
+                    *tried.entry(format!("{strike:?}")).or_default() += 1;
+                }
+                GameEvent::Damaged {
+                    target: Target::Player,
+                    amount,
+                } if *amount > 1.0 => *hurt.entry((amount * 10.0) as i32).or_default() += 1,
+                GameEvent::EnemyDefeated { .. } => fallen += 1,
+                _ => {}
+            }
+        }
+        format!("fallen {fallen}, tried {tried:?}, tenths of damage {hurt:?}")
+    }
+
     #[test]
     fn a_whole_run_is_won_on_real_islands() {
         for seed in 1..=4 {
@@ -863,7 +945,8 @@ mod tests {
             for first in 1..=6 {
                 scope.spawn(move || {
                     for seed in (first..=18).step_by(6) {
-                        let (state, _) = play(seed);
+                        let (state, events) = play(seed);
+                        println!("seed {seed} {}", wounds(&events));
                         println!(
                             "seed {seed}: {:?} on day {} {:?} {:.2} with {:.0} HP, ship {:.0}, at {:.0}, next {:?}, {:?}, parts {:?}",
                             state.run,

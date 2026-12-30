@@ -26,6 +26,7 @@ use crate::{
     aim,
     audio::Audio,
     auto_quality::{AutoQuality, FrameCost},
+    book::Chapter,
     camera::Camera,
     cli::{Options, StillScreen},
     collision::Terrain,
@@ -256,7 +257,9 @@ fn capture(
         Some(StillScreen::Settings) => Some(Screen::Settings(Origin::MainMenu)),
         Some(StillScreen::Hud) => Some(Screen::Playing),
         Some(StillScreen::Craft) => {
-            session.key(KeyCode::Tab, true, true);
+            if session.book().is_none() {
+                session.open_book(Chapter::Tools);
+            }
             Some(Screen::Playing)
         }
         Some(StillScreen::Pause) => Some(Screen::Paused),
@@ -307,9 +310,10 @@ fn capture(
                     camera: &camera,
                     sites: &world.sites,
                     ghost: ghost.as_ref(),
-                    aimed_building: aim::building(&camera, &session.state().buildings, &world.map),
+                    aimed: aim::aimed(&camera, session.state(), &world.map),
                     action: aim::action(&camera, session.state(), &world.map),
                     feed: &feed,
+                    map,
                 }),
                 frame_times: None,
                 commands: &mut Vec::new(),
@@ -323,6 +327,7 @@ fn capture(
         shapes: &shapes,
         ground: map.height_at(camera.position.x, camera.position.z),
         felling: session.felling(),
+        ripples: session.ripples(),
     };
     let loading = matches!(screen, Some(Screen::Loading(_)));
     let stats = renderer.capture((!loading).then_some(scene), overlay, path)?;
@@ -783,14 +788,15 @@ impl Running {
                 shapes: &self.shapes,
                 ground: map.height_at(camera.position.x, camera.position.z),
                 felling: session.felling(),
+                ripples: session.ripples(),
             });
             view = Some(GameView {
                 session,
                 camera: &camera,
                 sites: &world.sites,
                 ghost: ghost.as_ref(),
-                aimed_building: if playing {
-                    aim::building(&camera, &state.buildings, map)
+                aimed: if playing {
+                    aim::aimed(&camera, state, map)
                 } else {
                     None
                 },
@@ -800,6 +806,7 @@ impl Running {
                     None
                 },
                 feed: &self.feed,
+                map,
             });
         }
         let ui = self.ui.frame(
@@ -953,17 +960,23 @@ impl Running {
                 Command::Quit => go_on = false,
                 Command::Craft(recipe) => self.order(PlayerCommand::Craft(recipe)),
                 Command::Mend(tool) => self.order(PlayerCommand::Mend(tool)),
-                Command::ShowStation(station) => {
-                    if let Some(session) = &mut self.session {
-                        session.open_crafting(station);
-                    }
-                }
-                Command::Choose(recipe) => {
-                    if let Some(session) = &mut self.session {
-                        session.choose(recipe);
-                    }
-                }
                 Command::ClosePanels => self.close_panels(),
+                Command::Turn(chapter) => {
+                    if let Some(session) = &mut self.session {
+                        session.open_book(chapter);
+                    }
+                }
+                Command::Choose(entry) => {
+                    if let Some(session) = &mut self.session {
+                        session.choose(entry);
+                    }
+                }
+                Command::Place(kind) => {
+                    if let Some(session) = &mut self.session {
+                        session.hold_up(kind);
+                    }
+                    self.set_mouse_look(self.mouse_is_for_game());
+                }
                 Command::Read(note) => {
                     if let Some(session) = &mut self.session {
                         session.read(Some(note));
@@ -981,6 +994,12 @@ impl Running {
         }
     }
 
+    /// Puts away what the player holds up to be placed. Returns whether there was something.
+    fn stop_building(&mut self) -> bool {
+        let playing = self.screen.is_playing();
+        playing && self.session.as_mut().is_some_and(Session::stop_building)
+    }
+
     fn close_panels(&mut self) {
         if let Some(session) = &mut self.session {
             session.close_panels();
@@ -994,7 +1013,7 @@ impl Running {
             if pressed && fresh {
                 if self.screen.is_playing() && panel {
                     self.close_panels();
-                } else {
+                } else if !self.stop_building() {
                     self.act(Action::Back);
                 }
             }
@@ -1103,6 +1122,13 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } if state.is_pressed() && for_game => running.click(),
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } if state.is_pressed() && for_game => {
+                running.stop_building();
+            }
             WindowEvent::MouseWheel { delta, .. } if for_game => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,

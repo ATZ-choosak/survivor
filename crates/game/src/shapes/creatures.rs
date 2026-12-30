@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{
     Animal, AnimalKind, Boss, BossAttack, BossKind, BossState, Enemy, EnemyKind, EnemyTarget,
-    GameState, Mood, Phantom, config,
+    GameState, Mood, Phantom, Spit, Stance, Strike, config,
 };
 
 use super::*;
@@ -15,35 +15,174 @@ use crate::figures::{Act, Bone, Clip, Look, Model, Who};
 /// How long the second half of a bite takes, and the first one, in seconds.
 const BITE: f32 = 0.4;
 const WINDUP: f32 = 0.45;
+/// How far those lean back that hold on to a trunk, in radians.
+const UPRIGHT: f32 = 1.32;
+
+/// What the body of an enemy does.
+struct Bearing {
+    act: Act,
+    /// See [`Look::lean`].
+    lean: Vec2,
+    facing: Vec2,
+    /// How close it is to hurting somebody, from 0 to 1.
+    menace: f32,
+}
+
+/// Chews on whatever it has run into.
+fn gnawing(enemy: &Enemy, at: Vec3, state: &GameState) -> Act {
+    // Where it wants to go, and from how far away it bites.
+    let (target, reach) = match enemy.target {
+        EnemyTarget::Player => (state.player.position.xz(), 2.4),
+        EnemyTarget::Ship => {
+            let keel = sim::keel(state.shipyard.position.xz(), at.xz());
+            (keel, config::SHIP_HULL + 2.0)
+        }
+        EnemyTarget::Building(id) => {
+            let building = state.buildings.iter().find(|building| building.id == id);
+            building.map_or((state.player.position.xz(), 2.4), |b| (b.centre(), 2.8))
+        }
+    };
+    let left = enemy.attack_cooldown_ticks as f32 * config::TICK_SECONDS;
+    let since = enemy.kind.attack_ticks() as f32 * config::TICK_SECONDS - left;
+    if left > 0.0 && since < BITE {
+        Act::At(Clip::Swipe, 0.5 + 0.5 * since / BITE)
+    } else if left < WINDUP && target.distance(at.xz()) < reach {
+        Act::At(Clip::Swipe, 0.5 * (1.0 - left / WINDUP))
+    } else {
+        Act::Go { speed: 0.0 }
+    }
+}
+
+/// The trunk that an enemy holds on to, seen from it.
+fn trunk(node: u32, at: Vec3, state: &GameState) -> Vec2 {
+    (state.nodes.get(node as usize)).map_or(Vec2::NEG_Y, |node| {
+        (node.position - at).xz().normalize_or(Vec2::NEG_Y)
+    })
+}
+
+fn bearing(enemy: &Enemy, at: Vec3, state: &GameState, time: f32) -> Bearing {
+    let calm = Bearing {
+        act: Act::Go { speed: 0.0 },
+        lean: Vec2::ZERO,
+        facing: enemy.facing,
+        menace: 0.0,
+    };
+    if enemy.held_ticks > 0 {
+        return Bearing {
+            act: Act::Play(Clip::Struggle),
+            ..calm
+        };
+    }
+    let act = |act| Bearing { act, ..calm };
+    match enemy.stance {
+        Stance::Rush => act(gnawing(enemy, at, state)),
+        // It listens and looks for a way.
+        Stance::Lurk { .. } => act(Act::Look { speed: 0.0 }),
+        Stance::Flank { .. } | Stance::Retreat { .. } => calm,
+        Stance::Circle { left, .. } => Bearing {
+            // Low, and with the weight on the inner side.
+            lean: Vec2::new(-0.10, if left { 0.10 } else { -0.10 }),
+            ..calm
+        },
+        Stance::Climb { node } => {
+            let facing = trunk(node, at, state);
+            let up = at.y > enemy_foot(node, state) + 0.05;
+            Bearing {
+                // Hand over hand.
+                act: if up {
+                    Act::At(Clip::Walk, (time * 1.7).fract())
+                } else {
+                    Act::Go { speed: 0.0 }
+                },
+                lean: if up { Vec2::X * UPRIGHT } else { Vec2::ZERO },
+                facing,
+                menace: 0.0,
+            }
+        }
+        Stance::Perch { node, .. } => Bearing {
+            act: Act::Play(Clip::Search),
+            lean: Vec2::X * UPRIGHT,
+            facing: trunk(node, at, state),
+            menace: 0.0,
+        },
+        Stance::Windup { strike, ticks_left } => {
+            let done = 1.0 - ticks_left as f32 / strike.spec().windup_ticks as f32;
+            let done = done.clamp(0.0, 1.0);
+            let (act, back) = match strike {
+                Strike::Bite | Strike::Sweep => (Act::At(Clip::Swipe, 0.5 * done), 0.0),
+                // Crouches, and gathers itself.
+                Strike::Lunge | Strike::Charge => (Act::At(Clip::Charge, done), -0.12 * done),
+                Strike::Pounce => (Act::At(Clip::Charge, done), 0.10 * done),
+                Strike::Spit => (Act::At(Clip::Slam, 0.45 * done), 0.22 * done),
+                Strike::Slam => (Act::At(Clip::Slam, 0.5 * done), 0.0),
+            };
+            Bearing {
+                act,
+                lean: Vec2::X * back,
+                menace: 0.35 + 0.65 * done,
+                ..calm
+            }
+        }
+        Stance::Strike {
+            strike, ticks_left, ..
+        } => {
+            let done = 1.0 - ticks_left as f32 / strike.spec().ticks as f32;
+            let done = done.clamp(0.0, 1.0);
+            let (act, back) = match strike {
+                Strike::Bite | Strike::Sweep => (Act::At(Clip::Swipe, 0.5 + 0.4 * done), 0.0),
+                // Stretched out, claws first.
+                Strike::Lunge => (Act::At(Clip::Swipe, 0.40 + 0.35 * done), -0.28),
+                Strike::Pounce => {
+                    let velocity = enemy.velocity;
+                    let pitch = velocity.y.atan2(velocity.xz().length().max(0.1));
+                    let phase = if velocity.y > 0.0 { 0.38 } else { 0.52 };
+                    (Act::At(Clip::Swipe, phase), 0.65 * pitch)
+                }
+                Strike::Spit => (Act::At(Clip::Slam, 0.45 + 0.25 * done), -0.30),
+                Strike::Charge => (Act::Go { speed: 9.0 }, -0.20),
+                Strike::Slam => (Act::At(Clip::Slam, 0.5 + 0.35 * done), 0.0),
+            };
+            Bearing {
+                act,
+                lean: Vec2::X * back,
+                menace: 1.0,
+                ..calm
+            }
+        }
+        Stance::Recover { ticks_left } if ticks_left > 14 => act(Act::Play(Clip::Stagger)),
+        Stance::Recover { .. } => calm,
+        Stance::Sidestep { left, .. } => Bearing {
+            act: Act::At(Clip::Charge, 0.7),
+            lean: Vec2::new(0.08, if left { 0.34 } else { -0.34 }),
+            ..calm
+        },
+        // Behind its raised arms.
+        Stance::Guard { .. } => Bearing {
+            act: Act::At(Clip::Swipe, 0.30),
+            lean: Vec2::X * -0.16,
+            ..calm
+        },
+    }
+}
+
+/// Height of the foot of the tree that something climbs.
+fn enemy_foot(node: u32, state: &GameState) -> f32 {
+    (state.nodes.get(node as usize)).map_or(f32::MAX, |node| node.position.y)
+}
 
 impl Shapes {
     pub(super) fn enemy(&mut self, enemy: &Enemy, at: Vec3, state: &GameState, time: f32) {
-        // Where it wants to go, and from how far away it bites.
-        let (target, reach) = match enemy.target {
-            EnemyTarget::Player => (state.player.position.xz(), 2.4),
-            EnemyTarget::Ship => {
-                let keel = sim::keel(state.shipyard.position.xz(), at.xz());
-                (keel, config::SHIP_HULL + 2.0)
-            }
-            EnemyTarget::Building(id) => state
-                .buildings
-                .iter()
-                .find(|building| building.id == id)
-                .map_or((state.player.position.xz(), 2.4), |b| {
-                    (b.cell.centre(), 2.8)
-                }),
-        };
-        let facing = (target - at.xz()).try_normalize().unwrap_or(Vec2::NEG_Y);
-        let left = enemy.attack_cooldown_ticks as f32 * config::TICK_SECONDS;
-        let since = enemy.kind.attack_ticks() as f32 * config::TICK_SECONDS - left;
-        let act = if enemy.held_ticks > 0 {
-            Act::Play(Clip::Struggle)
-        } else if left > 0.0 && since < BITE {
-            Act::At(Clip::Swipe, 0.5 + 0.5 * since / BITE)
-        } else if left < WINDUP && target.distance(at.xz()) < reach {
-            Act::At(Clip::Swipe, 0.5 * (1.0 - left / WINDUP))
+        let Bearing {
+            act,
+            lean,
+            facing,
+            menace,
+        } = bearing(enemy, at, state, time);
+        // Against the bark instead of an arm's length away from it.
+        let at = if lean.x == UPRIGHT {
+            at + v(facing.x, 0.0, facing.y) * 0.22
         } else {
-            Act::Go { speed: 0.0 }
+            at
         };
         let (model, eyes, shade) = match enemy.kind {
             EnemyKind::Crawler => (Model::Crawler, v(1.0, 0.62, 0.08), v(0.0, 0.75, 0.42)),
@@ -52,11 +191,14 @@ impl Shapes {
         let look = Look {
             // No two are alike.
             scale: 0.94 + 0.12 * (enemy.id.0 as f32 * 0.618).fract(),
+            glow: DANGER * (0.10 * menace),
+            lean,
             ..Look::default()
         };
         let who = Who::Enemy(enemy.id);
         let head = self.figures.show(who, model, at, facing, act, look);
-        self.eyes(head, model, 0.42, eyes);
+        // They flare up before a blow.
+        self.eyes(head, model, 0.42 + 0.30 * menace, eyes);
         self.shades.push((at + Vec3::Y * shade.y).extend(shade.z));
         if enemy.venom_ticks > 0 {
             let pose = Pose::new(at, facing);
@@ -69,8 +211,22 @@ impl Shapes {
         }
     }
 
-    pub(super) fn animal(&mut self, animal: &Animal, at: Vec3, state: &GameState) {
+    /// Venom on its way, with drops behind it.
+    pub(super) fn spit(&mut self, spit: &Spit) {
+        let way = spit.velocity * 0.022;
+        for i in 0..5 {
+            let share = 1.0 - i as f32 / 5.0;
+            let place = spit.position - way * i as f32;
+            let size = Vec3::splat(0.03 + 0.09 * share * share);
+            let gob = Pose::new(place, Vec2::NEG_Y).block(Vec3::ZERO, size, VENOM);
+            self.marks
+                .push(gob.shaped(Shape::Ball).glowing(0.25 * share));
+        }
+    }
+
+    pub(super) fn animal(&mut self, animal: &Animal, at: Vec3, state: &GameState, time: f32) {
         let model = match animal.kind {
+            AnimalKind::Fish => return self.game_fish(animal, at, time),
             AnimalKind::Deer => Model::Deer,
             AnimalKind::Boar => Model::Boar,
             AnimalKind::Shark => Model::Shark,

@@ -3,7 +3,7 @@
 use std::mem::offset_of;
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use sim::{Building, GridCell, Node, Patch, Picked};
+use sim::{Building, Form, Node, Patch, Picked, Spot};
 use wgpu::util::DeviceExt;
 
 use super::{
@@ -187,12 +187,41 @@ pub struct Plants {
     casting: [[Vec<Sprout>; 2]; NODE_PLANTS],
 }
 
+/// Ground that a building stands on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Footprint {
+    spot: Spot,
+    half: Vec2,
+}
+
+impl Footprint {
+    /// `None` for what does not lie on the ground.
+    fn of(building: &Building) -> Option<Self> {
+        let lies = match building.kind.form() {
+            Form::Foundation => true,
+            Form::Thing | Form::Barrier | Form::Side | Form::Stairs | Form::Pillar => {
+                building.spot.base.is_none()
+            }
+            Form::Floor | Form::Gable | Form::Roof => false,
+        };
+        lies.then(|| Self {
+            spot: building.spot,
+            half: building.kind.half(),
+        })
+    }
+
+    fn distance(&self, at: Vec2) -> f32 {
+        let beyond = self.spot.local(at).abs() - self.half;
+        beyond.max(Vec2::ZERO).length()
+    }
+}
+
 /// The small plants of one island.
 pub struct MeadowBuffer {
     meadow: Meadow,
     sprouts: wgpu::Buffer,
     /// Where buildings stand and nothing grows.
-    covered: Vec<GridCell>,
+    covered: Vec<Footprint>,
     /// Where the player has picked them.
     picked: Vec<Picked>,
     ground: Covered,
@@ -224,40 +253,38 @@ impl MeadowBuffer {
 
     /// Removes the plants under new buildings and brings them back where one is gone.
     pub fn make_room(&mut self, queue: &wgpu::Queue, buildings: &[Building]) {
-        let cells = || buildings.iter().map(|building| building.cell);
-        if cells().eq(self.covered.iter().copied()) {
+        let footprints = || buildings.iter().filter_map(Footprint::of);
+        if footprints().eq(self.covered.iter().copied()) {
             return;
         }
-        for cell in &self.covered {
-            if !cells().any(|other| other == *cell) {
-                self.show(queue, *cell, true);
-            }
+        let before = std::mem::replace(&mut self.covered, footprints().collect());
+        let gone = before.iter().filter(|old| !self.covered.contains(old));
+        let new = self.covered.iter().filter(|new| !before.contains(new));
+        for footprint in gone.chain(new) {
+            self.refresh(queue, footprint);
         }
-        for cell in cells() {
-            if !self.covered.contains(&cell) {
-                self.show(queue, cell, false);
-            }
-        }
-        self.covered.clear();
-        self.covered.extend(cells());
     }
 
-    fn show(&self, queue: &wgpu::Queue, cell: GridCell, visible: bool) {
-        self.ground.set(queue, cell, !visible);
-        let centre = cell.centre();
+    /// Shows or hides everything around a place, depending on what stands there now.
+    fn refresh(&self, queue: &wgpu::Queue, changed: &Footprint) {
+        let (middle, reach) = (changed.spot.middle, changed.half.length() + MARGIN);
+        (self.ground).refresh(queue, middle, reach, |at| self.is_covered(at));
         for square in &self.meadow.cells {
-            let nearest = centre.clamp(square.min.xz(), square.max.xz());
-            if cell.distance(nearest) > MARGIN {
+            let nearest = middle.clamp(square.min.xz(), square.max.xz());
+            if middle.distance(nearest) > reach {
                 continue;
             }
             for i in square.ends[0]..square.ends[KINDS.len()] {
-                let sprout = &self.meadow.sprouts[i as usize];
-                if cell.distance(sprout.place.xz()) < MARGIN {
-                    let shown = visible && !self.is_picked(sprout.place.xz());
-                    self.resize(queue, i, shown);
+                let at = self.meadow.sprouts[i as usize].place.xz();
+                if middle.distance(at) < reach {
+                    self.resize(queue, i, !self.is_covered(at) && !self.is_picked(at));
                 }
             }
         }
+    }
+
+    fn is_covered(&self, at: Vec2) -> bool {
+        (self.covered.iter()).any(|footprint| footprint.distance(at) < MARGIN)
     }
 
     fn resize(&self, queue: &wgpu::Queue, index: u32, visible: bool) {
@@ -290,8 +317,7 @@ impl MeadowBuffer {
                 for i in square.ends[0]..square.ends[KINDS.len()] {
                     let at = self.meadow.sprouts[i as usize].place.xz();
                     if Patch::containing(at) == patch {
-                        let covered = self.covered.iter().any(|cell| cell.distance(at) < MARGIN);
-                        self.resize(queue, i, !covered && !self.is_picked(at));
+                        self.resize(queue, i, !self.is_covered(at) && !self.is_picked(at));
                     }
                 }
             }

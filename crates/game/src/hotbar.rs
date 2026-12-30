@@ -1,6 +1,6 @@
 //! The eight slots at the bottom of the screen, and what pressing their number does.
 
-use sim::{GameState, PlayerCommand, SupplyKind, ToolKind};
+use sim::{GameState, PlayerCommand, SupplyKind, ToolKind, config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -47,10 +47,7 @@ impl Slot {
 
     fn supply(self, state: &GameState) -> Option<SupplyKind> {
         match self {
-            Self::Food if state.player.inventory.supply(SupplyKind::Roast) > 0 => {
-                Some(SupplyKind::Roast)
-            }
-            Self::Food => Some(SupplyKind::Meal),
+            Self::Food => Some(food(state)),
             Self::Water => Some(SupplyKind::Water),
             Self::Medicine => Some(medicine(state)),
             Self::Flare => Some(SupplyKind::Flare),
@@ -104,6 +101,26 @@ impl Slot {
     }
 }
 
+/// The best meal that is carried, but no feast for a little hunger.
+fn food(state: &GameState) -> SupplyKind {
+    const ALL: [SupplyKind; 6] = [
+        SupplyKind::Stew,
+        SupplyKind::Roast,
+        SupplyKind::FishSoup,
+        SupplyKind::SmokedMeat,
+        SupplyKind::GrilledFish,
+        SupplyKind::Meal,
+    ];
+    let player = &state.player;
+    let carried = |kind: &SupplyKind| player.inventory.supply(*kind) > 0;
+    let missing = config::VITAL_MAX - player.vitals.hunger;
+    let fills = |kind: &SupplyKind| kind.remedy().map_or(0.0, |remedy| remedy.hunger);
+    (ALL.into_iter())
+        .find(|kind| carried(kind) && fills(kind) - 15.0 <= missing)
+        .or_else(|| ALL.into_iter().rev().find(carried))
+        .unwrap_or(SupplyKind::Meal)
+}
+
 /// What helps most of what is carried.
 fn medicine(state: &GameState) -> SupplyKind {
     const ALL: [SupplyKind; 3] = [SupplyKind::Bandage, SupplyKind::Antidote, SupplyKind::Tonic];
@@ -154,6 +171,18 @@ mod tests {
         state.player.inventory.tools.extend([glow]);
         let glow = Some(PlayerCommand::Light(ToolKind::PhosphorTorch));
         assert_eq!(Slot::Light.press(&state), glow);
+    }
+
+    #[test]
+    fn the_food_slot_offers_a_meal_as_large_as_the_hunger() {
+        let mut state = GameState::new(1, Vec3::ZERO, Vec3::X * 50.0, |_| Vec3::Z * 900.0);
+        assert_eq!(Slot::Food.supply(&state), Some(SupplyKind::Meal));
+        let supplies = &mut state.player.inventory.supplies;
+        supplies.extend([(SupplyKind::Stew, 1), (SupplyKind::GrilledFish, 1)]);
+        state.player.vitals.hunger = 5.0;
+        assert_eq!(Slot::Food.supply(&state), Some(SupplyKind::Stew));
+        state.player.vitals.hunger = config::VITAL_MAX - 5.0;
+        assert_eq!(Slot::Food.supply(&state), Some(SupplyKind::GrilledFish));
     }
 
     #[test]

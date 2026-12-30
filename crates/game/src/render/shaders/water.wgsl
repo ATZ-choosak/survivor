@@ -112,7 +112,8 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     if is_underwater() {
         // From below, the whole sky is seen through a round window overhead. Around it the
         // surface is a mirror.
-        let water = waves(at, dx, dy);
+        var water = waves(at, dx, dy);
+        water.slope += rings(at, distance * length(ray)).slope;
         let normal = normalize(vec3<f32>(water.slope.x * 1.6, -1.0, water.slope.y * 1.6));
         let out = refract(-view, normal, 1.33);
         var color = underwater_color(reflect(-view, normal)) * 1.25;
@@ -128,15 +129,17 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let ground = seabed(at);
     let depth = max(globals.grid.z - ground.height, 0.0);
     let water = waves(at, dx, dy);
+    let spread = rings(at, distance * length(ray));
     // Waves flatten out at the very edge of the water.
-    let slope = water.slope * smoothstep(0.0, 1.0, depth);
+    let slope = water.slope * smoothstep(0.0, 1.0, depth) + spread.slope * smoothstep(0.0, 0.2, depth);
     let normal = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 
     // Seen from low angles, only the sides of waves that face the camera are visible. That keeps
     // the distant sea darker than the sky.
     let facing = max(dot(normal, view), 0.0);
     let roughness = 0.0012 + water.roughness;
-    let fresnel = 0.02 + 0.98 * pow(1.0 - min(sqrt(facing * facing + 2.5 * roughness), 1.0), 5.0);
+    let bent = lens(spread.slope, view);
+    let fresnel = bent.x + 0.02 + (0.98 - bent.x) * pow(1.0 - min(sqrt(facing * facing + 2.5 * roughness), 1.0), 5.0);
 
     var mirrored = reflect(-view, normal);
     mirrored.y = abs(mirrored.y) + 4.0 * roughness;
@@ -154,11 +157,13 @@ fn fs_main(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
 
     // Light refracts down, so even a grazing view passes through little more than the depth.
     let cos_below = sqrt(1.0 - (1.0 - view.y * view.y) * 0.565);
-    let opacity = 1.0 - exp(-ABSORPTION * depth / cos_below);
+    let opacity = max(1.0 - exp(-ABSORPTION * depth / cos_below), bent.y);
     let body = mix(DEEP, SHALLOW, exp(-0.13 * depth)) * daylight;
 
     let area = abs(dx.x * dy.y - dx.y * dy.x);
-    let white = foam(at, depth / clamp(ground.slope, 0.02, 1.0), sqrt(area));
+    let shore = foam(at, depth / clamp(ground.slope, 0.02, 1.0), sqrt(area));
+    let churned = spread.foam * smoothstep(0.30, 0.62, value_noise(at * 9.0 + globals.camera.w));
+    let white = max(shore, 0.8 * churned);
 
     // Premultiplied: the seabed drawn before shows through where the water is shallow.
     let edge = smoothstep(0.0, 0.06, depth);

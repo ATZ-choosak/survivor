@@ -58,6 +58,13 @@ pub enum SupplyKind {
     Flare,
     /// Meat from the fire: fills better than anything else.
     Roast,
+    GrilledFish,
+    /// Keeps, and two pieces make three.
+    SmokedMeat,
+    /// Food and drink in one.
+    FishSoup,
+    /// The best that a fire can do.
+    Stew,
     /// A stake with a flag, planted to find the way back. See [`super::Marker`].
     Marker,
 }
@@ -102,7 +109,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 39] = {
+    pub const ALL: [Self; 43] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -112,6 +119,10 @@ impl Recipe {
             Tool(ToolKind::PhosphorTorch, ToolTier::Wood),
             Supply(SupplyKind::Meal),
             Supply(SupplyKind::Roast),
+            Supply(SupplyKind::GrilledFish),
+            Supply(SupplyKind::SmokedMeat),
+            Supply(SupplyKind::FishSoup),
+            Supply(SupplyKind::Stew),
             Supply(SupplyKind::Bandage),
             Supply(SupplyKind::Water),
             Supply(SupplyKind::Antidote),

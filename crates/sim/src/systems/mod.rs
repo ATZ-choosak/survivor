@@ -18,12 +18,14 @@ mod movement;
 mod player;
 mod puzzles;
 mod stalker;
+mod structures;
 mod survival;
+mod tactics;
 mod wave;
 mod weather;
 mod wildlife;
 
-use glam::Vec3Swizzles;
+use glam::{Vec2, Vec3Swizzles};
 use rand_chacha::{ChaCha8Rng, rand_core::Rng};
 
 use crate::{
@@ -48,6 +50,11 @@ pub trait Ground {
     /// Height of the surface of a river here, if there is one. The sea is not part of this.
     fn river_at(&self, _x: f32, _z: f32) -> Option<f32> {
         None
+    }
+
+    /// Speed and `(x, z)` direction of the water of a river here, in metres per second.
+    fn flow_at(&self, _x: f32, _z: f32) -> Vec2 {
+        Vec2::ZERO
     }
 }
 
@@ -85,9 +92,21 @@ impl GameState {
         let recovery = self.recovery();
         // The water in the lairs is no place to swim.
         let at = self.player.position;
-        let water = (self.below().is_none()).then(|| self.water_at(at, ground));
+        let water = (self.below().is_none()).then(|| player::Water {
+            surface: self.water_at(at, ground),
+            flow: ground.flow_at(at.x, at.z),
+        });
+        let before = self.player.depth;
+        let fall = -self.player.velocity.y;
         player::step(&mut self.player, input, recovery, &around, water);
         self.player.depth = self.depth_at(self.player.position, ground);
+        // Not when the tide comes to somebody who stands there.
+        let moves = fall > 0.5 || self.player.velocity.xz().length() > 1.0;
+        if moves && before < config::SPLASH_DEPTH && self.player.depth >= config::SPLASH_DEPTH {
+            events.push(GameEvent::Splashed {
+                speed: fall.max(0.0),
+            });
+        }
         survival::footsteps(self, input);
         survival::step(self, input, ground, events);
         cave_env::burn_flares(self, ground);
@@ -105,11 +124,14 @@ impl GameState {
         }
         puzzles::step(self, ground, events);
         enemies::step(self, ground, events);
+        tactics::fly(self, ground, events);
         boss::step(self, ground, events);
         building_defense::step(self, events);
         wildlife::step(self, ground, events);
         combat::suffer(self, events);
-        combat::remove_destroyed(self, events);
+        if combat::remove_destroyed(self, events) {
+            structures::settle(self, ground, events);
+        }
         wildlife::remove_dead(self, events);
         departure::step(self, events);
     }
@@ -131,11 +153,14 @@ impl GameState {
             PlayerCommand::Gather(patch, kind) => harvest::gather(self, patch, kind, events),
             PlayerCommand::Use(kind) => survival::use_supply(self, kind, events),
             PlayerCommand::Tend(id) => building_defense::tend(self, id, events),
-            PlayerCommand::Build {
-                kind,
-                cell,
-                rotation,
-            } => building_defense::build(self, kind, cell, rotation, ground, events),
+            PlayerCommand::Build { kind, spot } => {
+                structures::build(self, kind, spot, ground, events)
+            }
+            PlayerCommand::Plan { kind, spot } => {
+                structures::plan(self, kind, spot, ground, events)
+            }
+            PlayerCommand::Supply(id) => structures::supply(self, id, ground, events),
+            PlayerCommand::Dismantle(id) => structures::dismantle(self, id, ground, events),
             PlayerCommand::Repair(id) => building_defense::repair(self, id, events),
         }
     }

@@ -3,85 +3,127 @@
 //! The rules themselves live in `sim`. These copies only choose what to show; a test compares
 //! them with what the simulation really does.
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 use sim::{
-    Building, BuildingKind, Condition, EntityId, GameState, GridCell, Handle, HerbKind, Loot,
-    Marker, Operation, Patch, RunState, ShipWork, Station, ToolKind,
-    config::{self, BUILD_RANGE, BUILDING_CELL, Cost},
+    Blueprint, Building, BuildingKind, Condition, EntityId, Form, GameState, Handle, HerbKind,
+    Loot, Marker, Operation, Patch, RunState, ShipWork, Spot, Station, ToolKind,
+    config::{self, BUILD_RANGE, Cost},
 };
 use worldgen::Heightmap;
 
-use crate::{camera::Camera, meadow};
+use crate::{camera::Camera, collision::Terrain, meadow, shapes::buildings::foot};
 
-/// The cell under the crosshair, or the furthest one in reach along the view.
-pub fn cell(camera: &Camera, map: &Heightmap) -> GridCell {
+/// Where something that is held up would stand: the ground or the floor under the crosshair, or
+/// the furthest place in reach along the view.
+pub fn place(camera: &Camera, map: &Heightmap, state: &GameState) -> Vec3 {
     const STEP: f32 = 0.1;
-    // The middle of the cell has to be in range, and it is up to half a diagonal further.
-    const REACH: f32 = BUILD_RANGE - 0.71 * BUILDING_CELL;
-    let direction = camera.forward();
-    let mut at = camera.position;
-    let start = at.xz();
-    // Looking up or down never leads further away, so this bounds the walk as well.
-    for _ in 0..200 {
-        let next = at + direction * STEP;
-        if next.xz().distance(start) > REACH {
+    const REACH: f32 = BUILD_RANGE - 0.3;
+    let ahead = camera.forward();
+    let start = camera.position;
+    // How far along the view it leaves the reach.
+    let end = REACH / ahead.xz().length().max(1e-3);
+    // Floors first, because they lie above the ground.
+    let floor = (state.pieces(&Terrain(map)))
+        .filter(|piece| matches!(piece.kind.form(), Form::Foundation | Form::Floor))
+        .filter_map(|piece| {
+            let along = (piece.top() - start.y) / ahead.y;
+            let at = start + ahead * along;
+            ((0.0..=end).contains(&along) && piece.distance(at.xz()) == 0.0).then_some(at)
+        })
+        .min_by(|a, b| a.distance(start).total_cmp(&b.distance(start)));
+    if let Some(at) = floor {
+        return at;
+    }
+    let mut at = start;
+    for i in 1..=200 {
+        let along = i as f32 * STEP;
+        if along > end {
             break;
         }
-        at = next;
+        at = start + ahead * along;
         if at.y <= map.height_at(at.x, at.z) {
             break;
         }
     }
-    if direction.y > 0.0 {
-        let ahead = Vec2::new(camera.yaw.sin(), -camera.yaw.cos()) * REACH;
-        at = Vec3::new(start.x + ahead.x, at.y, start.y + ahead.y);
-    }
-    GridCell::containing(at.x, at.z)
+    // Looking too far or up, it drops onto whatever is below.
+    let ground = map.height_at(at.x, at.z);
+    let below = (state.pieces(&Terrain(map)))
+        .filter(|piece| matches!(piece.kind.form(), Form::Foundation | Form::Floor))
+        .filter(|piece| piece.top() < start.y && piece.distance(at.xz()) == 0.0)
+        .map(|piece| piece.top())
+        .fold(ground, f32::max);
+    at.with_y(below)
 }
 
-/// Height of a building as far as aiming at it is concerned.
-fn height(kind: BuildingKind) -> f32 {
-    match kind {
-        BuildingKind::Fence | BuildingKind::ThornFence => 1.6,
-        BuildingKind::SpikeTrap | BuildingKind::SteelTrap | BuildingKind::PitchMoat => 0.4,
-        BuildingKind::Torch | BuildingKind::Spotlight | BuildingKind::Bait => 1.8,
-        BuildingKind::Campfire | BuildingKind::Tripwire | BuildingKind::NoiseAlarm => 0.8,
-        BuildingKind::Bench | BuildingKind::CartographyTable | BuildingKind::Hammock => 1.1,
-        BuildingKind::Forge | BuildingKind::Tent | BuildingKind::Generator => 1.8,
+/// Something that was built, or that is marked out to be built.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Aimed<'a> {
+    Building(&'a Building),
+    Blueprint(&'a Blueprint),
+}
+
+impl Aimed<'_> {
+    pub fn id(&self) -> EntityId {
+        match self {
+            Self::Building(building) => building.id,
+            Self::Blueprint(blueprint) => blueprint.id,
+        }
+    }
+
+    fn distance(&self, xz: Vec2) -> f32 {
+        match self {
+            Self::Building(building) => building.distance(xz),
+            Self::Blueprint(blueprint) => blueprint.distance(xz),
+        }
+    }
+
+    /// Whether the player is close enough to add to it or to take it away.
+    pub fn is_in_reach(&self, state: &GameState) -> bool {
+        self.distance(state.player.position.xz()) <= config::SUPPLY_RANGE
     }
 }
 
-/// The nearest building under the crosshair that is close enough to be worth naming.
-pub fn building<'a>(
-    camera: &Camera,
-    buildings: &'a [Building],
-    map: &Heightmap,
-) -> Option<&'a Building> {
-    const REACH: f32 = BUILD_RANGE + BUILDING_CELL;
-    let direction = camera.forward();
-    buildings
-        .iter()
-        .filter_map(|building| {
-            let centre = building.cell.centre();
-            let ground = map.height_at(centre.x, centre.y);
-            let half = BUILDING_CELL / 2.0;
-            let min = Vec3::new(centre.x - half, ground - 0.5, centre.y - half);
-            let max = min + Vec3::new(BUILDING_CELL, 0.5 + height(building.kind), BUILDING_CELL);
-            let distance = ray_box(camera.position, direction, min, max)?;
-            (distance <= REACH).then_some((building, distance))
-        })
+/// The nearest building or blueprint under the crosshair that is close enough to be worth
+/// naming.
+pub fn aimed<'a>(camera: &Camera, state: &'a GameState, map: &Heightmap) -> Option<Aimed<'a>> {
+    const REACH: f32 = BUILD_RANGE + 2.0;
+    /// So that a plan can be reached that touches something finished.
+    const AHEAD: f32 = 0.25;
+    if state.below().is_some() {
+        return None;
+    }
+    let ray = |kind, spot: &Spot| ray_to(camera, kind, spot, map).filter(|far| *far <= REACH);
+    let built =
+        (state.buildings.iter()).filter_map(|b| Some((Aimed::Building(b), ray(b.kind, &b.spot)?)));
+    let planned = (state.blueprints.iter())
+        .filter_map(|b| Some((Aimed::Blueprint(b), ray(b.kind, &b.spot)? - AHEAD)));
+    built
+        .chain(planned)
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(building, _)| building)
+        .map(|(aimed, _)| aimed)
 }
 
-/// Distance along a ray to a box, 0 from inside it.
+/// Distance along the view to the box around whatever stands at `spot`.
+fn ray_to(camera: &Camera, kind: BuildingKind, spot: &Spot, map: &Heightmap) -> Option<f32> {
+    let foot = foot(spot, map);
+    let back = Quat::from_rotation_y(-spot.yaw);
+    let eye = back * (camera.position - foot);
+    let half = kind.half();
+    // What rests on the ground may stand a little lower on one side.
+    let below = if spot.base.is_some() { 0.0 } else { 0.5 };
+    let min = Vec3::new(-half.x, -below, -half.y);
+    let max = Vec3::new(half.x, kind.tall(), half.y);
+    ray_box(eye, back * camera.forward(), min, max)
+}
+
+/// Distance along a ray to a box. From inside it, that to where the ray leaves it.
 fn ray_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
     // Division by zero gives infinities, which compare the right way.
     let a = (min - origin) / direction;
     let b = (max - origin) / direction;
-    let enter = a.min(b).max_element().max(0.0);
+    let enter = a.min(b).max_element();
     let leave = a.max(b).min_element();
-    (enter <= leave).then_some(enter)
+    (enter <= leave && leave >= 0.0).then_some(if enter > 0.0 { enter } else { leave })
 }
 
 /// The nearest marker close enough to be pulled out.
@@ -100,6 +142,8 @@ pub enum Action {
     /// A blow with the hammer.
     Repair(EntityId, BuildingKind),
     Tend(EntityId, BuildingKind, Operation, Cost),
+    /// Brings a piece of material to a blueprint.
+    Supply(EntityId, BuildingKind),
     Open(Station),
     Gather(Patch, HerbKind),
 }
@@ -122,16 +166,24 @@ pub fn action(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<Act
         return Some(Action::Interact(found));
     }
     let at = state.player.position.xz();
-    let aimed = building(camera, &state.buildings, map)
-        .filter(|building| building.cell.centre().distance(at) <= BUILD_RANGE);
-    if let Some(building) = aimed {
+    let aimed = aimed(camera, state, map);
+    if let Some(aimed @ Aimed::Blueprint(blueprint)) = aimed
+        && aimed.is_in_reach(state)
+    {
+        return Some(Action::Supply(blueprint.id, blueprint.kind));
+    }
+    if let Some(Aimed::Building(building)) = aimed
+        && building.distance(at) <= BUILD_RANGE
+    {
         let Building { id, kind, .. } = *building;
         let operation =
             (building.operation()).map(|(operation, cost)| Action::Tend(id, kind, operation, cost));
         // What does not work is seen to before what is only damaged. H always repairs.
         let urgent = match building.condition {
             Condition::Spent => true,
-            Condition::Ready | Condition::Active { .. } => kind == BuildingKind::PitchMoat,
+            Condition::Ready | Condition::Active { .. } | Condition::Open => {
+                matches!(kind, BuildingKind::PitchMoat | BuildingKind::Door)
+            }
         };
         if urgent && operation.is_some() {
             return operation;
@@ -173,10 +225,7 @@ fn herb(camera: &Camera, state: &GameState, map: &Heightmap) -> Option<(Patch, H
         };
         let offset = place + Vec3::Y * 0.25 - camera.position;
         let aside = (offset - ahead * offset.dot(ahead).max(0.0)).length();
-        let covered = || {
-            let mut cells = state.buildings.iter().map(|building| building.cell);
-            cells.any(|cell| cell.distance(place.xz()) < meadow::MARGIN)
-        };
+        let covered = || (state.buildings.iter()).any(|b| b.distance(place.xz()) < meadow::MARGIN);
         let far = place.xz().distance(feet) > config::GATHER_REACH;
         if aside < nearest && !far && !state.is_picked(patch) && !covered() {
             nearest = aside;
@@ -214,8 +263,8 @@ pub fn interaction(state: &GameState) -> Option<Interaction> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{collision::Terrain, world::Generated};
-    use sim::{Condition, GameEvent, PlayerInput, ResourceKind, ShipPart};
+    use crate::world::Generated;
+    use sim::{GameEvent, GridCell, PlayerInput, ResourceKind, ShipPart};
     use std::sync::LazyLock;
 
     static WORLD: LazyLock<crate::world::World> =
@@ -227,15 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn the_aimed_cell_is_ahead_and_in_reach() {
+    fn the_aimed_place_is_ahead_and_in_reach() {
         let map = &WORLD.map;
+        let state = state();
         let feet = WORLD.sites.spawn;
         for i in 0..64 {
             let yaw = i as f32 * 0.7;
             for pitch in [-1.5, -0.8, -0.3, 0.0, 0.6, 1.5] {
                 let camera = Camera::new(feet + Vec3::Y * 1.65, yaw, pitch);
-                let centre = cell(&camera, map).centre();
-                let offset = centre - feet.xz();
+                let at = place(&camera, map, &state);
+                assert_eq!(at.y, map.height_at(at.x, at.z));
+                let offset = at.xz() - feet.xz();
                 assert!(offset.length() <= BUILD_RANGE, "{offset}");
                 if pitch > -0.3 {
                     let ahead = Vec2::new(yaw.sin(), -yaw.cos());
@@ -250,27 +301,54 @@ mod tests {
         let map = &WORLD.map;
         let feet = WORLD.sites.spawn;
         let near = GridCell::containing(feet.x + 3.0, feet.z);
-        let buildings: Vec<_> = [near.x + 1, near.x, near.x - 6]
-            .into_iter()
-            .enumerate()
-            .map(|(i, x)| Building {
-                id: sim::EntityId(i as u32),
+        let mut state = state();
+        for (i, x) in [near.x + 1, near.x, near.x - 6].into_iter().enumerate() {
+            state.buildings.push(Building {
+                id: EntityId(i as u32),
                 kind: BuildingKind::Fence,
-                cell: GridCell { x, z: near.z },
-                rotation: 0,
+                spot: Spot::of_cell(GridCell { x, z: near.z }, 0),
                 hp: 50.0,
                 condition: Condition::Ready,
-            })
-            .collect();
+            });
+        }
         let eye = feet + Vec3::Y * 1.65;
         let centre = near.centre();
         let target = Vec3::new(centre.x, map.height_at(centre.x, centre.y) + 0.5, centre.y);
         let level = Camera::facing(eye, target);
         let pitch = (target - eye).normalize().y.asin();
         let camera = Camera::new(eye, level.yaw, pitch);
-        assert_eq!(building(&camera, &buildings, map).unwrap().cell, near);
+        assert_eq!(aimed(&camera, &state, map).unwrap().id(), EntityId(1));
         let away = Camera::new(eye, level.yaw + 1.6, 0.0);
-        assert!(building(&away, &buildings, map).is_none());
+        assert!(aimed(&away, &state, map).is_none());
+
+        // The plan of something on the same place comes first, and takes material.
+        state.blueprints.push(Blueprint {
+            id: EntityId(7),
+            kind: BuildingKind::Fence,
+            spot: Spot::of_cell(near, 0),
+            delivered: vec![0; 2],
+        });
+        state.pickups.clear();
+        assert_eq!(aimed(&camera, &state, map).unwrap().id(), EntityId(7));
+        let supply = Action::Supply(EntityId(7), BuildingKind::Fence);
+        assert_eq!(action(&camera, &state, map), Some(supply));
+    }
+
+    #[test]
+    fn a_turned_box_is_hit_where_it_stands() {
+        let map = &WORLD.map;
+        let feet = WORLD.sites.spawn;
+        let spot = Spot::on_ground(feet.xz() + Vec2::new(3.0, 0.0), 0.0);
+        let spot = Spot {
+            base: Some(feet.y),
+            ..spot
+        };
+        let east = std::f32::consts::FRAC_PI_2;
+        let camera = Camera::new(feet + Vec3::Y * 1.65, east, 0.0);
+        let far = |yaw| ray_to(&camera, BuildingKind::Wall, &Spot { yaw, ..spot }, map).unwrap();
+        // Along its length, and then its face.
+        assert!((far(0.0) - (3.0 - config::MODULE / 2.0)).abs() < 1e-3);
+        assert!((far(east) - 2.9).abs() < 1e-3);
     }
 
     #[test]
@@ -375,8 +453,7 @@ mod tests {
         state.buildings.push(Building {
             id,
             kind,
-            cell,
-            rotation: 0,
+            spot: Spot::of_cell(cell, 0),
             hp: 10.0,
             condition: Condition::Spent,
         });

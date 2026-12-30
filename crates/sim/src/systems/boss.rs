@@ -210,10 +210,10 @@ fn perform(
                 combat::hurt_player(&mut state.player, damage, events);
             }
             for building in &mut state.buildings {
-                let centre = building.cell.centre();
+                let centre = building.centre();
                 let offset = centre - boss.position.xz();
                 let rise = ground.height_at(centre.x, centre.y) - boss.position.y;
-                if building.cell.distance(boss.position.xz()) <= spec.reach
+                if building.distance(boss.position.xz()) <= spec.reach
                     && offset.dot(boss.facing) > 0.0
                     && rise.abs() <= config::MELEE_HEIGHT
                 {

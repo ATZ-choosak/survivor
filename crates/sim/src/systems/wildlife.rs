@@ -21,9 +21,14 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
     if state.below().is_some() {
         return;
     }
-    state
-        .animals
-        .retain(|animal| animal.position.distance(player) < config::ANIMAL_GONE);
+    state.animals.retain(|animal| {
+        let gone = if animal.kind == AnimalKind::Fish {
+            config::FISH_GONE
+        } else {
+            config::ANIMAL_GONE
+        };
+        animal.position.distance(player) < gone
+    });
     // Chance of their own, so that they change nothing about the nights of a run.
     let mut rng = ChaCha8Rng::seed_from_u64((u64::from(state.world_seed) << 40) ^ state.tick);
     let mut roll = || random(&mut rng);
@@ -42,7 +47,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         }
     }
     if state.tick.is_multiple_of(seconds(1).into())
-        && count(state, AnimalKind::swims) < config::SEA_ANIMALS
+        && count(state, |k| k.swims() && k != AnimalKind::Fish) < config::SEA_ANIMALS
         && let Some(position) = find_water(state, &mut roll, ground)
     {
         let sharks = count(state, |kind| kind == AnimalKind::Shark);
@@ -53,10 +58,18 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         };
         settle(state, kind, position, 1);
     }
+    if state.tick.is_multiple_of(u64::from(seconds(1) / 4))
+        && count(state, |kind| kind == AnimalKind::Fish) < config::FISH
+        && let Some(position) = find_shoal(state, &mut roll, ground)
+    {
+        settle(state, AnimalKind::Fish, position, 1);
+    }
     for index in 0..state.animals.len() {
         let mut animal = state.animals[index].clone();
         if animal.hp > 0.0 {
-            if animal.kind.swims() {
+            if animal.kind == AnimalKind::Fish {
+                dart(state, &mut animal, &mut roll, ground);
+            } else if animal.kind.swims() {
                 swim(state, &mut animal, &mut roll, ground, events);
             } else {
                 live(state, &mut animal, &mut roll, ground, events);
@@ -114,7 +127,7 @@ fn who_lives_here(
             AnimalKind::Bear | AnimalKind::Wolf | AnimalKind::Alligator => 0.0,
             AnimalKind::Fox => 2.0,
             AnimalKind::Rabbit => 3.5,
-            AnimalKind::Shark | AnimalKind::Turtle => 0.0,
+            AnimalKind::Shark | AnimalKind::Turtle | AnimalKind::Fish => 0.0,
         }
     };
     let mut left = roll() * AnimalKind::ALL.map(share).iter().sum::<f32>();
@@ -276,6 +289,99 @@ fn swim(
     animal.position = Vec3::new(to.x, y, to.y);
 }
 
+/// The height of the surface and of the ground, where there is enough water for a fish.
+fn shoal_at(state: &GameState, at: Vec2, ground: &impl Ground) -> Option<(f32, f32)> {
+    let floor = ground.height_at(at.x, at.y);
+    let surface = state.water_at(Vec3::new(at.x, floor, at.y), ground);
+    let depth = surface - floor;
+    // Beyond that nobody would see them.
+    (config::FISH_DEPTH..9.0)
+        .contains(&depth)
+        .then_some((surface, floor))
+}
+
+/// Somewhere in a river or in shallow water around the player.
+fn find_shoal(
+    state: &GameState,
+    roll: &mut impl FnMut() -> f32,
+    ground: &impl Ground,
+) -> Option<Vec3> {
+    (0..4).find_map(|_| {
+        let way = Vec2::from_angle(roll() * TAU);
+        let range = config::FISH_FAR - config::FISH_NEAR;
+        let at = state.player.position.xz() + way * (config::FISH_NEAR + roll() * range);
+        let (surface, floor) = shoal_at(state, at, ground)?;
+        let y = floor + (surface - floor) * (0.3 + 0.35 * roll());
+        Some(Vec3::new(at.x, y.max(surface - 1.6), at.y))
+    })
+}
+
+/// The life of a fish: it stands in the water, goes somewhere else, and is gone in a moment if
+/// somebody comes too close too fast.
+fn dart(
+    state: &GameState,
+    animal: &mut Animal,
+    roll: &mut impl FnMut() -> f32,
+    ground: &impl Ground,
+) {
+    let player = &state.player;
+    let offset = (player.position - animal.position).xz();
+    let distance = offset.length();
+    let moves = player.velocity.xz().length() > config::WALK_SPEED * 0.6;
+    let notices = if moves || player.swimming {
+        animal.kind.shyness()
+    } else {
+        config::FISH_CALM
+    };
+    if player.depth > 0.0 && distance < notices && !matches!(animal.mood, Mood::Flee { .. }) {
+        animal.mood = Mood::Flee {
+            ticks_left: seconds(2),
+        };
+    }
+    let (goal, pace) = match &mut animal.mood {
+        Mood::Roam { to, ticks_left } if *ticks_left > 1 => {
+            *ticks_left -= 1;
+            let left = *to - animal.position.xz();
+            if left.length() < 0.4 {
+                *ticks_left = 1;
+            }
+            (left, 0.16)
+        }
+        Mood::Flee { ticks_left } if *ticks_left > 1 => {
+            *ticks_left -= 1;
+            (-offset, 0.3 + 0.7 * *ticks_left as f32 / seconds(2) as f32)
+        }
+        Mood::Graze { ticks_left } if *ticks_left > 1 => {
+            *ticks_left -= 1;
+            return;
+        }
+        Mood::Roam { .. } => {
+            animal.mood = Mood::Graze {
+                ticks_left: seconds(1) + (roll() * 200.0) as u32,
+            };
+            return;
+        }
+        Mood::Graze { .. } | Mood::Flee { .. } | Mood::Threaten { .. } | Mood::Charge { .. } => {
+            let way = Vec2::from_angle(roll() * TAU) * (2.0 + 4.0 * roll());
+            animal.mood = Mood::Roam {
+                to: animal.position.xz() + way,
+                ticks_left: seconds(8),
+            };
+            return;
+        }
+    };
+    turn(animal, goal);
+    let to =
+        animal.position.xz() + animal.facing * (animal.kind.spec().speed * pace * TICK_SECONDS);
+    let Some((surface, floor)) = shoal_at(state, to, ground) else {
+        // Along the bank.
+        animal.facing = animal.facing.rotate(Vec2::from_angle(0.35));
+        return;
+    };
+    let y = animal.position.y.min(surface - 0.18).max(floor + 0.14);
+    animal.position = Vec3::new(to.x, y, to.y);
+}
+
 /// Somewhere out of sight in the forest, on a meadow or in a river, away from the ship.
 fn find_place(
     state: &GameState,
@@ -290,7 +396,7 @@ fn find_place(
     let lives = (config::TIDE_AMPLITUDE + 1.5..config::TREE_LINE).contains(&place.y)
         && slope(ground, place).length() < 0.6
         && at.distance(state.shipyard.position.xz()) > config::ANIMAL_SHY
-        && (state.buildings.iter()).all(|b| b.cell.distance(at) > 15.0);
+        && (state.buildings.iter()).all(|b| b.distance(at) > 15.0);
     lives.then_some(place)
 }
 
@@ -334,7 +440,8 @@ fn live(
         | AnimalKind::Goat
         | AnimalKind::Bear
         | AnimalKind::Fox
-        | AnimalKind::Rabbit => config::BOAR_CHASE,
+        | AnimalKind::Rabbit
+        | AnimalKind::Fish => config::BOAR_CHASE,
     };
     let spec = animal.kind.spec();
     let (goal, pace) = match &mut animal.mood {
@@ -476,6 +583,15 @@ pub fn remove_dead(state: &mut GameState, events: &mut Vec<GameEvent>) {
             id, kind, position, ..
         } = state.animals.remove(index);
         events.push(GameEvent::AnimalKilled { id, kind });
+        if kind == AnimalKind::Fish {
+            // It is on the spear, or in the hands. Nobody dives for it.
+            for &(kind, amount) in kind.remains() {
+                state.player.inventory.add(kind, amount);
+                let loot = Loot::Resource { kind, amount };
+                events.push(GameEvent::LootPickedUp(loot));
+            }
+            continue;
+        }
         for (nth, &(kind, amount)) in kind.remains().iter().enumerate() {
             let beside = position + Vec3::new(0.6 * nth as f32, 0.0, 0.25 * nth as f32);
             state.spawn_pickup(Loot::Resource { kind, amount }, beside);

@@ -9,8 +9,9 @@ use crate::{
 const VERTEX: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Snorm8x4, 2 => Float16x4, 3 => Float32x2, 4 => Unorm8x4
 ];
-const INSTANCE: [wgpu::VertexAttribute; 4] =
-    wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x3];
+const INSTANCE: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 9 => Float32x4, 8 => Float32x3
+];
 
 pub const SHADER: &str = concat!(
     include_str!("shaders/weathering.wgsl"),
@@ -68,6 +69,8 @@ impl Props {
         });
         let build =
             |label, layer| pipelines.build(device, label, SHADER, &buffers, primitive, layer);
+        // Now rather than in the first frame that asks for it.
+        Prop::Wall.bounds();
         Self {
             solid: build("props", Layer::Solid),
             clear: build("clear props", Layer::Overlay),
@@ -169,7 +172,7 @@ mod tests {
 
     #[test]
     fn vertices_and_instances_match_the_attributes() {
-        assert_eq!((size_of::<Vertex>(), size_of::<Placed>()), (40, 64));
+        assert_eq!((size_of::<Vertex>(), size_of::<Placed>()), (40, 80));
         let offsets = VERTEX.map(|attribute| attribute.offset as usize);
         let fields = [
             offset_of!(Vertex, position),
@@ -185,6 +188,7 @@ mod tests {
             offset_of!(Placed, at),
             offset_of!(Placed, turn),
             offset_of!(Placed, color),
+            offset_of!(Placed, cut),
             offset_of!(Placed, wear),
         ];
         assert_eq!(offsets, fields);
@@ -194,7 +198,7 @@ mod tests {
         );
         assert_eq!(
             (offset_of!(Placed, seed), offset_of!(Placed, wind)),
-            (52, 56)
+            (68, 72)
         );
     }
 }

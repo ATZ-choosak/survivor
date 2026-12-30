@@ -654,6 +654,13 @@ impl<G: Ground> Ground for Depths<'_, G> {
             None => self.outside.river_at(x, z),
         }
     }
+
+    fn flow_at(&self, x: f32, z: f32) -> Vec2 {
+        match lair_index(x) {
+            Some(_) => Vec2::ZERO,
+            None => self.outside.flow_at(x, z),
+        }
+    }
 }
 
 /// Something in reach that the use key works on, besides pickups and the ship.
@@ -945,9 +952,22 @@ impl GameState {
                 | BuildingKind::Bait
                 | BuildingKind::Tent
                 | BuildingKind::Hammock
-                | BuildingKind::Generator => return false,
+                | BuildingKind::Generator
+                | BuildingKind::Foundation
+                | BuildingKind::Floor
+                | BuildingKind::Wall
+                | BuildingKind::WindowWall
+                | BuildingKind::StoneWall
+                | BuildingKind::HalfWall
+                | BuildingKind::Doorway
+                | BuildingKind::Door
+                | BuildingKind::Stairs
+                | BuildingKind::Roof
+                | BuildingKind::Gable
+                | BuildingKind::Pillar
+                | BuildingKind::Bed => return false,
             };
-            near(building.cell.centre(), range)
+            near(building.centre(), range)
         })
     }
 

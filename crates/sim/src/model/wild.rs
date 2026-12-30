@@ -136,6 +136,8 @@ pub enum AnimalKind {
     Alligator,
     Fox,
     Rabbit,
+    /// In rivers and along the shore, for whoever has patience.
+    Fish,
 }
 
 /// How an animal treats people.
@@ -150,7 +152,7 @@ pub enum Manner {
 }
 
 impl AnimalKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Deer,
         Self::Boar,
         Self::Shark,
@@ -161,17 +163,20 @@ impl AnimalKind {
         Self::Alligator,
         Self::Fox,
         Self::Rabbit,
+        Self::Fish,
     ];
 
     pub const fn manner(self) -> Manner {
         match self {
-            Self::Deer | Self::Turtle | Self::Goat | Self::Fox | Self::Rabbit => Manner::Shy,
+            Self::Deer | Self::Turtle | Self::Goat | Self::Fox | Self::Rabbit | Self::Fish => {
+                Manner::Shy
+            }
             Self::Boar | Self::Bear => Manner::Proud,
             Self::Shark | Self::Wolf | Self::Alligator => Manner::Hunter,
         }
     }
 
-    /// Whether it lives in the sea.
+    /// Whether it lives in water.
     pub const fn swims(self) -> bool {
         match self {
             Self::Deer
@@ -182,7 +187,7 @@ impl AnimalKind {
             | Self::Alligator
             | Self::Fox
             | Self::Rabbit => false,
-            Self::Shark | Self::Turtle => true,
+            Self::Shark | Self::Turtle | Self::Fish => true,
         }
     }
 }

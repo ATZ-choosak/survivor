@@ -1,7 +1,7 @@
 //! Stations, materials, wear, harvesting, traps, weather and warmth.
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use sim::{config::*, *};
+use sim::{Form, Stance, config::*, *};
 
 struct Meadow;
 
@@ -57,8 +57,7 @@ fn put(state: &mut GameState, kind: BuildingKind, cell: GridCell, condition: Con
     state.buildings.push(Building {
         id,
         kind,
-        cell,
-        rotation: 0,
+        spot: Spot::of_cell(cell, 0),
         hp: kind.spec().max_hp,
         condition,
     });
@@ -76,6 +75,10 @@ fn add_enemy(state: &mut GameState, kind: EnemyKind, at: GridCell) {
         attack_cooldown_ticks: 0,
         venom_ticks: 0,
         held_ticks: 0,
+        stance: Stance::Rush,
+        facing: Vec2::NEG_Y,
+        velocity: Vec3::ZERO,
+        wary_ticks: 0,
     });
 }
 
@@ -176,13 +179,14 @@ fn the_whole_tree_grows_from_loot_without_a_dead_end() {
 
 #[test]
 fn buildings_need_a_station_and_the_part_that_unlocks_them() {
-    for kind in BuildingKind::ALL {
+    // What a house is made of also needs something to stand on: see `house.rs`.
+    let alone = |kind: &BuildingKind| matches!(kind.form(), Form::Thing | Form::Barrier);
+    for kind in BuildingKind::ALL.into_iter().filter(alone) {
         let spec = kind.spec();
         let mut state = rich_game();
         let build = PlayerCommand::Build {
             kind,
-            cell: AHEAD,
-            rotation: 0,
+            spot: Spot::of_cell(AHEAD, 0),
         };
         if let Some(part) = spec.part {
             assert_eq!(
@@ -231,7 +235,7 @@ fn tools_wear_out_do_less_and_are_mended() {
     let hit = |state: &mut GameState| {
         state.enemies.clear();
         add_enemy(state, EnemyKind::Brute, GridCell { x: 0, z: -1 });
-        state.enemies[0].attack_cooldown_ticks = EnemyKind::Brute.attack_ticks();
+        state.enemies[0].stance = Stance::Recover { ticks_left: 200 };
         state.player.stamina = PLAYER_MAX_STAMINA;
         let attack = PlayerInput {
             attack: true,

@@ -1,12 +1,14 @@
-//! Enemies walk straight at their target and chew through whatever solid thing stops them.
+//! What the enemies are after. They walk straight at a building or the ship and chew through
+//! whatever solid thing stops them; how they hunt the player is in `tactics.rs`.
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, building_defense, combat, movement::Surroundings};
+use super::{Ground, building_defense, combat, movement::Surroundings, structures::foot, tactics};
 use crate::{
     config::{self, TICK_SECONDS},
     model::{
         Building, BuildingKind, Enemy, EnemyKind, EnemyTarget, GameEvent, GameState, RunState,
+        Stance,
     },
 };
 
@@ -26,22 +28,20 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         let departing = matches!(state.run, RunState::Departing { .. });
         enemy.target = choose_target(&enemy, state.player.position, &state.buildings, departing);
 
+        // What it does to the player ends before it thinks of anything else.
         let (goal, in_reach) = match enemy.target {
-            EnemyTarget::Player if vanished => {
+            EnemyTarget::Player => {
+                if !vanished {
+                    tactics::hunt(state, &mut enemy, ground, events);
+                }
                 state.enemies[index] = enemy;
                 continue;
             }
-            EnemyTarget::Player => {
-                let player = state.player.position;
-                let in_reach = combat::within_melee(enemy.position, player, config::ENEMY_REACH);
-                (player.xz(), in_reach)
-            }
             EnemyTarget::Building(id) => match find(&state.buildings, id) {
                 Some(building) => {
-                    let centre = building.cell.centre();
-                    let rise = ground.height_at(centre.x, centre.y) - enemy.position.y;
-                    let in_reach = building.cell.distance(enemy.position.xz())
-                        <= config::ENEMY_REACH
+                    let centre = building.centre();
+                    let rise = foot(&building.spot, ground) - enemy.position.y;
+                    let in_reach = building.distance(enemy.position.xz()) <= config::ENEMY_REACH
                         && rise.abs() <= config::MELEE_HEIGHT;
                     (centre, in_reach)
                 }
@@ -54,16 +54,10 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
                 (ship.xz(), in_reach)
             }
         };
+        enemy.stance = Stance::Rush;
+        enemy.facing = (goal - enemy.position.xz()).normalize_or(enemy.facing);
         if !in_reach {
-            let around = Surroundings {
-                ground,
-                buildings: &state.buildings,
-                ship: state.shipyard.position.xz(),
-                nodes: &state.nodes,
-                grid: &state.grid,
-                landmarks: &state.landmarks,
-                deepest: config::MAX_WADE_DEPTH,
-            };
+            let around = surroundings(state, ground);
             let pace = building_defense::pace(state, &enemy);
             if pace > 0.0 {
                 walk(&mut enemy, goal, pace, &state.enemies, &around);
@@ -72,7 +66,7 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
             let damage = enemy.kind.spec().damage;
             enemy.attack_cooldown_ticks = enemy.kind.attack_ticks();
             match enemy.target {
-                EnemyTarget::Player => combat::hurt_player(&mut state.player, damage, events),
+                EnemyTarget::Player => {}
                 EnemyTarget::Building(id) => {
                     if let Some(building) = state.buildings.iter_mut().find(|b| b.id == id) {
                         combat::hurt_building(building, damage, events);
@@ -90,6 +84,28 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
     }
 }
 
+/// What stops an enemy.
+pub fn surroundings<'a, G: Ground>(state: &'a GameState, ground: &'a G) -> Surroundings<'a, G> {
+    Surroundings {
+        ground,
+        buildings: &state.buildings,
+        ship: state.shipyard.position.xz(),
+        nodes: &state.nodes,
+        grid: &state.grid,
+        landmarks: &state.landmarks,
+        deepest: config::MAX_WADE_DEPTH,
+    }
+}
+
+/// Puts an enemy at a place, or lets it fall towards it.
+pub fn put_down(enemy: &mut Enemy, to: Vec2, around: &Surroundings<impl Ground>) {
+    /// In metres per second.
+    const FALL: f32 = 9.0;
+    let floor = around.floor_at(to, enemy.position.y);
+    let y = floor.max(enemy.position.y - FALL * TICK_SECONDS);
+    enemy.position = Vec3::new(to.x, y, to.y);
+}
+
 fn find(buildings: &[Building], id: crate::model::EntityId) -> Option<&Building> {
     buildings.iter().find(|building| building.id == id)
 }
@@ -103,6 +119,10 @@ fn choose_target(
     buildings: &[Building],
     departing: bool,
 ) -> EnemyTarget {
+    // Nobody lets go of a player in the middle of an attack, or of a tree.
+    if enemy.is_striking() || enemy.is_up_a_tree() {
+        return EnemyTarget::Player;
+    }
     match enemy.target {
         EnemyTarget::Building(id) if find(buildings, id).is_some_and(|b| b.hp > 0.0) => {
             return enemy.target;
@@ -113,7 +133,7 @@ fn choose_target(
     let at = enemy.position.xz();
     let bait = (buildings.iter())
         .filter(|b| b.kind == BuildingKind::Bait && b.hp > 0.0)
-        .map(|b| (b.id, b.cell.distance(at)))
+        .map(|b| (b.id, b.distance(at)))
         .filter(|&(_, distance)| distance <= config::BAIT_RANGE)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((id, _)) = bait {
@@ -139,7 +159,7 @@ fn choose_target(
             buildings
                 .iter()
                 .filter(|building| building.hp > 0.0 && is_worth_smashing(building.kind))
-                .map(|building| (building.id, building.cell.distance(at)))
+                .map(|building| (building.id, building.distance(at)))
                 .filter(|&(_, distance)| distance <= config::BRUTE_SIGHT)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map_or(prey, |(id, _)| EnemyTarget::Building(id))
@@ -167,11 +187,24 @@ fn is_worth_smashing(kind: BuildingKind) -> bool {
         | BuildingKind::Tripwire
         | BuildingKind::SteelTrap
         | BuildingKind::PitchMoat
-        | BuildingKind::NoiseAlarm => false,
+        | BuildingKind::NoiseAlarm
+        | BuildingKind::Foundation
+        | BuildingKind::Floor
+        | BuildingKind::Wall
+        | BuildingKind::WindowWall
+        | BuildingKind::StoneWall
+        | BuildingKind::HalfWall
+        | BuildingKind::Doorway
+        | BuildingKind::Door
+        | BuildingKind::Stairs
+        | BuildingKind::Roof
+        | BuildingKind::Gable
+        | BuildingKind::Pillar
+        | BuildingKind::Bed => false,
     }
 }
 
-fn walk(
+pub fn walk(
     enemy: &mut Enemy,
     goal: Vec2,
     pace: f32,
@@ -190,12 +223,11 @@ fn walk(
             .obstacle(enemy.position, wanted)
             .map_or(EnemyTarget::Player, |b| EnemyTarget::Building(b.id));
     }
-    let to = at + motion;
-    enemy.position = Vec3::new(to.x, around.ground.height_at(to.x, to.y), to.y);
+    put_down(enemy, at + motion, around);
 }
 
 /// Pushes away from enemies that are too close, so that a pack does not merge into one.
-fn separation(enemy: &Enemy, all: &[Enemy]) -> Vec2 {
+pub fn separation(enemy: &Enemy, all: &[Enemy]) -> Vec2 {
     all.iter()
         .filter(|other| other.id != enemy.id)
         .map(|other| (enemy.position - other.position).xz())

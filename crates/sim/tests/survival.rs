@@ -3,7 +3,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use sim::{config::*, save, *};
+use sim::{Spot, Stance, config::*, save, *};
 
 /// Level land, one metre above the sea.
 struct Meadow;
@@ -79,8 +79,7 @@ fn order(state: &mut GameState, command: PlayerCommand) -> Vec<GameEvent> {
 fn build(kind: BuildingKind, cell: GridCell) -> PlayerCommand {
     PlayerCommand::Build {
         kind,
-        cell,
-        rotation: 0,
+        spot: Spot::of_cell(cell, 0),
     }
 }
 
@@ -98,11 +97,13 @@ fn with_stations<T>(state: &mut GameState, action: impl FnOnce(&mut GameState) -
         state.buildings.push(Building {
             id: EntityId(FIRST + i as u32),
             kind,
-            cell: GridCell {
-                x: here.x + i as i32 - 2,
-                z: here.z + 1,
-            },
-            rotation: 0,
+            spot: Spot::of_cell(
+                GridCell {
+                    x: here.x + i as i32 - 2,
+                    z: here.z + 1,
+                },
+                0,
+            ),
             hp: kind.spec().max_hp,
             condition: Condition::Active { ticks_left: 60 },
         });
@@ -139,6 +140,10 @@ fn add_enemy(state: &mut GameState, kind: EnemyKind, position: Vec3) -> EntityId
         attack_cooldown_ticks: 0,
         venom_ticks: 0,
         held_ticks: 0,
+        stance: Stance::Rush,
+        facing: Vec2::NEG_Y,
+        velocity: Vec3::ZERO,
+        wary_ticks: 0,
     });
     id
 }
@@ -427,15 +432,22 @@ fn dodging_moves_fast_costs_stamina_and_avoids_damage() {
 }
 
 #[test]
-fn an_enemy_walks_up_and_bites_at_its_own_pace_until_the_player_dies() {
+fn an_enemy_walks_up_winds_up_and_strikes_until_the_player_dies() {
     for kind in [EnemyKind::Crawler, EnemyKind::Brute] {
         let mut state = new_game();
         add_enemy(&mut state, kind, START + Vec3::X * 10.0);
         let spec = kind.spec();
-        let arrival = ((10.0 - ENEMY_REACH) / spec.speed * TICK_HZ as f32) as u32;
+        let strike = kind.plain_strike();
+        let arrival = ((10.0 - strike.spec().to) / spec.speed * TICK_HZ as f32) as u32;
         assert!(run(&mut state, IDLE, arrival - 2).is_empty());
-        let bites = run(&mut state, IDLE, 4 + kind.attack_ticks()).len();
-        assert_eq!(bites, 2, "{kind:?}");
+        // First it shows what is coming.
+        let threat = run(&mut state, IDLE, 4);
+        let id = state.enemies[0].id;
+        assert_eq!(threat, [GameEvent::EnemyThreatens { id, strike }]);
+        let events = run(&mut state, IDLE, strike.spec().windup_ticks - 5);
+        assert!(events.is_empty(), "{events:?}");
+        run(&mut state, IDLE, 4 + strike.spec().ticks);
+        assert!(state.player.hp < PLAYER_MAX_HP);
 
         let events = run(&mut state, IDLE, 60 * TICK_HZ);
         assert_eq!(events.last(), Some(&GameEvent::PlayerDied));
@@ -520,6 +532,8 @@ fn traps_hurt_enemies_wear_out_and_ignore_the_player() {
 
     let at = state.player.position;
     let id = add_enemy(&mut state, EnemyKind::Crawler, at);
+    // It would step out of there.
+    state.enemies[0].held_ticks = STEEL_TRAP_TICKS;
     let hits = (EnemyKind::Crawler.spec().max_hp / TRAP_DAMAGE).ceil();
     let events = run(&mut state, IDLE, hits as u32 * TRAP_INTERVAL_TICKS);
     assert!(events.contains(&GameEvent::EnemyDefeated {
@@ -660,8 +674,7 @@ fn nothing_appears_inside_a_building() {
             state.buildings.push(Building {
                 id,
                 kind: BuildingKind::Fence,
-                cell: GridCell { x, z },
-                rotation: 0,
+                spot: Spot::of_cell(GridCell { x, z }, 0),
                 hp: BuildingKind::Fence.spec().max_hp,
                 condition: Condition::Ready,
             });
@@ -682,7 +695,7 @@ fn a_brute_walks_into_traps_but_smashes_what_it_sees() {
     let mut state = rich_game();
     place(&mut state, BuildingKind::SpikeTrap, AHEAD);
     add_enemy(&mut state, EnemyKind::Brute, Vec3::new(1.0, 1.0, -9.0));
-    run(&mut state, IDLE, 5 * TICK_HZ);
+    run(&mut state, IDLE, 7 * TICK_HZ);
     let trap = BuildingKind::SpikeTrap.spec().max_hp;
     assert!(state.buildings[0].hp < trap);
     assert!(state.enemies[0].hp < EnemyKind::Brute.spec().max_hp);
@@ -708,8 +721,7 @@ fn a_torch_on_a_cliff_neither_gets_bitten_nor_holds_a_brute() {
     state.buildings.push(Building {
         id,
         kind: BuildingKind::Torch,
-        cell: GridCell { x: 2, z: 0 },
-        rotation: 0,
+        spot: Spot::of_cell(GridCell { x: 2, z: 0 }, 0),
         hp: 1.0,
         condition: Condition::Ready,
     });
@@ -802,13 +814,13 @@ fn odd_requests_leave_a_state_that_can_be_saved() {
     let input = PlayerInput {
         command: Some(PlayerCommand::Build {
             kind: BuildingKind::Fence,
-            cell: AHEAD,
-            rotation: 7,
+            spot: Spot::of_cell(AHEAD, 7),
         }),
         ..IDLE
     };
     run(&mut state, input, 1);
-    assert_eq!(state.buildings[0].rotation, 3);
+    let turn = state.buildings[0].spot.yaw;
+    assert!((turn - 3.0 * FRAC_PI_2).abs() < 1e-3);
     for tiny in [1e-24, 1e-22, 1e-5] {
         let mut state = state.clone();
         let input = PlayerInput {

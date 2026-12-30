@@ -31,10 +31,12 @@ pub enum ResourceKind {
     IronOre,
     Coal,
     Meat,
+    /// Raw.
+    Fish,
 }
 
 impl ResourceKind {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Wood,
         Self::Stone,
         Self::Fiber,
@@ -54,6 +56,7 @@ impl ResourceKind {
         Self::IronOre,
         Self::Coal,
         Self::Meat,
+        Self::Fish,
     ];
 }
 
@@ -179,6 +182,13 @@ impl Inventory {
     pub fn can_afford(&self, cost: Cost) -> bool {
         cost.iter()
             .all(|(kind, amount)| self.resources.get(kind).copied().unwrap_or(0) >= *amount)
+    }
+
+    /// Takes one of a kind that is there.
+    pub(crate) fn pay_one(&mut self, kind: ResourceKind) {
+        if let Some(owned) = self.resources.get_mut(&kind) {
+            *owned = owned.saturating_sub(1);
+        }
     }
 
     /// Takes the whole cost, or nothing if it is not covered. Returns whether it was paid.

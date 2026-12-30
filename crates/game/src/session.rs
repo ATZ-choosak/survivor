@@ -2,16 +2,19 @@
 
 use std::time::Duration;
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use glam::Vec3;
 use sim::{
-    BuildingKind, EntityId, GameEvent, GameState, GridCell, NoteId, PlayerAction, PlayerCommand,
-    PlayerInput, Recipe, Rejection, Station, config, config::TICK_SECONDS,
+    BuildingKind, EntityId, Form, GameEvent, GameState, NoteId, PlayerAction, PlayerCommand,
+    PlayerInput, Rejection, Spot, config::TICK_SECONDS,
 };
 use winit::keyboard::KeyCode;
 use worldgen::Heightmap;
 
 use crate::{
-    aim::{self, Action},
+    aim::{self, Action, Aimed},
+    book::{Chapter, Entry},
     camera::Camera,
     clock::{MAX_FRAME, TickClock},
     collision::{self, Terrain},
@@ -21,6 +24,7 @@ use crate::{
     input::{Click, Controls, Hotkey},
     lighting::start_at_hour,
     pilot::Pilot,
+    ripples::Ripples,
     world::Sites,
 };
 
@@ -28,6 +32,13 @@ use crate::{
 const EYE_HEIGHT: f32 = 1.65;
 /// The eyes stay at least this far above the ground, which keeps the near plane out of it.
 const MIN_EYE_CLEARANCE: f32 = 0.3;
+/// Ticks between two pieces of material while the use key is held, and before the second one.
+const SUPPLY_TICKS: u32 = 8;
+const FIRST_SUPPLY_TICKS: u32 = 20;
+/// How long the key has to be held that takes a building apart.
+const DISMANTLE_TICKS: u32 = 48;
+/// How far one step of the mouse wheel turns what is held up.
+const WHEEL_TURN: f32 = PI / 12.0;
 
 pub struct Session {
     state: GameState,
@@ -44,11 +55,18 @@ pub struct Session {
     events: Vec<GameEvent>,
     felling: Felling,
     gestures: Gestures,
+    ripples: Ripples,
     build: Option<BuildMode>,
-    /// The station whose recipes the open crafting panel shows.
-    crafting: Option<Station>,
-    /// The recipe picked in the panel. It stays for the next time.
-    chosen: Option<Recipe>,
+    /// Where the crafting book is open.
+    book: Option<Chapter>,
+    /// Where it was closed, to open it there again.
+    bookmark: Chapter,
+    /// The entry that its right page tells about.
+    chosen: Option<Entry>,
+    /// Ticks until the held use key brings the next piece of material.
+    supply_wait: u32,
+    /// What is being taken apart, and for how many ticks.
+    dismantling: Option<(EntityId, u32)>,
     /// The page on the screen. The game stands still behind it.
     reading: Option<NoteId>,
     /// Plays instead of the user in a demonstration.
@@ -57,29 +75,42 @@ pub struct Session {
     command: Option<PlayerCommand>,
 }
 
-/// The building that a click places.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The building that a click marks out.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuildMode {
     pub kind: BuildingKind,
-    /// Quarter turns.
-    pub rotation: u8,
+    /// Its turn against the view, in radians.
+    pub turn: f32,
 }
 
 impl BuildMode {
-    /// Its place in the build menu.
-    pub fn index(self) -> usize {
-        (BuildingKind::ALL.iter())
-            .position(|kind| *kind == self.kind)
-            .unwrap_or(0)
+    pub fn new(kind: BuildingKind) -> Self {
+        // Fires and benches face whoever puts them down.
+        let turn = match kind.form() {
+            Form::Thing => PI,
+            Form::Barrier
+            | Form::Foundation
+            | Form::Floor
+            | Form::Side
+            | Form::Gable
+            | Form::Roof
+            | Form::Stairs
+            | Form::Pillar => 0.0,
+        };
+        Self { kind, turn }
+    }
+
+    /// Whether more of the same usually follows.
+    fn repeats(self) -> bool {
+        self.kind.form() != Form::Thing
     }
 }
 
-/// Where a click would place a building right now.
+/// Where a click would mark out a building right now.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ghost {
     pub kind: BuildingKind,
-    pub rotation: u8,
-    pub cell: GridCell,
+    pub spot: Spot,
     pub allowed: Result<(), Rejection>,
 }
 
@@ -149,9 +180,13 @@ impl Session {
             events: Vec::new(),
             felling: Felling::default(),
             gestures: Gestures::default(),
+            ripples: Ripples::default(),
             build: None,
-            crafting: None,
+            book: None,
+            bookmark: Chapter::Pack,
             chosen: None,
+            supply_wait: 0,
+            dismantling: None,
             reading: None,
             pilot: None,
             command: None,
@@ -182,7 +217,9 @@ impl Session {
             self.felling.advance(self.seconds, map);
             self.gestures
                 .advance(f64::from(TICK_SECONDS), self.state.player.action);
+            self.ripples.advance(TICK_SECONDS, &self.state);
             for event in &self.events {
+                self.ripples.notice(event, &self.state);
                 self.felling.notice(event, &self.state, map);
                 self.gestures.notice(event, self.state.player.action);
             }
@@ -198,6 +235,11 @@ impl Session {
     /// Notches, falling trees and chips.
     pub fn felling(&self) -> &Felling {
         &self.felling
+    }
+
+    /// Rings on the water.
+    pub fn ripples(&self) -> &Ripples {
+        &self.ripples
     }
 
     /// What the hands do besides holding something.
@@ -236,38 +278,15 @@ impl Session {
 
     fn hotkey(&mut self, hotkey: Hotkey) {
         match hotkey {
-            Hotkey::BuildMode => {
-                self.build = match self.build {
-                    Some(_) => None,
-                    None => Some(BuildMode {
-                        // What is needed next, if it is a building.
-                        kind: match self.state.goal() {
-                            sim::Goal::Build(kind) => kind,
-                            _ => BuildingKind::Fence,
-                        },
-                        rotation: 0,
-                    }),
+            Hotkey::Number(number) => {
+                let slot = Slot::ALL.get(number);
+                if let Some(command) = slot.and_then(|slot| slot.press(&self.state)) {
+                    self.command = Some(command);
                 }
             }
-            Hotkey::Number(number) => match &mut self.build {
-                Some(build) => {
-                    // Within the row of the menu that shows the current building.
-                    let row = build.index() / Slot::ALL.len();
-                    if let Some(kind) = BuildingKind::ALL.get(row * Slot::ALL.len() + number) {
-                        build.kind = *kind;
-                    }
-                }
-                None => {
-                    let slot = Slot::ALL.get(number);
-                    if let Some(command) = slot.and_then(|slot| slot.press(&self.state)) {
-                        self.command = Some(command);
-                    }
-                }
-            },
-            Hotkey::Step(step) => self.scroll(step),
             Hotkey::Rotate => {
                 if let Some(build) = &mut self.build {
-                    build.rotation = (build.rotation + 1) % 4;
+                    build.turn += FRAC_PI_2;
                 }
             }
             Hotkey::Flare => self.command = Some(PlayerCommand::Throw),
@@ -282,44 +301,50 @@ impl Session {
                 // The last page found, which is the one that matters most.
                 None => self.reading = self.state.notes.last().copied(),
             },
-            Hotkey::Crafting => match self.crafting {
-                Some(_) => self.close_panels(),
-                None => self.open_crafting(self.nearest_station()),
-            },
+            Hotkey::Book => {
+                // Putting down what is held up comes before looking for something else.
+                if self.build.take().is_none() {
+                    match self.book {
+                        Some(_) => self.close_panels(),
+                        None => self.open_book(self.bookmark),
+                    }
+                }
+            }
         }
     }
 
-    /// See [`Controls::click`]. The click attacks, or builds in build mode.
+    /// See [`Controls::click`]. The click attacks, or marks out a building in build mode.
     pub fn click(&mut self, cursor_captured: bool) -> Click {
         self.controls.click(cursor_captured)
     }
 
-    /// Goes through the buildings in build mode.
+    /// Turns what is held up, a little to one side or the other.
     pub fn scroll(&mut self, step: i32) {
         if let Some(build) = &mut self.build {
-            let count = BuildingKind::ALL.len() as i32;
-            let next = (build.index() as i32 + step).rem_euclid(count);
-            build.kind = BuildingKind::ALL[next as usize];
+            build.turn += step as f32 * WHEEL_TURN;
         }
     }
 
-    /// The best station in reach, to begin with.
-    fn nearest_station(&self) -> Station {
-        let here = |station: &Station| self.state.has_station(*station, config::STATION_RANGE);
-        (Station::ALL.into_iter())
-            .filter(here)
-            .max_by_key(|station| station.tier())
-            .unwrap_or(Station::Campfire)
+    /// Takes a building out of the book, to be marked out somewhere.
+    pub fn hold_up(&mut self, kind: BuildingKind) {
+        self.close_panels();
+        self.build = Some(BuildMode::new(kind));
     }
 
-    /// The station that the open crafting panel shows.
-    pub fn crafting(&self) -> Option<Station> {
-        self.crafting
+    /// Puts away what is held up. Returns whether there was something.
+    pub fn stop_building(&mut self) -> bool {
+        self.build.take().is_some()
     }
 
-    #[cfg(test)]
-    pub fn is_crafting(&self) -> bool {
-        self.crafting.is_some()
+    /// How far the thing under the crosshair is taken apart, from 0 to 1.
+    pub fn dismantling(&self) -> Option<f32> {
+        let (_, ticks) = self.dismantling?;
+        (ticks > 0 && ticks <= DISMANTLE_TICKS).then(|| ticks as f32 / DISMANTLE_TICKS as f32)
+    }
+
+    /// The part of the book that is open.
+    pub fn book(&self) -> Option<Chapter> {
+        self.book
     }
 
     /// The page that is open.
@@ -331,31 +356,32 @@ impl Session {
         self.reading = note.filter(|note| self.state.notes.contains(note));
     }
 
-    /// Opens the panel, or turns it to another station.
-    pub fn open_crafting(&mut self, station: Station) {
-        self.crafting = Some(station);
-        let made_here = |recipe: &Recipe| recipe.spec().is_some_and(|s| s.station == station);
-        if !self.chosen.as_ref().is_some_and(made_here) {
-            self.chosen = Recipe::ALL.into_iter().find(made_here);
+    /// Opens the book, or turns to another part of it.
+    pub fn open_book(&mut self, chapter: Chapter) {
+        self.book = Some(chapter);
+        self.bookmark = chapter;
+        if self.chosen.is_none_or(|entry| entry.chapter() != chapter) {
+            let wanted = Entry::wanted(&self.state).filter(|entry| entry.chapter() == chapter);
+            self.chosen = wanted.or_else(|| chapter.entries().next());
         }
     }
 
     /// Whether something is open that needs the cursor.
     pub fn has_panel(&self) -> bool {
-        self.crafting.is_some() || self.reading.is_some()
+        self.book.is_some() || self.reading.is_some()
     }
 
     pub fn close_panels(&mut self) {
-        self.crafting = None;
+        self.book = None;
         self.reading = None;
     }
 
-    pub fn chosen(&self) -> Option<Recipe> {
+    pub fn chosen(&self) -> Option<Entry> {
         self.chosen
     }
 
-    pub fn choose(&mut self, recipe: Recipe) {
-        self.chosen = Some(recipe);
+    pub fn choose(&mut self, entry: Entry) {
+        self.chosen = Some(entry);
     }
 
     /// Carries this out at the next tick.
@@ -414,7 +440,9 @@ impl Session {
         self.felling.advance(self.seconds, map);
         self.gestures
             .advance(frame.min(MAX_FRAME).as_secs_f64(), self.state.player.action);
+        (self.ripples).advance(frame.min(MAX_FRAME).as_secs_f32(), &self.state);
         for event in &self.events {
+            self.ripples.notice(event, &self.state);
             self.felling.notice(event, &self.state, map);
             self.gestures.notice(event, self.state.player.action);
             if let GameEvent::NoteFound(note) = event
@@ -452,8 +480,27 @@ impl Session {
         } else {
             input.command = self.command.take();
         }
-        if std::mem::take(&mut input.interact) {
-            match aim::action(&self.view(map), &self.state, map) {
+        let view = self.view(map);
+        let pressed = std::mem::take(&mut input.interact);
+        self.supply_wait = self.supply_wait.saturating_sub(1);
+        let goes_on = self.controls.using() && self.supply_wait == 0;
+        if pressed || goes_on {
+            match aim::action(&view, &self.state, map) {
+                Some(Action::Supply(id, _)) => {
+                    let (mut blueprints, terrain) = (self.state.blueprints.iter(), Terrain(map));
+                    let possible = (blueprints.find(|blueprint| blueprint.id == id))
+                        .is_some_and(|b| self.state.can_supply(b, &terrain).is_ok());
+                    // Only a press asks what is missing.
+                    if pressed || possible {
+                        input.command.get_or_insert(PlayerCommand::Supply(id));
+                        self.supply_wait = if pressed {
+                            FIRST_SUPPLY_TICKS
+                        } else {
+                            SUPPLY_TICKS
+                        };
+                    }
+                }
+                _ if !pressed => {}
                 Some(Action::Interact(_)) => input.interact = true,
                 Some(Action::Repair(id, _)) => {
                     input.command.get_or_insert(PlayerCommand::Repair(id));
@@ -464,36 +511,74 @@ impl Session {
                 Some(Action::Gather(patch, kind)) => {
                     (input.command).get_or_insert(PlayerCommand::Gather(patch, kind));
                 }
-                Some(Action::Open(station)) => self.open_crafting(station),
+                Some(Action::Open(station)) => self.open_book(Chapter::of_station(station)),
                 None => {}
             }
         }
         if let Some(build) = self.build {
             let clicked = std::mem::take(&mut input.attack);
-            if clicked && input.command.is_none() {
-                input.command = Some(PlayerCommand::Build {
-                    kind: build.kind,
-                    cell: aim::cell(&self.view(map), map),
-                    rotation: build.rotation,
-                });
+            if clicked
+                && input.command.is_none()
+                && let Some(Ghost { kind, spot, .. }) = self.ghost(map)
+            {
+                input.command = Some(PlayerCommand::Plan { kind, spot });
+                let placed = self.state.can_plan(kind, &spot, &Terrain(map)).is_ok();
+                if placed && !build.repeats() {
+                    self.build = None;
+                }
             }
         }
-        if repair && input.command.is_none() {
-            input.command = aim::building(&self.view(map), &self.state.buildings, map)
-                .map(|building| PlayerCommand::Repair(building.id));
+        if repair
+            && input.command.is_none()
+            && let Some(Aimed::Building(building)) = aim::aimed(&view, &self.state, map)
+        {
+            input.command = Some(PlayerCommand::Repair(building.id));
         }
+        self.dismantle(&view, map, &mut input);
         input
+    }
+
+    /// Plans go at once; what was built takes a while, so that nobody loses it by accident.
+    fn dismantle(&mut self, view: &Camera, map: &Heightmap, input: &mut PlayerInput) {
+        if !self.controls.breaking() {
+            self.dismantling = None;
+            return;
+        }
+        let aimed = aim::aimed(view, &self.state, map).filter(|a| a.is_in_reach(&self.state));
+        let Some(aimed) = aimed else {
+            if let Some((_, ticks)) = &mut self.dismantling {
+                *ticks = 0;
+            }
+            return;
+        };
+        let id = aimed.id();
+        let before = self.dismantling;
+        let ticks = match (aimed, before) {
+            (Aimed::Blueprint(_), None) => DISMANTLE_TICKS,
+            (_, Some((other, ticks))) if other == id => ticks + 1,
+            (Aimed::Building(_), None) => 1,
+            // The next one behind it has to be meant as well.
+            (_, Some(_)) => 1,
+        };
+        self.dismantling = Some((id, ticks));
+        if ticks == DISMANTLE_TICKS && input.command.is_none() {
+            input.command = Some(PlayerCommand::Dismantle(id));
+        }
     }
 
     /// The building to preview, in build mode.
     pub fn ghost(&self, map: &Heightmap) -> Option<Ghost> {
-        let BuildMode { kind, rotation } = self.build?;
-        let cell = aim::cell(&self.view(map), map);
+        let BuildMode { kind, turn } = self.build?;
+        let (view, terrain) = (self.view(map), Terrain(map));
+        let free = aim::place(&view, map, &self.state);
+        // `sim` measures the heading to the left, the camera to the right.
+        let yaw = turn - view.yaw;
+        let (eye, look) = (view.position, view.forward());
+        let spot = (self.state).snapped(kind, eye, look, free, yaw, &terrain);
         Some(Ghost {
             kind,
-            rotation,
-            cell,
-            allowed: self.state.can_build(kind, cell, &Terrain(map)),
+            spot,
+            allowed: self.state.can_plan(kind, &spot, &terrain),
         })
     }
 
@@ -509,8 +594,17 @@ impl Session {
         );
         let ground = collision::height(map, &self.state, feet.x, feet.z);
         let lowest = ground + MIN_EYE_CLEARANCE;
+        let player = &self.state.player;
+        // At the surface the swell lifts whoever swims.
+        let afloat = player.swimming && player.depth < sim::config::MOUTH_HEIGHT;
+        let swell = if afloat {
+            let time = (self.seconds % 3600.0) as f32;
+            0.045 * (time * 1.9).sin() + 0.025 * (time * 3.1).sin()
+        } else {
+            0.0
+        };
         Camera {
-            position: feet.with_y((feet.y + EYE_HEIGHT).max(lowest)),
+            position: feet.with_y((feet.y + EYE_HEIGHT + swell).max(lowest)),
             ..self.look
         }
     }
@@ -570,7 +664,7 @@ mod tests {
 
     use glam::Vec2;
     use sim::{
-        DayPhase, ResourceKind, RunState, SupplyKind, ToolKind,
+        DayPhase, Recipe, ResourceKind, RunState, SupplyKind, ToolKind,
         config::{BODY_RADIUS, SHIP_HULL, SPRINT_SPEED, WALK_SPEED},
     };
     use worldgen::WorldConfig;
@@ -932,7 +1026,7 @@ mod tests {
                 .extend([(ResourceKind::Wood, 9), (ResourceKind::Stone, 9)]);
             look.pitch = -0.5;
         });
-        session.key(KeyCode::KeyB, true, true);
+        session.hold_up(BuildingKind::Campfire);
         // Another way, in case the ground is too steep.
         for _ in 0..16 {
             if session.ghost(map).unwrap().allowed.is_ok() {
@@ -944,38 +1038,66 @@ mod tests {
         session.click(true);
         session.advance(Duration::from_millis(50), map);
         assert_eq!(session.state.player.action, PlayerAction::Free);
+        assert_eq!(session.build, None, "one fire is enough");
+        let [plan] = &session.state.blueprints[..] else {
+            panic!("nothing was marked out");
+        };
+        assert!(plan.spot.middle.distance(ghost.spot.middle) < 1e-3);
+        assert!(session.state.buildings.is_empty());
+        let wood = session.state.player.inventory.count(ResourceKind::Wood);
+
+        // Holding the key brings everything, piece by piece.
+        session.key(KeyCode::KeyE, true, true);
+        session.advance(Duration::from_millis(50), map);
+        assert_eq!(session.state.blueprints[0].delivered.iter().sum::<u32>(), 1);
+        for _ in 0..40 {
+            session.advance(Duration::from_millis(50), map);
+        }
+        session.key(KeyCode::KeyE, false, true);
+        assert!(session.state.blueprints.is_empty());
         assert_eq!(session.state.buildings.len(), 1);
-        assert_eq!(session.state.buildings[0].cell, ghost.cell);
+        assert!(session.state.player.inventory.count(ResourceKind::Wood) < wood);
+
+        // A short press does not take it apart, a long one does, and only that.
+        session.key(KeyCode::KeyX, true, true);
+        session.advance(Duration::from_millis(200), map);
+        assert!(session.dismantling().is_some_and(|share| share < 0.5));
+        session.key(KeyCode::KeyX, false, true);
+        session.advance(Duration::from_millis(50), map);
         assert_eq!(
-            session.ghost(map).unwrap().allowed,
-            Err(Rejection::Occupied)
+            (session.dismantling(), session.state.buildings.len()),
+            (None, 1)
         );
+        session.key(KeyCode::KeyX, true, true);
+        for _ in 0..20 {
+            session.advance(Duration::from_millis(50), map);
+        }
+        assert!(session.state.buildings.is_empty());
     }
 
     #[test]
-    fn hotkeys_work_without_a_tick_and_ignore_repeats() {
+    fn the_book_opens_where_it_was_closed_and_hands_out_buildings() {
         let mut session = start(&ISLANDS[0], 0.0);
-        session.key(KeyCode::Digit3, true, true);
-        assert_eq!(session.build, None);
         session.key(KeyCode::KeyB, true, true);
         session.key(KeyCode::KeyB, true, false);
+        assert_eq!(session.book(), Some(Chapter::Pack));
+        session.open_book(Chapter::Camp);
         // The first thing to build is a fire.
-        assert_eq!(session.build.unwrap().kind, BuildingKind::Campfire);
-        session.key(KeyCode::Digit3, true, true);
-        assert_eq!(session.build.unwrap().kind, BuildingKind::ALL[2]);
-        session.scroll(-3);
-        assert_eq!(session.build.unwrap().index(), BuildingKind::ALL.len() - 1);
-        session.key(KeyCode::KeyF, true, true);
-        session.key(KeyCode::KeyR, true, true);
-        let build = BuildMode {
-            kind: BuildingKind::ALL[0],
-            rotation: 1,
-        };
-        assert_eq!(session.build, Some(build));
+        let fire = Entry::Build(BuildingKind::Campfire);
+        assert_eq!(session.chosen(), Some(fire));
         session.key(KeyCode::Tab, true, true);
-        assert!(session.is_crafting());
+        assert!(!session.has_panel());
+        session.key(KeyCode::KeyI, true, true);
+        assert_eq!(session.book(), Some(Chapter::Camp));
+
+        session.hold_up(BuildingKind::Wall);
+        assert!(!session.has_panel());
+        session.key(KeyCode::KeyR, true, true);
+        session.scroll(1);
+        let build = session.build.unwrap();
+        assert!((build.turn - FRAC_PI_2 - WHEEL_TURN).abs() < 1e-6);
         session.key(KeyCode::KeyB, true, true);
-        assert_eq!(session.build, None);
+        assert_eq!((session.build, session.book()), (None, None));
     }
 
     #[test]
@@ -1000,7 +1122,7 @@ mod tests {
         let mut i = 0u64;
         while session.state.day_night.day == 1 {
             i += 1;
-            // Go from pickup to pickup, fight, dodge, build and craft with whatever there is.
+            // Go from pickup to pickup, fight, dodge, plan and craft with whatever there is.
             session.key(KeyCode::KeyW, i % 600 < 500, true);
             session.arrange(|state, look| {
                 let feet = state.player.position;
@@ -1023,7 +1145,7 @@ mod tests {
                 session.click(true);
             }
             if i.is_multiple_of(613) {
-                session.key(KeyCode::KeyB, true, true);
+                session.hold_up(BuildingKind::Campfire);
                 session.key(KeyCode::KeyC, true, true);
                 session.key(KeyCode::KeyH, true, true);
                 session.order(PlayerCommand::Craft(Recipe::Supply(SupplyKind::Bandage)));
@@ -1034,7 +1156,7 @@ mod tests {
                     GameEvent::PhaseChanged { phase, .. } => phases.push(*phase),
                     GameEvent::WaveStarted { .. } => waves += 1,
                     GameEvent::LootPickedUp(_) => found += 1,
-                    GameEvent::BuildingPlaced { .. } => built += 1,
+                    GameEvent::BlueprintPlaced { .. } => built += 1,
                     _ => {}
                 }
             }
@@ -1050,6 +1172,6 @@ mod tests {
         assert_eq!(phases, [DayPhase::Night, DayPhase::Day]);
         assert_eq!(waves, 1);
         assert!(most > 0, "the night brought no enemies");
-        assert!(found > 10 && built > 0, "found {found}, built {built}");
+        assert!(found > 10 && built > 0, "found {found}, planned {built}");
     }
 }

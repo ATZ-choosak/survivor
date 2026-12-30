@@ -113,7 +113,13 @@ impl GameState {
         };
         let cold = if night || below { 1.0 } else { 0.0 } + frost;
         let rain = if wet { config::RAIN_CHILL } else { 0.0 };
-        -config::CHILL_RATE * through * (cold + rain)
+        // A roof keeps some of the cold away.
+        let indoors = if self.is_roofed(self.player.position) {
+            config::ROOF_CHILL
+        } else {
+            1.0
+        };
+        -config::CHILL_RATE * through * indoors * (cold + rain)
     }
 
     /// Change of sanity per second.
@@ -150,8 +156,21 @@ impl GameState {
             ),
             (SupplyKind::Antidote, sick(Ailment::Poisoned)),
             (SupplyKind::Water, vitals.thirst < 40.0),
+            (
+                SupplyKind::GrilledFish,
+                player.hp < 60.0 || vitals.hunger < 40.0,
+            ),
+            (
+                SupplyKind::SmokedMeat,
+                player.hp < 60.0 || vitals.hunger < 40.0,
+            ),
             (SupplyKind::Roast, player.hp < 60.0 || vitals.hunger < 40.0),
             (SupplyKind::Meal, player.hp < 60.0 || vitals.hunger < 40.0),
+            (
+                SupplyKind::FishSoup,
+                player.hp < 60.0 || vitals.hunger < 40.0,
+            ),
+            (SupplyKind::Stew, player.hp < 60.0 || vitals.hunger < 30.0),
             (SupplyKind::Tonic, vitals.sanity < config::DREAD),
         ]
         .into_iter()
@@ -190,6 +209,16 @@ fn dream(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent
             ticks_left: config::PHANTOM_TICKS,
         });
     }
+}
+
+/// Venom on the skin.
+pub fn poison(player: &mut Player, events: &mut Vec<GameEvent>) {
+    let ailment = Ailment::Poisoned;
+    // Much less than what a bite leaves in the blood.
+    let ticks = ailment.ticks() / config::SPIT_POISON_SHARE;
+    let left = player.vitals.ailments.entry(ailment).or_insert(0);
+    *left = ticks.max(*left);
+    events.push(GameEvent::Ailing(ailment));
 }
 
 /// Counts a blow, and what comes of every few of them.

@@ -1,7 +1,7 @@
 //! Everything on the island except for ground and plants: as a few simple shapes, as
 //! [`crate::props`] or as [`crate::figures`]. Plain data, no GPU.
 
-mod buildings;
+pub mod buildings;
 mod creatures;
 mod hands;
 mod lairs;
@@ -11,7 +11,7 @@ mod ship;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec2, Vec3, Vec4};
-use sim::{Condition, GridCell, Loot, Marker, NodeKind, Pickup, config};
+use sim::{Loot, Marker, NodeKind, Pickup};
 use worldgen::Heightmap;
 
 use crate::{
@@ -112,7 +112,7 @@ pub struct Shapes {
     pub props: Vec<Placed>,
     /// What the hands hold, without a shadow.
     pub prop_marks: Vec<Placed>,
-    /// The preview of a building.
+    /// Buildings that are not there yet.
     pub clear_props: Vec<Placed>,
     /// The nearest ones.
     pub lamps: Vec<Lamp>,
@@ -308,6 +308,18 @@ impl Shapes {
             Chip::Stone => stone(STONE * 1.15),
             Chip::Rust => stone(RUST * 1.1),
             Chip::Coal => stone(v(0.03, 0.03, 0.034)),
+            Chip::Water => {
+                let mut drop = pose
+                    .block(Vec3::ZERO, Vec3::splat(0.034 * size), v(0.70, 0.82, 0.88))
+                    .shaped(Shape::Ball);
+                drop.alpha = 0.55;
+                self.clear.push(drop);
+                return;
+            }
+            Chip::Venom => pose
+                .block(Vec3::ZERO, Vec3::splat(0.05 * size), VENOM)
+                .shaped(Shape::Ball)
+                .glowing(0.8),
             Chip::Dust => {
                 let wide = (0.25 + 0.9 * age) * (0.8 + 0.4 * seed.abs());
                 let mut puff = pose
@@ -393,13 +405,22 @@ impl Shapes {
         for animal in &state.animals {
             let at = session.animal_position(animal);
             if near(at) {
-                self.animal(animal, at, state);
+                self.animal(animal, at, state, time);
             }
         }
+        for spit in &state.spits {
+            self.spit(spit);
+        }
         for building in &state.buildings {
-            let at = on_ground(building.cell, map);
+            let at = buildings::foot(&building.spot, map);
             if near(at) {
                 self.building(building, at, state, time);
+            }
+        }
+        for blueprint in &state.blueprints {
+            let at = buildings::foot(&blueprint.spot, map);
+            if near(at) {
+                self.blueprint(blueprint, at, time);
             }
         }
         for (index, node) in state.nodes.iter().enumerate() {
@@ -536,45 +557,6 @@ impl Shapes {
             }
         }
     }
-
-    fn ghost(&mut self, ghost: &Ghost, map: &Heightmap) {
-        let tint = match ghost.allowed {
-            Ok(()) => v(0.10, 0.85, 0.25),
-            Err(_) => v(0.95, 0.10, 0.06),
-        };
-        let at = on_ground(ghost.cell, map);
-        let pose = Pose {
-            origin: at,
-            turn: buildings::turn_of(ghost.rotation),
-        };
-        self.clear_props.push(Placed {
-            color: tint,
-            alpha: 0.55,
-            glow: 0.35,
-            ..pose.prop(Prop::of_building(ghost.kind, Condition::Ready))
-        });
-        // The cell itself, following the ground at its corners.
-        let half = config::BUILDING_CELL / 2.0;
-        for (x, z, size) in [
-            (0.0, -half, v(2.0 * half, 0.05, 0.06)),
-            (0.0, half, v(2.0 * half, 0.05, 0.06)),
-            (-half, 0.0, v(0.06, 0.05, 2.0 * half)),
-            (half, 0.0, v(0.06, 0.05, 2.0 * half)),
-        ] {
-            let ground = map.height_at(at.x + x, at.z + z);
-            let edge = Pose::new(Vec3::new(at.x + x, ground + 0.06, at.z + z), Vec2::NEG_Y);
-            self.clear.push(Block {
-                alpha: 0.55,
-                glow: 0.35,
-                ..edge.block(Vec3::ZERO, size, tint)
-            });
-        }
-    }
-}
-
-fn on_ground(cell: GridCell, map: &Heightmap) -> Vec3 {
-    let centre = cell.centre();
-    Vec3::new(centre.x, map.height_at(centre.x, centre.y), centre.y)
 }
 
 #[cfg(test)]
@@ -585,7 +567,8 @@ mod tests {
         world::{Generated, World},
     };
     use glam::Vec3Swizzles;
-    use sim::{BossAttack, BossState, Building, BuildingKind, ToolKind};
+    use sim::config;
+    use sim::{BossAttack, BossState, Building, BuildingKind, Condition, GridCell, Spot, ToolKind};
     use std::sync::LazyLock;
 
     static WORLD: LazyLock<World> = LazyLock::new(|| Generated::new(1).unwrap().world);
@@ -685,11 +668,13 @@ mod tests {
                     state.buildings.push(Building {
                         id,
                         kind: BuildingKind::Torch,
-                        cell: GridCell {
-                            x: middle.x + x,
-                            z: middle.z + z,
-                        },
-                        rotation: 0,
+                        spot: Spot::of_cell(
+                            GridCell {
+                                x: middle.x + x,
+                                z: middle.z + z,
+                            },
+                            0,
+                        ),
                         hp: 30.0,
                         condition: Condition::Ready,
                     });

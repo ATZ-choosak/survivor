@@ -2,6 +2,7 @@
 
 use glam::{Vec2, Vec3};
 use sim::{
+    Spot,
     config::{ATTACK_RANGE, TICK_HZ},
     *,
 };
@@ -149,21 +150,25 @@ fn main() {
     let here = GridCell::containing(at.x, at.z);
     demo.order(PlayerCommand::Build {
         kind: BuildingKind::Campfire,
-        cell: GridCell {
-            z: here.z - 1,
-            ..here
-        },
-        rotation: 0,
+        spot: Spot::of_cell(
+            GridCell {
+                z: here.z - 1,
+                ..here
+            },
+            0,
+        ),
     });
     let spear = Recipe::Tool(ToolKind::Spear, ToolTier::Wood);
     demo.order(PlayerCommand::Craft(spear));
     demo.order(PlayerCommand::Build {
         kind: BuildingKind::Fence,
-        cell: GridCell {
-            x: here.x - 1,
-            ..here
-        },
-        rotation: 0,
+        spot: Spot::of_cell(
+            GridCell {
+                x: here.x - 1,
+                ..here
+            },
+            0,
+        ),
     });
     demo.report("made a fire, a spear and a fence");
     demo.wait_for(DayPhase::Night);

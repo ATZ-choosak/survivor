@@ -2,7 +2,6 @@
 //! kept is where buildings leave no room for them.
 
 use glam::{IVec2, Vec2, Vec3, Vec3Swizzles};
-use sim::{GridCell, config::BUILDING_CELL};
 
 use super::{
     Layer, PipelineBuilder,
@@ -26,8 +25,9 @@ const TILES: i32 = 20;
 const TUFTS: u32 = 256;
 /// Distances at which tiles change to the middle and to the far mesh.
 const NEAR: [f32; 2] = [7.0, 20.0];
-/// Building cells along one side of the map of covered ground.
-const COVERED: u32 = 1024;
+/// Side of a cell of the map of covered ground in metres, and cells along one side of it.
+const COVER_CELL: f32 = 0.5;
+const COVERED: u32 = 4096;
 /// Around the middle of the ship.
 const SHIP_RADIUS: f32 = 6.0;
 
@@ -82,42 +82,54 @@ impl Covered {
             bind_group,
             ship: ship.xz(),
         };
-        let middle = GridCell::containing(ship.x, ship.z);
-        let around = (SHIP_RADIUS / BUILDING_CELL).ceil() as i32;
-        for x in -around..=around {
-            for z in -around..=around {
-                let cell = GridCell {
-                    x: middle.x + x,
-                    z: middle.z + z,
-                };
-                this.set(queue, cell, false);
-            }
-        }
+        this.refresh(queue, ship.xz(), SHIP_RADIUS, |_| false);
         this
     }
 
-    /// Whether a building stands on a cell.
-    pub fn set(&self, queue: &wgpu::Queue, cell: GridCell, built: bool) {
-        let at = IVec2::new(cell.x, cell.z) + COVERED as i32 / 2;
+    /// Asks again about every place this close to `middle` whether a building stands there.
+    pub fn refresh(
+        &self,
+        queue: &wgpu::Queue,
+        middle: Vec2,
+        radius: f32,
+        is_built: impl Fn(Vec2) -> bool,
+    ) {
+        let half = COVERED as i32 / 2;
         // Lairs are far outside the island and have no grass.
-        if at.min_element() < 0 || at.max_element() >= COVERED as i32 {
+        let cell = |at: Vec2| {
+            ((at / COVER_CELL).floor().as_ivec2() + half)
+                .clamp(IVec2::ZERO, IVec2::splat(COVERED as i32))
+        };
+        let (low, high) = (cell(middle - radius), cell(middle + radius + COVER_CELL));
+        let size = (high - low).as_uvec2();
+        if size.min_element() == 0 {
             return;
         }
-        let covered = built || cell.centre().distance(self.ship) < SHIP_RADIUS;
+        let texels: Vec<u8> = (low.y..high.y)
+            .flat_map(|y| (low.x..high.x).map(move |x| IVec2::new(x, y)))
+            .map(|cell| {
+                let at = ((cell - half).as_vec2() + 0.5) * COVER_CELL;
+                u8::from(is_built(at) || at.distance(self.ship) < SHIP_RADIUS)
+            })
+            .collect();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.cells,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: at.x as u32,
-                    y: at.y as u32,
+                    x: low.x as u32,
+                    y: low.y as u32,
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
             },
-            &[u8::from(covered)],
-            wgpu::TexelCopyBufferLayout::default(),
-            super::extent([1, 1]),
+            &texels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.x),
+                rows_per_image: None,
+            },
+            super::extent(size.into()),
         );
     }
 }
@@ -218,7 +230,7 @@ mod tests {
         assert!(shader.contains(&format!("const TILE = {TILE:.1};")));
         assert!(shader.contains(&format!("const TILES = {TILES};")));
         assert!(shader.contains(&format!("const TUFTS = {TUFTS}u;")));
-        assert!(shader.contains(&format!("const BUILDING_CELL = {BUILDING_CELL:.1};")));
+        assert!(shader.contains(&format!("const COVER_CELL = {COVER_CELL:.1};")));
     }
 
     #[test]

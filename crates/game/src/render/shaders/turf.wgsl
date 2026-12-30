@@ -15,14 +15,14 @@ struct VertexOutput {
     @location(3) leaf: f32,
 }
 
-// 1 where a building or the ship stands, one texel per building cell. The middle is the origin.
+// 1 where a building or the ship stands, one texel per cell of this many metres. The middle is the origin.
 @group(1) @binding(0) var covered: texture_2d<u32>;
 
 // Must match render/turf.rs.
 const TILE = 5.0;
 const TILES = 20;
 const TUFTS = 256u;
-const BUILDING_CELL = 2.0;
+const COVER_CELL = 0.5;
 // Tufts further away than the reach are not in the pattern.
 const NOWHERE = vec4<f32>(0.0, 0.0, -1.0, 1.0);
 
@@ -44,7 +44,7 @@ fn height_at(at: vec2<f32>) -> f32 {
 
 fn is_covered(at: vec2<f32>) -> bool {
     let size = vec2<i32>(textureDimensions(covered));
-    let cell = vec2<i32>(floor(at / BUILDING_CELL)) + size / 2;
+    let cell = vec2<i32>(floor(at / COVER_CELL)) + size / 2;
     if any(cell < vec2<i32>(0)) || any(cell >= size) {
         return false;
     }

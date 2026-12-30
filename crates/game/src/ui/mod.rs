@@ -1,6 +1,6 @@
 //! Menus and HUD. Reads the game and answers with [`Command`]s; changes nothing itself.
 
-mod crafting;
+mod book;
 mod hud;
 mod icons;
 mod marks;
@@ -19,6 +19,7 @@ use winit::{event::WindowEvent, window::Window};
 
 use crate::{
     aim,
+    book::{Chapter, Entry},
     camera::Camera,
     render::UiFrame,
     screens::{Action, Origin, Screen},
@@ -54,10 +55,12 @@ pub enum Command {
     Quit,
     Craft(sim::Recipe),
     Mend(sim::ToolKind),
-    /// Shows what this station makes.
-    ShowStation(sim::Station),
-    /// Shows the details of this recipe.
-    Choose(sim::Recipe),
+    /// Turns the book to this part.
+    Turn(Chapter),
+    /// Shows the page of this entry.
+    Choose(Entry),
+    /// Takes a building out of the book, to be marked out.
+    Place(sim::BuildingKind),
     ClosePanels,
     /// Opens a page of the journal.
     Read(sim::NoteId),
@@ -103,11 +106,12 @@ pub struct GameView<'a> {
     pub camera: &'a Camera,
     pub sites: &'a Sites,
     pub ghost: Option<&'a Ghost>,
-    /// The building under the crosshair.
-    pub aimed_building: Option<&'a sim::Building>,
+    /// The building or blueprint under the crosshair.
+    pub aimed: Option<aim::Aimed<'a>>,
     /// What the use key would do.
     pub action: Option<aim::Action>,
     pub feed: &'a Feed,
+    pub map: &'a worldgen::Heightmap,
 }
 
 pub struct Ui {
@@ -215,10 +219,10 @@ fn show(ui: &mut egui::Ui, model: &mut Model) {
                 }
                 if let Some(note) = game.session.reading() {
                     story::page(ui, game.session.state(), note, model.commands);
-                } else if let Some(station) = game.session.crafting() {
+                } else if let Some(chapter) = game.session.book() {
                     let chosen = game.session.chosen();
                     let state = game.session.state();
-                    crafting::show(ui, state, station, chosen, model.commands);
+                    book::show(ui, state, chapter, chosen, model.commands);
                 }
             }
             // The game stays visible behind these.

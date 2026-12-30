@@ -4,7 +4,7 @@
 use glam::{Vec3, Vec3Swizzles};
 use sim::{
     BossAttack, BossKind, BossState, DayPhase, EnemyKind, EntityId, GameEvent, GameState, NodeKind,
-    PlayerAction, SupplyKind, Target, ToolKind, config,
+    PlayerAction, ResourceKind, Stance, Strike, SupplyKind, Target, ToolKind, config,
 };
 use worldgen::Heightmap;
 
@@ -174,10 +174,83 @@ impl Ears {
             GameEvent::PlayerDied => cues.push(inside(Sound::Death)),
             // The state of the boss tells the same.
             GameEvent::BossHunts(_) | GameEvent::BossFlees(_) => {}
+            GameEvent::EnemyThreatens { id, .. } => {
+                // The throat gives away what is coming.
+                if let Some(known) = self.enemies.iter_mut().find(|known| known.id == *id) {
+                    known.quiet = known.quiet.max(2.0);
+                    let sound = match known.kind {
+                        EnemyKind::Crawler => Sound::CrawlerGrowl,
+                        EnemyKind::Brute => Sound::BruteGrowl,
+                    };
+                    cues.push(Cue {
+                        pitch: 1.25,
+                        ..at(sound, known.at)
+                    });
+                }
+            }
+            GameEvent::EnemyStrikes { id, strike } => self.strike(*id, *strike, cues),
+            GameEvent::EnemyGuarded { id } => {
+                if let Some(known) = self.enemies.iter().find(|known| known.id == *id) {
+                    cues.push(at(Sound::HitWood, known.at));
+                }
+            }
+            GameEvent::EnemyEvaded { id } => {
+                if let Some(known) = self.enemies.iter().find(|known| known.id == *id) {
+                    cues.push(Cue {
+                        pitch: 0.8,
+                        ..at(Sound::Swing, known.at)
+                    });
+                }
+            }
+            GameEvent::SpitBurst(place) => cues.push(Cue {
+                volume: 0.6,
+                pitch: 1.5,
+                ..at(Sound::Splash, *place)
+            }),
+            GameEvent::Splashed { speed } => cues.push(Cue {
+                volume: (0.25 + 0.12 * speed).min(1.3),
+                pitch: (1.25 - 0.05 * speed).max(0.85),
+                ..at(Sound::Splash, state.player.position + Vec3::Y * 0.5)
+            }),
+            GameEvent::BlueprintPlaced { .. } => cues.push(Cue {
+                volume: 0.5,
+                pitch: 1.3,
+                ..at(Sound::HitWood, me)
+            }),
+            GameEvent::Supplied { material, .. } => {
+                let sound = match material {
+                    ResourceKind::Stone
+                    | ResourceKind::Scrap
+                    | ResourceKind::Iron
+                    | ResourceKind::Nails
+                    | ResourceKind::IronOre
+                    | ResourceKind::Coal => Sound::Mine,
+                    ResourceKind::Wood
+                    | ResourceKind::Fiber
+                    | ResourceKind::Rope
+                    | ResourceKind::Canvas
+                    | ResourceKind::Resin
+                    | ResourceKind::Coconut
+                    | ResourceKind::Herb
+                    | ResourceKind::Bone
+                    | ResourceKind::VenomGland
+                    | ResourceKind::PhosphorGland
+                    | ResourceKind::Plank
+                    | ResourceKind::Pulley
+                    | ResourceKind::Meat
+                    | ResourceKind::Fish => Sound::Chop,
+                };
+                cues.push(Cue {
+                    volume: 0.55,
+                    pitch: 1.15,
+                    ..at(sound, me)
+                });
+            }
+            GameEvent::BuildingPlaced { .. } => cues.push(at(Sound::HitWood, me)),
+            GameEvent::Dismantled { .. } => cues.push(at(Sound::WoodBreak, me)),
             // These have no sound yet.
             GameEvent::LootPickedUp(_)
             | GameEvent::ToolCrafted { .. }
-            | GameEvent::BuildingPlaced { .. }
             | GameEvent::Crafted(_)
             | GameEvent::ToolMended(_)
             | GameEvent::SupplyUsed(_)
@@ -210,6 +283,35 @@ impl Ears {
             | GameEvent::TempleFell
             | GameEvent::Whisper
             | GameEvent::Escaped => {}
+        }
+    }
+
+    /// The attack itself.
+    fn strike(&mut self, id: EntityId, strike: Strike, cues: &mut Vec<Cue>) {
+        let Some(known) = self.enemies.iter_mut().find(|known| known.id == id) else {
+            return;
+        };
+        known.quiet = known.quiet.max(2.0);
+        let throat = match known.kind {
+            EnemyKind::Crawler => Sound::CrawlerAttack,
+            EnemyKind::Brute => Sound::BruteAttack,
+        };
+        match strike {
+            Strike::Bite | Strike::Lunge | Strike::Pounce | Strike::Sweep | Strike::Charge => {
+                cues.push(at(throat, known.at));
+            }
+            Strike::Spit => cues.push(Cue {
+                pitch: 1.35,
+                ..at(throat, known.at)
+            }),
+            Strike::Slam => {
+                cues.push(at(throat, known.at));
+                cues.push(Cue {
+                    volume: 0.6,
+                    pitch: 1.2,
+                    ..at(Sound::BossSlam, known.at)
+                });
+            }
         }
     }
 
@@ -271,7 +373,7 @@ impl Ears {
             }
             Target::Building(id) => {
                 if let Some(building) = state.buildings.iter().find(|b| b.id == id) {
-                    let middle = building.cell.centre();
+                    let middle = building.centre();
                     let ground = map.height_at(middle.x, middle.y);
                     self.struck = Vec3::new(middle.x, ground + 0.6, middle.y);
                     if amount >= 2.0 {
@@ -317,7 +419,6 @@ impl Ears {
         }
         if player.swimming {
             if !before.swimming {
-                cues.push(at(Sound::Splash, feet + Vec3::Y));
                 walked = 0.0;
             } else if walked > 1.9 {
                 cues.push(at(Sound::Stroke, feet + Vec3::Y));
@@ -421,7 +522,21 @@ impl Ears {
                 known.quiet = known.quiet.max(2.0);
             } else if known.quiet <= 0.0 {
                 known.quiet = 4.0 + 6.0 * chance.roll();
-                cues.push(at(growl, place));
+                cues.push(match enemy.stance {
+                    // Whoever lies in wait is silent. Only a twig cracks now and then.
+                    Stance::Lurk { .. } | Stance::Climb { .. } | Stance::Perch { .. } => {
+                        at(Sound::StepGrass, place)
+                    }
+                    Stance::Rush
+                    | Stance::Flank { .. }
+                    | Stance::Circle { .. }
+                    | Stance::Windup { .. }
+                    | Stance::Strike { .. }
+                    | Stance::Recover { .. }
+                    | Stance::Sidestep { .. }
+                    | Stance::Guard { .. }
+                    | Stance::Retreat { .. } => at(growl, place),
+                });
             }
             known.cooldown = enemy.attack_cooldown_ticks;
         }
@@ -662,19 +777,15 @@ mod tests {
         let id = EntityId(900);
         let kind = EnemyKind::Brute;
         let position = listener.state.player.position + Vec3::X * 5.0;
-        listener.state.enemies.push(Enemy {
-            id,
-            kind,
-            position,
-            hp: 10.0,
-            attack_cooldown_ticks: 0,
-            target: sim::EnemyTarget::Player,
-            venom_ticks: 0,
-            held_ticks: 0,
-        });
+        listener.state.enemies.push(Enemy::new(id, kind, position));
         assert_eq!(listener.hear(&[]), []);
         listener.state.enemies[0].attack_cooldown_ticks = 60;
-        assert_eq!(listener.hear(&[]), [Sound::BruteAttack]);
+        assert_eq!(listener.hear(&[]), [Sound::BruteAttack], "chews on a wall");
+        let strike = Strike::Sweep;
+        let heard = listener.hear(&[GameEvent::EnemyThreatens { id, strike }]);
+        assert_eq!(heard, [Sound::BruteGrowl]);
+        let heard = listener.hear(&[GameEvent::EnemyStrikes { id, strike }]);
+        assert_eq!(heard, [Sound::BruteAttack]);
         listener.state.enemies.clear();
         let died = GameEvent::EnemyDefeated { id, kind };
         assert_eq!(listener.hear(&[died]), [Sound::BruteDie]);
@@ -722,16 +833,9 @@ mod tests {
     fn time_per_frame() {
         let mut listener = Listener::new();
         for i in 0..40 {
-            listener.state.enemies.push(Enemy {
-                id: EntityId(900 + i),
-                kind: EnemyKind::Crawler,
-                position: listener.state.player.position + Vec3::X * i as f32,
-                hp: 10.0,
-                target: sim::EnemyTarget::Player,
-                attack_cooldown_ticks: 0,
-                venom_ticks: 0,
-                held_ticks: 0,
-            });
+            let position = listener.state.player.position + Vec3::X * i as f32;
+            let enemy = Enemy::new(EntityId(900 + i), EnemyKind::Crawler, position);
+            listener.state.enemies.push(enemy);
         }
         let feet = listener.state.player.position;
         let camera = crate::camera::Camera::new(feet + Vec3::Y * 1.65, 0.3, -0.7);

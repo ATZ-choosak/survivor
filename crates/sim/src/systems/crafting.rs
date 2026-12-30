@@ -83,12 +83,16 @@ impl Recipe {
                 Iron => at(Forge, 1, &[(Scrap, 3), (Wood, 1)]),
                 Nails => at(Forge, 8, &[(Iron, 1)]),
                 Wood | Stone | Fiber | Scrap | Canvas | Resin | Coconut | Herb | Bone
-                | VenomGland | PhosphorGland | IronOre | Coal | Meat => None,
+                | VenomGland | PhosphorGland | IronOre | Coal | Meat | Fish => None,
             },
             Self::Smelt => at(Forge, 2, &[(IronOre, 2), (Coal, 1)]),
             Self::Supply(kind) => match kind {
                 SupplyKind::Meal => at(Campfire, 1, &[(Coconut, 1)]),
                 SupplyKind::Roast => at(Campfire, 1, &[(Meat, 1)]),
+                SupplyKind::GrilledFish => at(Campfire, 1, &[(Fish, 1)]),
+                SupplyKind::SmokedMeat => at(Campfire, 3, &[(Meat, 2), (Wood, 2)]),
+                SupplyKind::FishSoup => at(Campfire, 1, &[(Fish, 2), (Coconut, 1)]),
+                SupplyKind::Stew => at(Campfire, 1, &[(Meat, 2), (Herb, 1), (Coconut, 1)]),
                 SupplyKind::Bandage => at(Campfire, 1, &[(Fiber, 4)]),
                 SupplyKind::Water => at(Campfire, 2, &[(Coconut, 1)]),
                 SupplyKind::Antidote => at(Campfire, 1, &[(Herb, 2)]),
@@ -145,7 +149,7 @@ impl GameState {
                 || matches!(building.condition, Condition::Active { .. });
             building.kind.station() == Some(station)
                 && works
-                && building.cell.centre().distance(at) <= range
+                && building.centre().distance(at) <= range
         })
     }
 
@@ -180,7 +184,8 @@ impl GameState {
         Ok(spec)
     }
 
-    pub(super) fn has_part(&self, part: Option<ShipPart>) -> Result<(), Rejection> {
+    /// Whether this part is on the ship, for what needs one.
+    pub fn has_part(&self, part: Option<ShipPart>) -> Result<(), Rejection> {
         match part {
             Some(part) if !self.shipyard.installed.contains(&part) => {
                 Err(Rejection::NeedsPart(part))

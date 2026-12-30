@@ -1,5 +1,5 @@
 use glam::{Vec2, Vec3};
-use sim::{config::*, save, *};
+use sim::{Blueprint, Spot, Stance, config::*, save, *};
 
 struct Plane {
     /// Rise per metre along +x.
@@ -121,8 +121,10 @@ fn sprint_drains_stamina_then_falls_back_to_walking() {
         sprint: true,
         ..FORWARD
     };
+    // Above the tide.
+    let dry = Land(|_, _| 2.0);
     let mut state = new_game();
-    run(&mut state, sprint, &FLAT, TICK_HZ);
+    run(&mut state, sprint, &dry, TICK_HZ);
     assert_near(-state.player.position.z, SPRINT_SPEED, 1e-3);
     assert_near(
         state.player.stamina,
@@ -130,13 +132,13 @@ fn sprint_drains_stamina_then_falls_back_to_walking() {
         1e-3,
     );
 
-    run(&mut state, sprint, &FLAT, 10 * TICK_HZ);
+    run(&mut state, sprint, &dry, 10 * TICK_HZ);
     assert!(state.player.stamina >= 0.0);
     let before = state.player.position;
-    run(&mut state, sprint, &FLAT, TICK_HZ);
+    run(&mut state, sprint, &dry, TICK_HZ);
     assert_near(state.player.position.distance(before), WALK_SPEED, 1e-3);
 
-    run(&mut state, PlayerInput::default(), &FLAT, 20 * TICK_HZ);
+    run(&mut state, PlayerInput::default(), &dry, 20 * TICK_HZ);
     assert_eq!(state.player.stamina, PLAYER_MAX_STAMINA);
 }
 
@@ -531,7 +533,7 @@ fn parts_install_only_within_ship_range() {
 #[test]
 fn saves_with_impossible_values_are_rejected() {
     type Break = fn(&mut GameState);
-    let cases: [(&str, Break); 22] = [
+    let cases: [(&str, Break); 24] = [
         ("tick", |s| s.tick = u64::MAX),
         ("day", |s| s.day_night.day = u32::MAX),
         ("time of day", |s| s.day_night.elapsed_ticks = DAY_TICKS),
@@ -540,13 +542,23 @@ fn saves_with_impossible_values_are_rejected() {
         ("position", |s| s.player.position.x = 1e38),
         ("id", |s| s.pickups[0].id = EntityId(3)),
         ("duplicate id", |s| s.pickups[0].id = s.enemies[0].id),
-        ("duplicate cell", |s| {
-            let id = s.allocate_id();
-            let copy = s.buildings[0].clone();
-            s.buildings.push(Building { id, ..copy });
+        ("building", |s| s.buildings[0].spot.yaw = 7.0),
+        ("building", |s| s.buildings[0].spot.middle.x = 1e30),
+        ("building", |s| s.buildings[0].spot.base = Some(1e30)),
+        ("building condition", |s| {
+            s.buildings[0].condition = Condition::Open;
         }),
-        ("building", |s| s.buildings[0].rotation = 4),
-        ("building", |s| s.buildings[0].cell.x = i32::MIN),
+        ("blueprint", |s| {
+            let id = s.allocate_id();
+            let (kind, spot) = (BuildingKind::Wall, s.buildings[0].spot);
+            let delivered = vec![5];
+            s.blueprints.push(Blueprint {
+                id,
+                kind,
+                spot,
+                delivered,
+            });
+        }),
         ("building hp", |s| s.buildings[0].hp = 0.0),
         ("enemy hp", |s| s.enemies[0].hp = 1e9),
         ("enemy cooldown", |s| {
@@ -583,8 +595,7 @@ fn saves_with_impossible_values_are_rejected() {
         state.buildings.push(Building {
             id,
             kind: BuildingKind::Fence,
-            cell: GridCell { x: 0, z: 0 },
-            rotation: 0,
+            spot: Spot::of_cell(GridCell { x: 0, z: 0 }, 0),
             hp: 1.0,
             condition: Condition::Ready,
         });
@@ -598,6 +609,10 @@ fn saves_with_impossible_values_are_rejected() {
             attack_cooldown_ticks: 0,
             venom_ticks: 0,
             held_ticks: 0,
+            stance: Stance::Rush,
+            facing: Vec2::NEG_Y,
+            velocity: Vec3::ZERO,
+            wary_ticks: 0,
         });
         state.nodes.push(Node {
             kind: NodeKind::Palm,

@@ -38,6 +38,8 @@ struct Globals {
     lamp_colors: array<vec4<f32>, 8>,
     // Creatures that stand in the light of the lamps: middle and radius.
     shades: array<vec4<f32>, 12>,
+    // Rings on the water: middle, seconds since it began, and strength.
+    ripples: array<vec4<f32>, 12>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;

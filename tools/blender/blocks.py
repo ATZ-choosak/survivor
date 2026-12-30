@@ -22,7 +22,7 @@ from art import F
 FILE = os.path.join(art.ROOT, "target", "blender", "blocks.json")
 # In the order of `Material` in shapes.rs, with the surface that the shader lays over it.
 PLAIN, WOOD, STONE, METAL, CLOTH, ROPE, HIDE = range(7)
-SURFACE = {WOOD: "plank", STONE: "rock", METAL: "metal", CLOTH: "cloth", ROPE: "rope", HIDE: "hide"}
+SURFACE = {WOOD: "plank", STONE: "rock", METAL: "metal", CLOTH: "cloth", ROPE: "rope", HIDE: "hide", 7: "bark", 8: "soil"}
 FOLDERS = {"building": "buildings", "part": "ship_parts", "resource": "items", "supply": "items", "tool": "items"}
 
 

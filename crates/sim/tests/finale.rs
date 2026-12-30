@@ -4,7 +4,7 @@ mod common;
 
 use common::duel;
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use sim::{config::*, save, *};
+use sim::{Spot, Stance, config::*, save, *};
 
 struct Land<F>(F);
 
@@ -204,6 +204,10 @@ fn a_ship_lost_on_the_last_tick_does_not_leave_and_can_be_repaired_under_attack(
         attack_cooldown_ticks: 0,
         venom_ticks: 0,
         held_ticks: 0,
+        stance: Stance::Rush,
+        facing: Vec2::NEG_Y,
+        velocity: Vec3::ZERO,
+        wary_ticks: 0,
     });
     let events = run_on(&mut state, IDLE, &MEADOW, 1);
     assert_eq!(events.last(), Some(&GameEvent::DepartureFailed));
@@ -230,6 +234,10 @@ fn a_crawler_on_its_way_to_the_ship_turns_on_a_player_close_by() {
             attack_cooldown_ticks: 0,
             venom_ticks: 0,
             held_ticks: 0,
+            stance: Stance::Rush,
+            facing: Vec2::NEG_Y,
+            velocity: Vec3::ZERO,
+            wary_ticks: 0,
         });
         run_on(&mut state, IDLE, &MEADOW, 1);
         assert_eq!(state.enemies[0].target, target);
@@ -389,9 +397,25 @@ fn survivor(state: &GameState) -> PlayerInput {
         let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;
         let range = ATTACK_RANGE + enemy.kind.spec().speed * lead;
         let swinging = matches!(state.player.action, PlayerAction::Attack { .. });
+        // Back from whoever winds up, and a dodge if that is not enough.
+        let coming = (state.enemies.iter())
+            .filter(|other| other.position.distance(at) < 5.0)
+            .filter_map(|other| match other.stance {
+                Stance::Windup { ticks_left, .. } => Some(ticks_left),
+                Stance::Strike { .. } => Some(0),
+                _ => None,
+            })
+            .min();
+        let danger = coming.is_some_and(|ticks| ticks < 24);
+        let caught = (state.enemies.iter()).any(|other| {
+            matches!(other.stance, Stance::Strike { landed: false, .. })
+                && other.position.distance(at) < 2.4
+        });
         PlayerInput {
-            attack: distance < range,
-            movement: if swinging && distance < ENEMY_REACH + 0.5 {
+            attack: distance < range && !danger,
+            dodge: caught && state.player.stamina >= DODGE_STAMINA,
+            sprint: danger,
+            movement: if danger || swinging && distance < ENEMY_REACH + 0.5 {
                 Vec2::NEG_Y
             } else {
                 Vec2::ZERO
@@ -462,13 +486,39 @@ fn survivor(state: &GameState) -> PlayerInput {
             walk_to(pickup.position)
         };
     }
-    let yields = |node: &&Node| {
-        let useful = |c: &(ResourceKind, u32)| shortage.contains_key(&c.0);
-        node.stands() && node.kind.yields().iter().any(useful)
-    };
-    let nearest_node = (state.nodes.iter())
-        .filter(yields)
-        .min_by(|a, b| a.position.distance(at).total_cmp(&b.position.distance(at)));
+    // Asked once for each kind, because there are many thousand nodes.
+    let useful: Vec<NodeKind> = [
+        NodeKind::Palm,
+        NodeKind::Tree,
+        NodeKind::Rock,
+        NodeKind::Wreck,
+        NodeKind::IronVein,
+        NodeKind::CoalSeam,
+    ]
+    .into_iter()
+    .filter(|kind| kind.yields().iter().any(|c| shortage.contains_key(&c.0)))
+    .collect();
+    fn nearest<'a>(
+        nodes: impl Iterator<Item = &'a Node>,
+        useful: &[NodeKind],
+        at: Vec3,
+    ) -> Option<&'a Node> {
+        let mut best = None;
+        let mut least = f32::INFINITY;
+        for node in nodes {
+            let distance = node.position.distance_squared(at);
+            if distance < least && useful.contains(&node.kind) && node.stands() {
+                least = distance;
+                best = Some(node);
+            }
+        }
+        best
+    }
+    // The whole forest only if there is nothing close.
+    const CLOSE: f32 = 40.0;
+    let nearest_node = nearest(state.nodes_near(at.xz(), CLOSE), &useful, at)
+        .filter(|node| node.position.distance(at) <= CLOSE)
+        .or_else(|| nearest(state.nodes.iter(), &useful, at));
     if let Some(node) = nearest_node {
         let close = node.position.distance(at) < node.kind.radius() + HARVEST_REACH - 0.4;
         return PlayerInput {
@@ -487,7 +537,7 @@ fn survivor(state: &GameState) -> PlayerInput {
     if let Goal::Craft(recipe) = goal {
         let station = recipe.spec().map(|spec| spec.station);
         let bench = (state.buildings.iter()).find(|b| b.kind.station() == station);
-        camp = bench.map_or(camp, |b| b.cell.centre().extend(0.0).xzy());
+        camp = bench.map_or(camp, |b| b.centre().extend(0.0).xzy());
     }
     let ready = shortage.is_empty();
     match goal {
@@ -504,12 +554,16 @@ fn survivor(state: &GameState) -> PlayerInput {
                     x: here.x + x,
                     z: here.z + z,
                 })
-                .find(|cell| !state.buildings.iter().any(|b| b.cell == *cell))
+                .find(|cell| {
+                    !state
+                        .buildings
+                        .iter()
+                        .any(|b| b.distance(cell.centre()) == 0.0)
+                })
                 .unwrap();
             return command(PlayerCommand::Build {
                 kind,
-                cell,
-                rotation: 0,
+                spot: Spot::of_cell(cell, 0),
             });
         }
         Goal::Rekindle if ready => {
@@ -572,6 +626,8 @@ fn a_run_can_be_played_from_the_first_day_to_the_escape() {
         // Rarely, because a long run would spend most of its time on this.
         if ticks % 9_973 == 0 {
             state = save::from_json(&save::to_json(&state, 1).unwrap(), 1).unwrap();
+            // As the game does, or every search would go through the whole forest.
+            state.grow_nodes(&ground);
         }
     }
     let beaten = events

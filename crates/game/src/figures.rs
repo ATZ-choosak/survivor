@@ -575,6 +575,8 @@ pub struct Look {
     pub glow: Vec3,
     pub fade: f32,
     pub wear: f32,
+    /// How far it leans back and to its left, in radians. Goes over into another smoothly.
+    pub lean: Vec2,
 }
 
 impl Default for Look {
@@ -584,6 +586,7 @@ impl Default for Look {
             glow: Vec3::ZERO,
             fade: 0.0,
             wear: 0.0,
+            lean: Vec2::ZERO,
         }
     }
 }
@@ -601,6 +604,7 @@ struct Track {
     yaw: f32,
     speed: f32,
     scale: f32,
+    lean: Vec2,
     seen: bool,
 }
 
@@ -691,6 +695,7 @@ impl Figures {
                 yaw,
                 speed,
                 scale: look.scale,
+                lean: look.lean,
                 seen: true,
             });
             self.tracks.len() - 1
@@ -704,6 +709,7 @@ impl Figures {
         }
         track.at = at;
         track.scale = look.scale;
+        track.lean += (look.lean - track.lean) * (1.0 - (-11.0 * step).exp());
         track.seen = true;
         let turn = yaw - track.yaw;
         track.yaw += turn.sin().atan2(turn.cos()) * (1.0 - (-9.0 * step).exp());
@@ -821,6 +827,7 @@ impl Figures {
             let seconds = figurine(track.model).movements[Clip::Die as usize].seconds;
             track.phase = (track.phase + step / seconds).min(1.0);
             track.blend = (track.blend + step / FADE).min(1.0);
+            track.lean *= (-6.0 * step).exp();
         }
         self.fallen.retain(|fallen| fallen.age < LIE + SINK);
         for i in 0..self.fallen.len() {
@@ -859,7 +866,9 @@ impl Figures {
             return None;
         }
         let first = self.bones.len();
-        let around = Quat::from_rotation_y(track.yaw);
+        let around = Quat::from_rotation_y(track.yaw)
+            * Quat::from_rotation_x(track.lean.x)
+            * Quat::from_rotation_z(track.lean.y);
         let origin = track.at - Vec3::Y * sunk;
         let middle = track.at + Vec3::Y * 1.3 * look.scale;
         self.add(track.model, middle, 3.0 * look.scale, true, look);

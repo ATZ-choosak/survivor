@@ -5,7 +5,7 @@ use glam::Vec2;
 
 use crate::model::{
     AnimalKind, BossAttack, BossKind, BuildingKind, EnemyKind, HerbKind, LandmarkKind, Loot,
-    NodeKind, ResourceKind, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
+    NodeKind, ResourceKind, ShipPart, Station, Strike, SupplyKind, ToolKind, ToolTier,
 };
 
 pub const TICK_HZ: u32 = 64;
@@ -49,8 +49,17 @@ pub const FLOAT_DEPTH: f32 = 1.5;
 pub const SWIM_FACTOR: f32 = 0.6;
 /// How fast a swimmer takes on the wanted speed, per tick.
 pub const SWIM_GRIP: f32 = 0.07;
-/// Share of the speed at which a diver at rest rises.
+/// Share of the speed at which a diver at rest rises, and the most of it far below the surface.
 pub const BUOYANCY: f32 = 0.10;
+pub const BUOYANCY_MAX: f32 = 0.40;
+/// Water up to the chest leaves this share of the speed on foot.
+pub const WADE_FACTOR: f32 = 0.45;
+/// Water over the ankles and no more holds nobody back.
+pub const WADE_FROM: f32 = 0.25;
+/// Below this depth of water a river pulls at nobody's legs.
+pub const FLOW_DEPTH: f32 = 0.35;
+/// This deep in the water, somebody has got into it.
+pub const SPLASH_DEPTH: f32 = 0.45;
 /// Looking down more steeply than this, a swimmer dives. In radians.
 pub const DIVE_PITCH: f32 = 0.35;
 /// Swimmers use up their breath this many times more slowly.
@@ -84,6 +93,22 @@ pub const SHIP_RANGE: f32 = 6.0;
 pub const BUILDING_CELL: f32 = 2.0;
 /// Furthest distance from the player to the middle of a cell to build on or repair.
 pub const BUILD_RANGE: f32 = 5.0;
+/// How close the player has to be to bring something to a blueprint, beyond its edge.
+pub const SUPPLY_RANGE: f32 = 3.5;
+pub const BLUEPRINT_MAX: usize = 200;
+/// Parts of a house are this wide, a storey is this high, and its floor this thick.
+pub const MODULE: f32 = 3.0;
+pub const STOREY: f32 = 2.6;
+pub const SLAB: f32 = 0.15;
+/// How far a foundation reaches above and below its underside.
+pub const FOUNDATION: f32 = 0.3;
+pub const FOUNDATION_DEPTH: f32 = 1.6;
+/// How much higher the upper end of a roof is than the lower one.
+pub const ROOF_RISE: f32 = 1.8;
+/// Floors, stairs and roofs up to this height are stepped onto.
+pub const STEP_HEIGHT: f32 = 0.45;
+/// From the feet to the top of the head.
+pub const BODY_HEIGHT: f32 = 1.75;
 /// Largest height difference between a cell's middle and its corners.
 pub const MAX_BUILD_RISE: f32 = 0.8;
 /// How close a station has to be to craft at it, and to build what needs it.
@@ -148,7 +173,9 @@ pub const STEEL_TRAP_DAMAGE: f32 = 45.0;
 pub const STEEL_TRAP_TICKS: u32 = seconds(4);
 /// Per interval, to everybody who stands in burning pitch.
 pub const MOAT_DAMAGE: f32 = 9.0;
-/// Lit pitch sets off more pitch this many cells away, once it has burned for this long.
+/// Lit pitch sets off more pitch this far away, from middle to middle, once it has burned for
+/// this long.
+pub const MOAT_SPREAD_RANGE: f32 = 2.9;
 pub const MOAT_SPREAD_TICKS: u32 = 16;
 pub const ALARM_RANGE: f32 = 9.0;
 /// Enemies smell bait from this far.
@@ -279,15 +306,11 @@ pub struct BuildingSpec {
     pub station: Option<Station>,
     /// Has to be installed on the ship.
     pub part: Option<ShipPart>,
-    /// Height of a kind that blocks movement; it fills its whole cell.
-    pub solid_height: Option<f32>,
 }
 
 impl BuildingKind {
     pub const fn spec(self) -> BuildingSpec {
         use ResourceKind::*;
-        /// Low enough for the player to jump onto, so nobody can wall themselves in.
-        const SOLID: Option<f32> = Some(1.0);
         const WOOD: Cost = &[(Wood, 1)];
         const IRON: Cost = &[(Scrap, 1)];
         let simple = BuildingSpec {
@@ -296,13 +319,11 @@ impl BuildingKind {
             repair: WOOD,
             station: None,
             part: None,
-            solid_height: None,
         };
         match self {
             Self::Fence => BuildingSpec {
                 max_hp: 150.0,
                 cost: &[(Wood, 4)],
-                solid_height: SOLID,
                 ..simple
             },
             Self::Torch => BuildingSpec {
@@ -319,7 +340,6 @@ impl BuildingKind {
                 max_hp: 400.0,
                 cost: &[(Wood, 8), (Fiber, 3)],
                 station: Some(Station::Campfire),
-                solid_height: SOLID,
                 ..simple
             },
             Self::Forge => BuildingSpec {
@@ -327,7 +347,6 @@ impl BuildingKind {
                 cost: &[(Stone, 10), (Wood, 4), (Scrap, 6)],
                 repair: &[(Stone, 1)],
                 station: Some(Station::Bench),
-                solid_height: SOLID,
                 ..simple
             },
             Self::CartographyTable => BuildingSpec {
@@ -335,14 +354,12 @@ impl BuildingKind {
                 cost: &[(Plank, 4), (Canvas, 1)],
                 station: Some(Station::Bench),
                 part: Some(ShipPart::Rudder),
-                solid_height: SOLID,
                 ..simple
             },
             Self::ThornFence => BuildingSpec {
                 max_hp: 240.0,
                 cost: &[(Plank, 4), (Rope, 1)],
                 station: Some(Station::Bench),
-                solid_height: SOLID,
                 ..simple
             },
             Self::SpikeTrap => BuildingSpec {
@@ -389,7 +406,6 @@ impl BuildingKind {
                 repair: &[(Fiber, 2)],
                 station: Some(Station::Bench),
                 part: Some(ShipPart::Sail),
-                ..simple
             },
             Self::Hammock => BuildingSpec {
                 max_hp: 50.0,
@@ -397,7 +413,6 @@ impl BuildingKind {
                 repair: &[(Fiber, 2)],
                 station: Some(Station::Bench),
                 part: Some(ShipPart::Sail),
-                ..simple
             },
             Self::Generator => BuildingSpec {
                 max_hp: 180.0,
@@ -405,7 +420,6 @@ impl BuildingKind {
                 repair: IRON,
                 station: Some(Station::Forge),
                 part: Some(ShipPart::Engine),
-                solid_height: SOLID,
             },
             Self::Spotlight => BuildingSpec {
                 max_hp: 60.0,
@@ -413,6 +427,75 @@ impl BuildingKind {
                 repair: IRON,
                 station: Some(Station::Forge),
                 part: Some(ShipPart::Engine),
+            },
+            Self::Foundation => BuildingSpec {
+                max_hp: 600.0,
+                cost: &[(Stone, 4), (Wood, 3)],
+                repair: &[(Stone, 1)],
+                ..simple
+            },
+            Self::Floor => BuildingSpec {
+                max_hp: 200.0,
+                cost: &[(Wood, 4)],
+                ..simple
+            },
+            Self::Wall => BuildingSpec {
+                max_hp: 260.0,
+                cost: &[(Wood, 5)],
+                ..simple
+            },
+            Self::WindowWall => BuildingSpec {
+                max_hp: 220.0,
+                cost: &[(Wood, 5), (Fiber, 1)],
+                ..simple
+            },
+            Self::StoneWall => BuildingSpec {
+                max_hp: 700.0,
+                cost: &[(Stone, 8), (Wood, 2)],
+                repair: &[(Stone, 1)],
+                station: Some(Station::Bench),
+                ..simple
+            },
+            Self::HalfWall => BuildingSpec {
+                max_hp: 140.0,
+                cost: &[(Wood, 2)],
+                ..simple
+            },
+            Self::Doorway => BuildingSpec {
+                max_hp: 220.0,
+                cost: &[(Wood, 4)],
+                ..simple
+            },
+            Self::Door => BuildingSpec {
+                max_hp: 220.0,
+                cost: &[(Wood, 6), (Fiber, 2)],
+                ..simple
+            },
+            Self::Stairs => BuildingSpec {
+                max_hp: 200.0,
+                cost: &[(Wood, 6)],
+                ..simple
+            },
+            Self::Roof => BuildingSpec {
+                max_hp: 160.0,
+                cost: &[(Wood, 3), (Fiber, 4)],
+                repair: &[(Fiber, 2)],
+                ..simple
+            },
+            Self::Gable => BuildingSpec {
+                max_hp: 160.0,
+                cost: &[(Wood, 3)],
+                ..simple
+            },
+            Self::Pillar => BuildingSpec {
+                max_hp: 240.0,
+                cost: &[(Wood, 2)],
+                ..simple
+            },
+            Self::Bed => BuildingSpec {
+                max_hp: 80.0,
+                cost: &[(Wood, 5), (Fiber, 8)],
+                repair: &[(Fiber, 2)],
                 ..simple
             },
         }
@@ -437,7 +520,20 @@ impl BuildingKind {
             | Self::Tent
             | Self::Hammock
             | Self::Generator
-            | Self::Spotlight => None,
+            | Self::Spotlight
+            | Self::Foundation
+            | Self::Floor
+            | Self::Wall
+            | Self::WindowWall
+            | Self::StoneWall
+            | Self::HalfWall
+            | Self::Doorway
+            | Self::Door
+            | Self::Stairs
+            | Self::Roof
+            | Self::Gable
+            | Self::Pillar
+            | Self::Bed => None,
         }
     }
 
@@ -461,7 +557,20 @@ impl BuildingKind {
             | Self::Bait
             | Self::Tent
             | Self::Hammock
-            | Self::Spotlight => 0,
+            | Self::Spotlight
+            | Self::Foundation
+            | Self::Floor
+            | Self::Wall
+            | Self::WindowWall
+            | Self::StoneWall
+            | Self::HalfWall
+            | Self::Doorway
+            | Self::Door
+            | Self::Stairs
+            | Self::Roof
+            | Self::Gable
+            | Self::Pillar
+            | Self::Bed => 0,
         }
     }
 }
@@ -510,6 +619,15 @@ pub const SEA_ANIMAL_DEPTH: f32 = 4.5;
 /// How long a shark circles before it bites.
 pub const SHARK_CIRCLES_TICKS: u32 = seconds(5);
 pub const SHARK_CHASE_TICKS: u32 = seconds(9);
+/// Fish around a player who is near water, how far from them they come and go, and the water that
+/// they need.
+pub const FISH: usize = 9;
+pub const FISH_NEAR: f32 = 6.0;
+pub const FISH_FAR: f32 = 26.0;
+pub const FISH_GONE: f32 = 45.0;
+pub const FISH_DEPTH: f32 = 0.5;
+/// Fish bear somebody who stands still or wades slowly this close.
+pub const FISH_CALM: f32 = 0.7;
 /// How wide an animal is for a blow or a bolt.
 pub const ANIMAL_RADIUS: f32 = 0.5;
 /// Thirst that one mouthful from a river quenches.
@@ -568,6 +686,11 @@ impl AnimalKind {
                 speed: 8.4,
                 damage: 0.0,
             },
+            Self::Fish => CreatureSpec {
+                max_hp: 4.0,
+                speed: 3.4,
+                damage: 0.0,
+            },
         }
     }
 
@@ -584,15 +707,20 @@ impl AnimalKind {
             Self::Alligator => 6.5,
             Self::Fox => 12.0,
             Self::Rabbit => 9.0,
+            Self::Fish => 3.6,
         }
     }
 
     /// Its teeth or claws reach this far from its middle.
     pub const fn reach(self) -> f32 {
         match self {
-            Self::Deer | Self::Boar | Self::Goat | Self::Wolf | Self::Fox | Self::Rabbit => {
-                ENEMY_REACH
-            }
+            Self::Deer
+            | Self::Boar
+            | Self::Goat
+            | Self::Wolf
+            | Self::Fox
+            | Self::Rabbit
+            | Self::Fish => ENEMY_REACH,
             Self::Shark | Self::Turtle => 1.7,
             Self::Bear => ENEMY_REACH + 0.4,
             Self::Alligator => ENEMY_REACH + 0.8,
@@ -610,6 +738,7 @@ impl AnimalKind {
             Self::Wolf => 3,
             Self::Alligator | Self::Fox => 2,
             Self::Rabbit => 4,
+            Self::Fish => FISH,
         }
     }
 
@@ -625,6 +754,7 @@ impl AnimalKind {
             Self::Alligator => &[(ResourceKind::Meat, 5), (ResourceKind::Bone, 3)],
             Self::Fox => &[(ResourceKind::Meat, 1), (ResourceKind::Bone, 1)],
             Self::Rabbit => &[(ResourceKind::Meat, 1)],
+            Self::Fish => &[(ResourceKind::Fish, 1)],
         }
     }
 }
@@ -806,6 +936,160 @@ impl EnemyKind {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct StrikeSpec {
+    /// Time to see it coming.
+    pub windup_ticks: u32,
+    /// At most.
+    pub ticks: u32,
+    pub recovery_ticks: u32,
+    /// Distances to the player from which it is begun.
+    pub from: f32,
+    pub to: f32,
+    /// How far teeth or arms reach while it lasts.
+    pub reach: f32,
+    /// Along the ground, while it lasts.
+    pub speed: f32,
+    /// Multiplies the damage of the enemy.
+    pub damage_factor: f32,
+}
+
+impl Strike {
+    pub const fn spec(self) -> StrikeSpec {
+        match self {
+            Self::Bite => StrikeSpec {
+                windup_ticks: 18,
+                ticks: 8,
+                recovery_ticks: 38,
+                from: 0.0,
+                to: 1.6,
+                reach: ENEMY_REACH + 0.3,
+                speed: 2.0,
+                damage_factor: 1.0,
+            },
+            Self::Lunge => StrikeSpec {
+                windup_ticks: 26,
+                ticks: 26,
+                recovery_ticks: 48,
+                from: 2.6,
+                to: 6.0,
+                reach: 1.2,
+                speed: 14.0,
+                damage_factor: 1.3,
+            },
+            Self::Pounce => StrikeSpec {
+                windup_ticks: 34,
+                ticks: 90,
+                recovery_ticks: 56,
+                from: 3.0,
+                to: 9.0,
+                reach: 1.4,
+                speed: 0.0,
+                damage_factor: 1.6,
+            },
+            Self::Spit => StrikeSpec {
+                windup_ticks: 38,
+                ticks: 10,
+                recovery_ticks: 40,
+                from: 6.0,
+                to: 15.0,
+                reach: 0.0,
+                speed: 0.0,
+                damage_factor: 0.8,
+            },
+            Self::Sweep => StrikeSpec {
+                windup_ticks: 36,
+                ticks: 14,
+                recovery_ticks: 78,
+                from: 0.0,
+                to: 2.1,
+                reach: 2.6,
+                speed: 1.5,
+                damage_factor: 1.0,
+            },
+            Self::Charge => StrikeSpec {
+                windup_ticks: 48,
+                ticks: 72,
+                recovery_ticks: 60,
+                from: 5.0,
+                to: 12.0,
+                reach: 1.4,
+                speed: 10.5,
+                damage_factor: 1.3,
+            },
+            Self::Slam => StrikeSpec {
+                windup_ticks: 52,
+                ticks: 12,
+                recovery_ticks: 64,
+                from: 0.0,
+                to: 3.2,
+                reach: 3.8,
+                speed: 0.0,
+                damage_factor: 1.1,
+            },
+        }
+    }
+}
+
+/// So many of a pack attack at once; one more from this day on. The others wait their turn.
+pub const ATTACKERS: usize = 2;
+pub const BOLD_DAY: u32 = 5;
+/// How long a stance lasts at least, and how much longer it may last.
+pub const LURK_TICKS: (u32, u32) = (seconds(2), seconds(5));
+pub const CIRCLE_TICKS: (u32, u32) = (seconds(1), seconds(2));
+pub const PERCH_TICKS: u32 = seconds(6);
+pub const FLANK_TICKS: u32 = seconds(5);
+pub const RETREAT_TICKS: u32 = seconds(3);
+/// Distances from the player at which they wait, and go round.
+pub const LURK_DISTANCE: f32 = 14.0;
+pub const CIRCLE_DISTANCE: f32 = 5.2;
+/// They climb trees this far from themselves, to this height.
+pub const CLIMB_RANGE: f32 = 12.0;
+pub const PERCH_HEIGHT: f32 = 4.6;
+pub const CLIMB_SPEED: f32 = 3.5;
+/// Nobody jumps down at a player further away than this.
+pub const POUNCE_RANGE: f32 = 9.0;
+/// How often a crawler sees a blow coming in time, and a brute.
+pub const EVADES: f32 = 0.45;
+pub const GUARDS: f32 = 0.55;
+pub const SIDESTEP_TICKS: u32 = 16;
+pub const SIDESTEP_SPEED: f32 = 8.0;
+pub const GUARD_TICKS: u32 = 44;
+/// Share of the damage that gets through raised arms.
+pub const GUARD_FACTOR: f32 = 0.25;
+/// Between two of these.
+pub const WARY_TICKS: u32 = seconds(3);
+/// Below this share of its hit points, a crawler runs when it is hit.
+pub const COWARD_HP: f32 = 0.6;
+/// Enemies that are not attacking keep out of the light of a torch in the hand.
+pub const TORCH_FEAR: f32 = 4.5;
+/// Poison from venom on the skin lasts this many times shorter than that of a bite.
+pub const SPIT_POISON_SHARE: u32 = 5;
+pub const SPIT_SPEED: f32 = 13.0;
+pub const SPIT_TICKS: u32 = seconds(3);
+pub const SPIT_RADIUS: f32 = 0.55;
+/// Damage of a charging brute to the wall that stops it, as a factor.
+pub const CRASH_FACTOR: f32 = 3.0;
+pub const CRASH_TICKS: u32 = seconds(2);
+
+impl EnemyKind {
+    /// What it can do from a stand, by how much it likes to.
+    pub const fn strikes(self) -> &'static [Strike] {
+        match self {
+            Self::Crawler => &[Strike::Bite, Strike::Lunge, Strike::Pounce, Strike::Spit],
+            Self::Brute => &[Strike::Sweep, Strike::Slam, Strike::Charge],
+        }
+    }
+
+    /// What it does when it has come straight to the player.
+    pub const fn plain_strike(self) -> Strike {
+        match self {
+            Self::Crawler => Strike::Bite,
+            Self::Brute => Strike::Sweep,
+        }
+    }
+}
+
 impl EnemyKind {
     /// What is found in the body besides [`Self::drops`]. Varies with the id, so that a wave has
     /// something of everything.
@@ -955,6 +1239,8 @@ pub const TERROR_RANGE: f32 = 12.0;
 pub const CALM_RATE: f32 = over(3.0);
 /// Share of the chill that a torch in the hand lets through.
 pub const TORCH_CHILL: f32 = 0.35;
+/// And that a roof over the head lets through.
+pub const ROOF_CHILL: f32 = 0.45;
 pub const STARVING_DAMAGE: f32 = 0.4;
 pub const FREEZING_DAMAGE: f32 = 0.6;
 /// Factor on the recovery of stamina with a low vital sign.
@@ -1018,6 +1304,34 @@ impl SupplyKind {
                 hp: 25.0,
                 hunger: 70.0,
                 warmth: 20.0,
+                ..NOTHING
+            }),
+            Self::GrilledFish => Some(Remedy {
+                hp: 18.0,
+                hunger: 45.0,
+                warmth: 15.0,
+                sanity: 5.0,
+                ..NOTHING
+            }),
+            Self::SmokedMeat => Some(Remedy {
+                hp: 12.0,
+                hunger: 45.0,
+                ..NOTHING
+            }),
+            Self::FishSoup => Some(Remedy {
+                hp: 30.0,
+                hunger: 65.0,
+                thirst: 35.0,
+                warmth: 40.0,
+                sanity: 10.0,
+                ..NOTHING
+            }),
+            Self::Stew => Some(Remedy {
+                hp: 45.0,
+                hunger: 100.0,
+                thirst: 25.0,
+                warmth: 45.0,
+                sanity: 20.0,
                 ..NOTHING
             }),
             Self::Bandage => Some(Remedy {

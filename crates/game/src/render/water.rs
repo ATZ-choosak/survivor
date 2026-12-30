@@ -69,9 +69,10 @@ pub fn shader() -> String {
         "const WAVE_PERIOD = {WAVE_PERIOD:.1};\n\
          const WAVES = array<vec4<f32>, {count}>(\n{waves});\n\
          const CYCLES = array<f32, {count}>({cycles});\n\
-         const LEFT_OUT = array<f32, {}>({left_out});\n{}{}",
+         const LEFT_OUT = array<f32, {}>({left_out});\n{}{}{}",
         count + 1,
         super::BED,
+        super::RIPPLES,
         include_str!("shaders/water.wgsl")
     )
 }

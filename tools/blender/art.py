@@ -53,12 +53,14 @@ PROPS = (
         "fence", "spike_trap", "torch", "campfire", "campfire_spent", "bench", "forge", "cartography_table",
         "thorn_fence", "tripwire", "tripwire_spent", "steel_trap", "steel_trap_spent", "pitch_moat", "pitch_moat_spent",
         "noise_alarm", "bait", "tent", "hammock", "generator", "generator_spent", "spotlight",
+        "foundation", "floor", "wall", "window_wall", "stone_wall", "half_wall", "doorway", "door", "door_open",
+        "stairs", "roof", "gable", "pillar", "bed",
     )]
     + ["items/" + n for n in (
         "wood", "stone", "fiber", "scrap", "rope", "canvas", "resin", "coconut", "herb", "bone", "venom_gland",
-        "phosphor_gland", "plank", "iron", "nails", "pulley", "iron_ore", "coal", "meat",
+        "phosphor_gland", "plank", "iron", "nails", "pulley", "iron_ore", "coal", "meat", "fish",
         "crossbow", "torch", "phosphor_torch", "marker",
-        "cup", "bowl", "roast", "bandage", "antidote", "tonic",
+        "cup", "bowl", "soup", "stew", "roast", "grilled_fish", "smoked_meat", "bandage", "antidote", "tonic",
     )]
     + ["ship_parts/" + n for n in ("rudder", "sail", "engine")]
 )

@@ -14,6 +14,8 @@ pub struct Controls {
     up: bool,
     down: bool,
     fast: bool,
+    using: bool,
+    breaking: bool,
     /// Set by a press and cleared by the tick that uses it: a frame may run no tick at all, or
     /// several.
     presses: Presses,
@@ -39,13 +41,12 @@ pub enum Click {
 /// Keys that work at once, without waiting for a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hotkey {
-    BuildMode,
-    /// A number key, counted from 0: a slot of the hotbar, or a building in build mode.
+    /// A number key, counted from 0: a slot of the hotbar.
     Number(usize),
-    /// The next or the previous building.
-    Step(i32),
+    /// A quarter turn of what is about to be placed.
     Rotate,
-    Crafting,
+    /// Opens and closes the crafting book.
+    Book,
     Journal,
     Flare,
     Marker,
@@ -54,7 +55,6 @@ pub enum Hotkey {
 impl Hotkey {
     pub fn of(key: KeyCode) -> Option<Self> {
         match key {
-            KeyCode::KeyB => Some(Self::BuildMode),
             KeyCode::Digit1 => Some(Self::Number(0)),
             KeyCode::Digit2 => Some(Self::Number(1)),
             KeyCode::Digit3 => Some(Self::Number(2)),
@@ -63,13 +63,11 @@ impl Hotkey {
             KeyCode::Digit6 => Some(Self::Number(5)),
             KeyCode::Digit7 => Some(Self::Number(6)),
             KeyCode::Digit8 => Some(Self::Number(7)),
-            KeyCode::KeyQ => Some(Self::Step(-1)),
-            KeyCode::KeyF => Some(Self::Step(1)),
             KeyCode::KeyR => Some(Self::Rotate),
             KeyCode::KeyJ => Some(Self::Journal),
             KeyCode::KeyG => Some(Self::Flare),
             KeyCode::KeyM => Some(Self::Marker),
-            KeyCode::Tab | KeyCode::KeyI => Some(Self::Crafting),
+            KeyCode::KeyB | KeyCode::KeyI | KeyCode::Tab => Some(Self::Book),
             _ => None,
         }
     }
@@ -90,7 +88,11 @@ impl Controls {
                 self.up = pressed;
                 self.presses.jump |= press;
             }
-            KeyCode::KeyE => self.presses.interact |= press,
+            KeyCode::KeyE => {
+                self.using = pressed;
+                self.presses.interact |= press;
+            }
+            KeyCode::KeyX => self.breaking = pressed,
             KeyCode::KeyC | KeyCode::AltLeft => self.presses.dodge |= press,
             KeyCode::KeyH => self.presses.repair |= press,
             _ => {}
@@ -123,6 +125,16 @@ impl Controls {
 
     pub fn fast(&self) -> bool {
         self.fast
+    }
+
+    /// Whether the use key is held down.
+    pub fn using(&self) -> bool {
+        self.using
+    }
+
+    /// Whether the key that takes buildings apart is held down.
+    pub fn breaking(&self) -> bool {
+        self.breaking
     }
 
     /// Whether the repair key was pressed. Ask before [`Self::take_input`], which forgets it.

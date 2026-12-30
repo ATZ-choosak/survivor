@@ -5,9 +5,10 @@ use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Animal, Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare, GridCell,
+    Animal, Blueprint, Boss, BossKind, BossState, Building, BuildingKind, Enemy, EntityId, Flare,
     HerbKind, Inventory, Lair, Landmark, Loot, Marker, Node, NodeGrid, NoteId, Patch, Phantom,
-    Picked, Pickup, Recipe, Rockfall, Shipyard, Shower, Sound, SupplyKind, ToolKind, Vitals,
+    Picked, Pickup, Recipe, Rockfall, Shipyard, Shower, Sound, Spit, Spot, SupplyKind, ToolKind,
+    Vitals,
 };
 use crate::config;
 
@@ -115,7 +116,7 @@ impl Player {
 }
 
 /// A deliberate use of resources, chosen from a menu or a build preview.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlayerCommand {
     Craft(Recipe),
     /// Makes a worn tool as good as new.
@@ -136,12 +137,20 @@ pub enum PlayerCommand {
     TakeMarker(u32),
     /// Picks a small plant. Which one grows where is decoration, so whoever draws it says so.
     Gather(Patch, HerbKind),
+    /// Places a building and pays for all of it.
     Build {
         kind: BuildingKind,
-        cell: GridCell,
-        /// Clockwise quarter turns, 0 to 3.
-        rotation: u8,
+        spot: Spot,
     },
+    /// Marks out a building, which costs nothing yet.
+    Plan {
+        kind: BuildingKind,
+        spot: Spot,
+    },
+    /// Brings one piece of material to a blueprint.
+    Supply(EntityId),
+    /// Takes away a blueprint or a building.
+    Dismantle(EntityId),
     Repair(EntityId),
 }
 
@@ -191,8 +200,12 @@ pub struct GameState {
     pub player: Player,
     pub shipyard: Shipyard,
     pub buildings: Vec<Building>,
+    #[serde(default)]
+    pub blueprints: Vec<Blueprint>,
     pub pickups: Vec<Pickup>,
     pub enemies: Vec<Enemy>,
+    #[serde(default)]
+    pub spits: Vec<Spit>,
     pub bosses: Vec<Boss>,
     /// Empty until resources are scattered for the first time.
     #[serde(default)]
@@ -273,8 +286,10 @@ impl GameState {
             },
             shipyard: Shipyard::new(ship_position),
             buildings: Vec::new(),
+            blueprints: Vec::new(),
             pickups: Vec::new(),
             enemies: Vec::new(),
+            spits: Vec::new(),
             bosses: BossKind::ALL
                 .map(|kind| {
                     let position = boss_position(kind);

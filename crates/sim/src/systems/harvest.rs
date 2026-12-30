@@ -95,7 +95,7 @@ impl GameState {
                 };
                 node.position.xz().distance(at) < room
             });
-            let built = (self.buildings.iter()).any(|b| b.cell.distance(at) < 1.5);
+            let built = (self.buildings.iter()).any(|b| b.distance(at) < 1.5);
             if crowded || built || free.iter().any(|middle| middle.distance(at) < CLEARING) {
                 continue;
             }
@@ -141,7 +141,7 @@ impl GameState {
                 })
                 .filter_map(|(x, z)| taken[z * side + x])
                 .any(|other| other.distance(at) < SPACING);
-            let built = (self.buildings.iter()).any(|b| b.cell.distance(at) < kind.radius());
+            let built = (self.buildings.iter()).any(|b| b.distance(at) < kind.radius());
             let kept = free.iter().any(|middle| middle.distance(at) < CLEARING);
             if crowded || built || kept || self.is_settled(at) {
                 continue;
@@ -164,7 +164,7 @@ impl GameState {
         for node in &mut self.nodes {
             let at = node.position.xz();
             let free = player.distance(at) > node.kind.radius() + 1.0
-                && !(self.buildings.iter()).any(|b| b.cell.distance(at) < node.kind.radius());
+                && !(self.buildings.iter()).any(|b| b.distance(at) < node.kind.radius());
             if node.hp <= 0.0 && node.back_on_day <= day && free {
                 node.hp = node.kind.max_hp();
             }

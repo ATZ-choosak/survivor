@@ -509,6 +509,29 @@ def s_roast():
     haunch(mat((0.40, 0.13, 0.025), 0.25, clear=0.9, second=((0.15, 0.04, 0.012), 3.0, 0.50)), None)
 
 
+def one_fish(skin, belly, fin, at=(0, 0, 0)):
+    """Looks to the left, its back up."""
+    x, y, z = at
+    body = [
+        Ball("", (x - 0.25, y, z), (0.52, 0.17, 0.30), (0, 0, 0), k=0.12),
+        Cone("", (x - 0.10, y, z), (x + 0.62, y, z + 0.02), 0.25, 0.07, k=0.12),
+    ]
+    clay(body, skin, 0.018, lambda p: 0.010 * noise(p, 16, 4))
+    clay([Ball("", (x - 0.22, y, z - 0.10), (0.44, 0.155, 0.215), (0, 0, 0), k=0.05)], belly, 0.018)
+    plate([(0, 0), (0.18, 0.10), (0.42, 0.36), (0.34, 0.04), (0.44, -0.32), (0.18, -0.08)], 0.035, fin, (x + 0.60, y, z + 0.02))
+    plate([(-0.30, 0), (-0.14, 0.20), (0.16, 0.13), (0.34, 0.0)], 0.03, fin, (x - 0.05, y, z + 0.24))
+    plate([(-0.10, 0), (0.12, -0.16), (0.20, 0.0)], 0.03, fin, (x + 0.08, y, z - 0.22))
+    for side in (-1, 1):
+        ball((x - 0.55, y + side * 0.115, z + 0.06), 0.045, mat((0.85, 0.75, 0.42), 0.15, clear=1.0))
+        ball((x - 0.565, y + side * 0.148, z + 0.06), 0.022, mat((0.01, 0.01, 0.01), 0.1, clear=1.0))
+        plate([(0, 0), (0.24, 0.07), (0.26, -0.10)], 0.02, fin, (x - 0.20, y + side * 0.19, z - 0.06))
+
+
+def r_fish():
+    skin = mat((0.16, 0.25, 0.30), 0.20, clear=0.9, second=((0.05, 0.09, 0.12), 6.0, 0.55))
+    one_fish(skin, mat((0.62, 0.64, 0.60), 0.18, clear=0.9), mat((0.42, 0.20, 0.09), 0.35, clear=0.5))
+
+
 def r_herb():
     stem = mat((0.12, 0.22, 0.05), 0.6)
     greens = [mat(c, 0.42, second=(tuple(x * 1.5 for x in c), 4, 0.5)) for c in ((0.05, 0.22, 0.04), (0.10, 0.32, 0.06), (0.20, 0.42, 0.10))]
@@ -550,6 +573,49 @@ def s_meal():
     green = mat((0.10, 0.34, 0.05), 0.5)
     leaf((0.05, 0, 0.12), (0.52, -0.2, 0.60), 0.17, green)
     leaf((0.0, 0, 0.12), (-0.35, -0.1, 0.66), 0.15, green)
+
+
+def soup(liquid, lumps):
+    """The shell of a coconut, full to the brim."""
+    husk = mat((0.20, 0.10, 0.04), 0.9, tex="bark", scale=1.6)
+    lathe([(0, -0.62), (0.40, -0.55), (0.70, -0.30), (0.80, 0.0), (0.72, 0.02), (0.66, -0.12), (0, -0.2)], husk)
+    lathe([(0, -0.07), (0.70, -0.07)], mat(liquid, 0.08, clear=1.0))
+    rng = np.random.default_rng(5)
+    for i in range(12):
+        a, r = i * 2.4, 0.165 * math.sqrt(i)
+        color, size = lumps[i % len(lumps)]
+        box((math.cos(a) * r, math.sin(a) * r, -0.05 + rng.uniform(0, 0.05)), [size * s for s in rng.uniform(0.75, 1.2, 3)], mat(color, 0.35, clear=0.4), rng.uniform(0, 90, 3), 0.05)
+    green = mat((0.10, 0.34, 0.05), 0.5)
+    leaf((0.05, 0, 0.02), (0.48, -0.2, 0.42), 0.13, green)
+    leaf((0.0, 0, 0.02), (-0.32, -0.1, 0.46), 0.12, green)
+
+
+def s_fish_soup():
+    soup((0.72, 0.55, 0.28), [((0.86, 0.78, 0.66), 0.27), ((0.80, 0.42, 0.24), 0.18), ((0.90, 0.84, 0.74), 0.22)])
+
+
+def s_stew():
+    soup((0.24, 0.085, 0.025), [((0.26, 0.10, 0.045), 0.28), ((0.70, 0.28, 0.05), 0.19), ((0.20, 0.075, 0.03), 0.25), ((0.62, 0.52, 0.22), 0.17)])
+
+
+def s_grilled_fish():
+    skin = mat((0.40, 0.20, 0.06), 0.35, clear=0.6, second=((0.08, 0.035, 0.015), 4.0, 0.50))
+    rod((0, 0, -1.35), (0, 0, 1.12), 0.045, bark((0.22, 0.13, 0.07)), 0.03)
+    before = set(bpy.context.scene.objects)
+    one_fish(skin, mat((0.55, 0.32, 0.12), 0.35, clear=0.5, second=((0.12, 0.05, 0.02), 5.0, 0.55)), mat((0.14, 0.06, 0.025), 0.7))
+    up = Matrix.Translation((0, 0, 0.22)) @ Matrix.Rotation(math.radians(90), 4, "Y")
+    bpy.context.view_layer.update()
+    for ob in set(bpy.context.scene.objects) - before:
+        ob.matrix_world = up @ ob.matrix_world
+
+
+def s_smoked_meat():
+    m = mat((0.27, 0.055, 0.02), 0.40, clear=0.5, second=((0.10, 0.025, 0.012), 4.0, 0.50))
+    fat = mat((0.72, 0.46, 0.22), 0.45, clear=0.3)
+    for i, (x, turn) in enumerate([(-0.42, 7), (0.0, -3), (0.42, 6)]):
+        clay([Box("", (x, 0.04 * i, -0.05), (0.17, 0.075, 0.78 - 0.08 * (i % 2)), (0, turn, 0), round=0.06, k=0.1)], m, 0.02, lambda p: 0.030 * fbm(p, 4, 3, i))
+        clay([Box("", (x + 0.13, 0.04 * i - 0.02, -0.05), (0.035, 0.080, 0.66), (0, turn, 0), round=0.03, k=0.05)], fat, 0.016, lambda p: 0.012 * noise(p, 7, i))
+    twisted([(-0.70, 0, 0.78), (0, 0.02, 0.70), (0.70, 0, 0.80)], 0.045, rope_())
 
 
 def s_bandage():
@@ -986,6 +1052,8 @@ for kind, turn, fire in [
     ("Bench", 0, None), ("Forge", 0, [((0, -0.66, 0.24), 0.42)]), ("CartographyTable", 0, None), ("ThornFence", 0, None),
     ("Tripwire", 0, None), ("SteelTrap", 0, None), ("PitchMoat", 0, [((-0.4, 0.2, 0.05), 0.95), ((0.45, 0.1, 0.05), 1.15), ((0, -0.45, 0.05), 0.8)]),
     ("NoiseAlarm", 0, None), ("Bait", 0, None), ("Tent", 0, None), ("Hammock", 0, None), ("Generator", 0, None), ("Spotlight", 0, None),
+    ("Foundation", 0, None), ("Floor", 0, None), ("Wall", 0, None), ("WindowWall", 180, None), ("StoneWall", 0, None), ("HalfWall", 0, None),
+    ("Doorway", 0, None), ("Door", 180, None), ("Stairs", 0, None), ("Roof", 0, None), ("Gable", 0, None), ("Pillar", 0, None), ("Bed", 0, None),
 ]:
     # Their front is what looks at the player.
     ALL["building_" + blocks.snake(kind)] = (building(blocks.snake(kind), turn, fire), (30, 24))

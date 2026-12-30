@@ -37,6 +37,7 @@ use crate::{
     felling::Felling,
     lighting::Lighting,
     meadow::Meadow,
+    ripples::{RINGS, Ripples},
     settings::{Quality, SurfaceQuality, WaterQuality},
     shapes::{LAMPS, SHADES, Shapes},
 };
@@ -67,6 +68,8 @@ const FOG_BELOW: f32 = 44.0;
 
 /// Reads the ground under water. Goes before the shaders that need it.
 const BED: &str = include_str!("shaders/bed.wgsl");
+/// Rings on the water. Goes before the shaders of the sea and the rivers.
+const RIPPLES: &str = include_str!("shaders/ripples.wgsl");
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const CAPTURE_SIZE: [u32; 2] = [1920, 1080];
@@ -106,6 +109,7 @@ struct Globals {
     lamps: [[f32; 4]; LAMPS],
     lamp_colors: [[f32; 4]; LAMPS],
     shades: [[f32; 4]; SHADES],
+    ripples: [[f32; 4]; RINGS],
 }
 
 /// What one frame drew of the world.
@@ -143,6 +147,8 @@ pub struct Scene<'a> {
     pub ground: f32,
     /// What is being done to the trees and rocks.
     pub felling: &'a Felling,
+    /// Rings on the water around the player.
+    pub ripples: &'a Ripples,
 }
 
 /// A frame that was shown.
@@ -590,6 +596,7 @@ impl Renderer {
             shapes,
             ground: _,
             felling: _,
+            ripples,
         } = *scene;
         let color = |c: Vec3| c.extend(1.0).to_array();
         let [width, height] = self.targets.size.map(|side| side as f32);
@@ -678,6 +685,7 @@ impl Renderer {
             lamps,
             lamp_colors,
             shades,
+            ripples: ripples.packed(),
         }
     }
 
@@ -1049,7 +1057,7 @@ mod tests {
     fn uniforms_match_the_shader_layout() {
         let globals = offsets!(Globals: clip_from_world camera view_right view_up view_forward
             to_sun to_light light sun_disc zenith horizon glow sky_light ground_light grid
-            shadow_from_world shadow_size quality lamps_used lamps lamp_colors shades);
+            shadow_from_world shadow_size quality lamps_used lamps lamp_colors shades ripples);
         for shader in world_shaders() {
             let module = wgsl::parse_str(&shader).unwrap();
             assert_eq!(

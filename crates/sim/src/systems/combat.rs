@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::{Ground, harvest, random, survival, wildlife};
+use super::{Ground, harvest, random, survival, tactics, wildlife};
 use crate::{
     config,
     model::{
@@ -42,7 +42,7 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
             enemy.position,
             config::ATTACK_RANGE,
         ) {
-            hurt_enemy(enemy, damage, events);
+            tactics::struck(enemy, player.position, damage, events);
             connected = true;
         }
     }
@@ -150,7 +150,7 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
             if venom {
                 enemy.venom_ticks = config::VENOM_TICKS;
             }
-            hurt_enemy(enemy, damage, events);
+            tactics::struck(enemy, from, damage, events);
         }
         (_, Some((index, _))) => {
             let boss = &mut state.bosses[index];
@@ -300,8 +300,8 @@ fn hurt_boss(boss: &mut Boss, amount: f32, events: &mut Vec<GameEvent>) -> bool 
 }
 
 /// Takes the dead and the destroyed out of the world. Runs last, so everything in a saved state
-/// has hit points left.
-pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
+/// has hit points left. Returns whether a building fell.
+pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) -> bool {
     while let Some(index) = state.enemies.iter().position(|enemy| enemy.hp <= 0.0) {
         let Enemy {
             id, kind, position, ..
@@ -329,6 +329,7 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         let beside = position + Vec3::new(1.0, 0.0, 0.6);
         state.spawn_pickup(Loot::Resource { kind, amount }, beside);
     }
+    let before = state.buildings.len();
     state.buildings.retain(|building| {
         let stands = building.hp > 0.0;
         if !stands {
@@ -343,4 +344,5 @@ pub fn remove_destroyed(state: &mut GameState, events: &mut Vec<GameEvent>) {
         state.run = RunState::Dead;
         events.push(GameEvent::PlayerDied);
     }
+    state.buildings.len() < before
 }

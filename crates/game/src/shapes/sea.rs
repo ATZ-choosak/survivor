@@ -3,6 +3,7 @@
 use std::f32::consts::TAU;
 
 use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
+use sim::{Animal, Mood};
 use worldgen::Heightmap;
 
 use super::*;
@@ -68,6 +69,24 @@ const SPECIES: [Species; 6] = [
         band: v(0.03, 0.03, 0.03),
         count: 5,
         speed: 0.5,
+    },
+];
+
+/// Those that can be caught: a mullet and a bass.
+const CATCH: [Species; 2] = [
+    Species {
+        size: v(0.10, 0.14, 0.56),
+        body: v(0.17, 0.21, 0.22),
+        band: v(0.24, 0.28, 0.28),
+        count: 1,
+        speed: 1.0,
+    },
+    Species {
+        size: v(0.12, 0.19, 0.50),
+        body: v(0.13, 0.14, 0.07),
+        band: v(0.20, 0.18, 0.09),
+        count: 1,
+        speed: 1.0,
     },
 ];
 
@@ -161,6 +180,30 @@ impl Shapes {
                 scale,
                 time * 9.0 + mine(6) * TAU,
             );
+        }
+    }
+
+    /// One that can be caught, with a pale belly and eyes.
+    pub(super) fn game_fish(&mut self, animal: &Animal, at: Vec3, time: f32) {
+        let own = animal.id.0 as f32 * 0.618;
+        let kind = &CATCH[usize::from(own.fract() < 0.5)];
+        let scale = 0.85 + 0.35 * (own * 1.7).fract();
+        let beat = match animal.mood {
+            Mood::Flee { .. } | Mood::Charge { .. } => 24.0,
+            Mood::Graze { .. } | Mood::Roam { .. } | Mood::Threaten { .. } => 8.0,
+        };
+        let phase = time * beat + own * TAU;
+        self.fish(kind, at, animal.facing, scale, phase);
+        let body = Pose::new(at, animal.facing)
+            .joint(Vec3::ZERO, Quat::from_rotation_y(0.10 * phase.sin()));
+        let size = kind.size * scale;
+        let under = v(0.0, size.y * -0.10, size.z * -0.02);
+        let belly = body.block(under, size * v(0.94, 0.84, 0.90), v(0.46, 0.48, 0.45));
+        self.marks.push(belly.shaped(Shape::Ball));
+        for side in [-0.33, 0.33] {
+            let eye = v(size.x * side, size.y * 0.09, size.z * -0.36);
+            let eye = body.block(eye, Vec3::splat(size.y * 0.15), v(0.01, 0.01, 0.01));
+            self.marks.push(eye.shaped(Shape::Ball));
         }
     }
 

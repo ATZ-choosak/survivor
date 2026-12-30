@@ -1,7 +1,7 @@
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use super::{BossKind, Loot};
+use super::{BossKind, Loot, Spot};
 use crate::config::{BUILDING_CELL, PATCH_SIZE};
 
 /// Identifies one enemy, building or pickup for the lifetime of a save.
@@ -64,11 +64,29 @@ pub enum BuildingKind {
     Generator,
     /// Slows enemies in its light, near a running generator.
     Spotlight,
+    /// Level ground for a house.
+    Foundation,
+    /// Also the ceiling of the storey below.
+    Floor,
+    Wall,
+    WindowWall,
+    /// Holds much longer than wood.
+    StoneWall,
+    HalfWall,
+    Doorway,
+    /// A wall with a door that opens and shuts.
+    Door,
+    Stairs,
+    Roof,
+    Gable,
+    Pillar,
+    /// Resting beside it heals, like a hammock.
+    Bed,
 }
 
 impl BuildingKind {
     /// In the order of the build menu.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 30] = [
         Self::Campfire,
         Self::Bench,
         Self::Forge,
@@ -86,6 +104,19 @@ impl BuildingKind {
         Self::Hammock,
         Self::Generator,
         Self::Spotlight,
+        Self::Foundation,
+        Self::Floor,
+        Self::Wall,
+        Self::WindowWall,
+        Self::StoneWall,
+        Self::HalfWall,
+        Self::Doorway,
+        Self::Door,
+        Self::Stairs,
+        Self::Roof,
+        Self::Gable,
+        Self::Pillar,
+        Self::Bed,
     ];
 }
 
@@ -99,6 +130,8 @@ pub enum Condition {
     Active { ticks_left: u32 },
     /// Sprung, burnt out or without fuel. Has to be seen to.
     Spent,
+    /// Of a door.
+    Open,
 }
 
 /// Something to harvest with an axe or a pickaxe.
@@ -142,7 +175,7 @@ impl Node {
     }
 }
 
-/// Position on the building grid, in cells of [`crate::config::BUILDING_CELL`].
+/// Position on a grid with cells of [`crate::config::BUILDING_CELL`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct GridCell {
     pub x: i32,
@@ -217,14 +250,12 @@ pub struct Picked {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "super::structure::Stored")]
 pub struct Building {
     pub id: EntityId,
     pub kind: BuildingKind,
-    pub cell: GridCell,
-    /// Clockwise quarter turns, 0 to 3.
-    pub rotation: u8,
+    pub spot: Spot,
     pub hp: f32,
-    #[serde(default)]
     pub condition: Condition,
 }
 

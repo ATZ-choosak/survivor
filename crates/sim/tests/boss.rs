@@ -241,8 +241,7 @@ fn charging_into_a_fence_or_a_cliff_stuns_for_longer() {
     state.buildings.push(Building {
         id,
         kind: BuildingKind::Fence,
-        cell,
-        rotation: 0,
+        spot: Spot::of_cell(cell, 0),
         hp: BuildingKind::Fence.spec().max_hp,
         condition: Condition::Ready,
     });
@@ -278,8 +277,7 @@ fn it_breaks_through_fences_to_reach_the_player() {
         state.buildings.push(Building {
             id,
             kind: BuildingKind::Fence,
-            cell: GridCell { x, z: 1 },
-            rotation: 0,
+            spot: Spot::of_cell(GridCell { x, z: 1 }, 0),
             hp: 30.0,
             condition: Condition::Ready,
         });
@@ -411,8 +409,7 @@ fn add_fence(state: &mut GameState, x: i32, z: i32, hp: f32) -> EntityId {
     state.buildings.push(Building {
         id,
         kind: BuildingKind::Fence,
-        cell: GridCell { x, z },
-        rotation: 0,
+        spot: Spot::of_cell(GridCell { x, z }, 0),
         hp,
         condition: Condition::Ready,
     });
@@ -541,8 +538,7 @@ fn nothing_solid_is_built_on_a_living_boss() {
         let input = PlayerInput {
             command: Some(PlayerCommand::Build {
                 kind: BuildingKind::Fence,
-                cell: GridCell { x: 0, z: 0 },
-                rotation: 0,
+                spot: Spot::of_cell(GridCell { x: 0, z: 0 }, 0),
             }),
             ..Default::default()
         };

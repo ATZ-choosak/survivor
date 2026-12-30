@@ -1,110 +1,55 @@
-//! Placing, repairing and tending what defends the camp, and what traps do.
+//! Repairing and tending what defends the camp, and what traps do.
 //!
 //! Every trap is a [`Condition`] away from its next use: a sprung wire is `Spent` until it is
 //! tended, pitch is `Active` while it burns. [`Building::operation`] says what tending means.
 
-use glam::{Vec2, Vec3Swizzles};
+use glam::Vec3Swizzles;
 
-use super::{Ground, combat};
+use super::combat;
 use crate::{
     config::{self, Cost},
     model::{
-        BossState, Building, BuildingKind, Condition, Enemy, EntityId, GameEvent, GameState,
-        GridCell, Rejection, ResourceKind, ToolKind,
+        Building, BuildingKind, Condition, Enemy, EntityId, GameEvent, GameState, Rejection,
+        ResourceKind, ToolKind,
     },
 };
 
-impl GameState {
-    /// Whether the player could place this building now, and if not, why.
-    pub fn can_build(
-        &self,
-        kind: BuildingKind,
-        cell: GridCell,
-        ground: &impl Ground,
-    ) -> Result<(), Rejection> {
-        let player = self.player.position.xz();
-        let spec = kind.spec();
-        if self.below().is_some() {
-            return Err(Rejection::BadGround);
-        }
-        self.has_part(spec.part)?;
-        if let Some(station) = spec.station
-            && !self.has_station(station, config::BUILD_STATION_RANGE)
-        {
-            return Err(Rejection::NeedsStation(station));
-        }
-        if cell.centre().distance(player) > config::BUILD_RANGE {
-            return Err(Rejection::OutOfReach);
-        }
-        if !is_buildable(cell, ground) {
-            return Err(Rejection::BadGround);
-        }
-        let in_the_way = |at: Vec2| cell.distance(at) < config::BODY_RADIUS;
-        let taken = self.buildings.iter().any(|b| b.cell == cell)
-            || cell.distance(crate::keel(self.shipyard.position.xz(), cell.centre()))
-                < config::SHIP_HULL
-            || (self.nodes_near(cell.centre(), config::NODE_RADIUS + config::BUILDING_CELL))
-                .any(|node| cell.distance(node.position.xz()) < node.kind.radius())
-            || spec.solid_height.is_some()
-                && (in_the_way(player)
-                    || self.enemies.iter().any(|e| in_the_way(e.position.xz()))
-                    || (self.bosses.iter())
-                        .filter(|boss| boss.state != BossState::Defeated)
-                        .any(|boss| cell.distance(boss.position.xz()) < config::BOSS_RADIUS));
-        if taken {
-            return Err(Rejection::Occupied);
-        }
-        if !self.player.inventory.can_afford(spec.cost) {
-            return Err(Rejection::NotEnoughResources);
-        }
-        Ok(())
-    }
-}
-
-pub fn build(
-    state: &mut GameState,
-    kind: BuildingKind,
-    cell: GridCell,
-    rotation: u8,
-    ground: &impl Ground,
-    events: &mut Vec<GameEvent>,
-) -> Result<(), Rejection> {
-    state.can_build(kind, cell, ground)?;
-    let spec = kind.spec();
-    if !state.player.inventory.pay(spec.cost) {
-        return Err(Rejection::NotEnoughResources);
-    }
-    let id = state.allocate_id();
-    state.buildings.push(Building {
-        id,
-        kind,
-        cell,
-        rotation: rotation % 4,
-        hp: spec.max_hp,
-        condition: match kind {
-            // Lit as it is made.
-            BuildingKind::Campfire | BuildingKind::Generator => Condition::Active {
-                ticks_left: kind.active_ticks(),
-            },
-            BuildingKind::Fence
-            | BuildingKind::ThornFence
-            | BuildingKind::SpikeTrap
-            | BuildingKind::Torch
-            | BuildingKind::Bench
-            | BuildingKind::Forge
-            | BuildingKind::CartographyTable
-            | BuildingKind::Tripwire
-            | BuildingKind::SteelTrap
-            | BuildingKind::PitchMoat
-            | BuildingKind::NoiseAlarm
-            | BuildingKind::Bait
-            | BuildingKind::Tent
-            | BuildingKind::Hammock
-            | BuildingKind::Spotlight => Condition::Ready,
+/// How a new building of this kind stands there.
+pub const fn first_condition(kind: BuildingKind) -> Condition {
+    match kind {
+        // Lit as it is made.
+        BuildingKind::Campfire | BuildingKind::Generator => Condition::Active {
+            ticks_left: kind.active_ticks(),
         },
-    });
-    events.push(GameEvent::BuildingPlaced { id, kind });
-    Ok(())
+        BuildingKind::Fence
+        | BuildingKind::ThornFence
+        | BuildingKind::SpikeTrap
+        | BuildingKind::Torch
+        | BuildingKind::Bench
+        | BuildingKind::Forge
+        | BuildingKind::CartographyTable
+        | BuildingKind::Tripwire
+        | BuildingKind::SteelTrap
+        | BuildingKind::PitchMoat
+        | BuildingKind::NoiseAlarm
+        | BuildingKind::Bait
+        | BuildingKind::Tent
+        | BuildingKind::Hammock
+        | BuildingKind::Spotlight
+        | BuildingKind::Foundation
+        | BuildingKind::Floor
+        | BuildingKind::Wall
+        | BuildingKind::WindowWall
+        | BuildingKind::StoneWall
+        | BuildingKind::HalfWall
+        | BuildingKind::Doorway
+        | BuildingKind::Door
+        | BuildingKind::Stairs
+        | BuildingKind::Roof
+        | BuildingKind::Gable
+        | BuildingKind::Pillar
+        | BuildingKind::Bed => Condition::Ready,
+    }
 }
 
 /// Restores one building with one blow of the hammer.
@@ -117,7 +62,7 @@ pub fn repair(
     let building = (state.buildings.iter_mut())
         .find(|building| building.id == id)
         .ok_or(Rejection::NothingToRepair)?;
-    if building.cell.centre().distance(player.position.xz()) > config::BUILD_RANGE {
+    if building.distance(player.position.xz()) > config::BUILD_RANGE {
         return Err(Rejection::OutOfReach);
     }
     let hammer = (player.inventory.tools.get(&ToolKind::Hammer)).ok_or(Rejection::NeedsHammer)?;
@@ -144,6 +89,8 @@ pub enum Operation {
     Ignite,
     /// Fresh pitch, fuel or firewood.
     Fill,
+    Open,
+    Shut,
 }
 
 impl Building {
@@ -175,7 +122,12 @@ impl Building {
             {
                 Some((Operation::Fill, &[(ResourceKind::Resin, 2)]))
             }
-            (_, Condition::Ready | Condition::Active { .. } | Condition::Spent) => None,
+            (BuildingKind::Door, Condition::Ready) => Some((Operation::Open, &[])),
+            (BuildingKind::Door, Condition::Open) => Some((Operation::Shut, &[])),
+            (
+                _,
+                Condition::Ready | Condition::Active { .. } | Condition::Spent | Condition::Open,
+            ) => None,
         }
     }
 
@@ -194,7 +146,7 @@ pub fn tend(
         .find(|building| building.id == id)
         .ok_or(Rejection::NothingToDo)?;
     let (operation, cost) = building.operation().ok_or(Rejection::NothingToDo)?;
-    if building.cell.centre().distance(player.position.xz()) > config::BUILD_RANGE {
+    if building.distance(player.position.xz()) > config::BUILD_RANGE {
         return Err(Rejection::OutOfReach);
     }
     if !player.inventory.pay(cost) {
@@ -207,6 +159,8 @@ pub fn tend(
     building.condition = match operation {
         Operation::Arm => Condition::Ready,
         Operation::Ignite => active,
+        Operation::Open => Condition::Open,
+        Operation::Shut => Condition::Ready,
         // Pitch waits to be lit; a fire burns at once.
         Operation::Fill if kind == BuildingKind::PitchMoat => Condition::Ready,
         Operation::Fill => active,
@@ -235,14 +189,14 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
         match (kind, condition) {
             (BuildingKind::SpikeTrap, _) if on_interval => {
                 for enemy in &mut state.enemies {
-                    if building.hp > 0.0 && steps_on(enemy, building.cell) {
+                    if building.hp > 0.0 && steps_on(enemy, building) {
                         combat::hurt_enemy(enemy, config::TRAP_DAMAGE, events);
                         combat::hurt_building(building, config::TRAP_WEAR, events);
                     }
                 }
             }
             (BuildingKind::Tripwire, Condition::Ready) => {
-                let Some(victim) = state.enemies.iter().find(|e| steps_on(e, building.cell)) else {
+                let Some(victim) = state.enemies.iter().find(|e| steps_on(e, building)) else {
                     continue;
                 };
                 let at = victim.position;
@@ -259,10 +213,7 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 }
             }
             (BuildingKind::SteelTrap, Condition::Ready) => {
-                let victim = state
-                    .enemies
-                    .iter_mut()
-                    .find(|e| steps_on(e, building.cell));
+                let victim = state.enemies.iter_mut().find(|e| steps_on(e, building));
                 if let Some(enemy) = victim {
                     enemy.held_ticks = config::STEEL_TRAP_TICKS;
                     combat::hurt_enemy(enemy, config::STEEL_TRAP_DAMAGE, events);
@@ -275,22 +226,22 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 }
             }
             (BuildingKind::PitchMoat, Condition::Active { ticks_left }) => {
-                let cell = building.cell;
+                let building = building.clone();
                 if on_interval {
                     for enemy in &mut state.enemies {
-                        if steps_on(enemy, cell) {
+                        if steps_on(enemy, &building) {
                             combat::hurt_enemy(enemy, config::MOAT_DAMAGE, events);
                         }
                     }
                     let player = &mut state.player;
-                    if cell == GridCell::containing(player.position.x, player.position.z) {
+                    if building.covers(player.position) {
                         combat::hurt_player(player, config::MOAT_DAMAGE, events);
                     }
                 }
                 if kind.active_ticks() - ticks_left == config::MOAT_SPREAD_TICKS {
                     for other in &mut state.buildings {
-                        let near = (other.cell.x - cell.x).abs() <= 1
-                            && (other.cell.z - cell.z).abs() <= 1;
+                        let near =
+                            other.centre().distance(building.centre()) <= config::MOAT_SPREAD_RANGE;
                         let ready = other.condition == Condition::Ready;
                         if near && ready && other.kind == BuildingKind::PitchMoat {
                             other.condition = Condition::Active {
@@ -301,7 +252,7 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 }
             }
             (BuildingKind::NoiseAlarm, Condition::Ready) => {
-                let at = building.cell.centre();
+                let at = building.centre();
                 let near = |e: &Enemy| e.position.xz().distance(at) <= config::ALARM_RANGE;
                 if state.enemies.iter().any(near) {
                     building.condition = Condition::Active {
@@ -328,25 +279,38 @@ pub fn step(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 | BuildingKind::Tent
                 | BuildingKind::Hammock
                 | BuildingKind::Generator
-                | BuildingKind::Spotlight,
-                Condition::Ready | Condition::Active { .. } | Condition::Spent,
+                | BuildingKind::Spotlight
+                | BuildingKind::Foundation
+                | BuildingKind::Floor
+                | BuildingKind::Wall
+                | BuildingKind::WindowWall
+                | BuildingKind::StoneWall
+                | BuildingKind::HalfWall
+                | BuildingKind::Doorway
+                | BuildingKind::Door
+                | BuildingKind::Stairs
+                | BuildingKind::Roof
+                | BuildingKind::Gable
+                | BuildingKind::Pillar
+                | BuildingKind::Bed,
+                Condition::Ready | Condition::Active { .. } | Condition::Spent | Condition::Open,
             ) => {}
         }
     }
 }
 
-fn steps_on(enemy: &Enemy, cell: GridCell) -> bool {
-    enemy.hp > 0.0 && cell == GridCell::containing(enemy.position.x, enemy.position.z)
+fn steps_on(enemy: &Enemy, building: &Building) -> bool {
+    enemy.hp > 0.0 && building.covers(enemy.position)
 }
 
 impl GameState {
     /// Whether this building gives light or power right now.
     pub fn is_powered(&self, building: &Building) -> bool {
-        let at = building.cell.centre();
+        let at = building.centre();
         self.buildings.iter().any(|other| {
             other.kind == BuildingKind::Generator
                 && other.is_active()
-                && other.cell.centre().distance(at) <= config::POWER_RANGE
+                && other.centre().distance(at) <= config::POWER_RANGE
         })
     }
 
@@ -354,7 +318,7 @@ impl GameState {
     pub fn is_near(&self, kind: BuildingKind, range: f32) -> bool {
         let at = self.player.position.xz();
         (self.buildings.iter())
-            .any(|b| b.kind == kind && b.hp > 0.0 && b.cell.centre().distance(at) <= range)
+            .any(|b| b.kind == kind && b.hp > 0.0 && b.centre().distance(at) <= range)
     }
 
     /// Whether the player sits by a burning fire.
@@ -382,12 +346,12 @@ pub fn pace(state: &GameState, enemy: &Enemy) -> f32 {
         match building.kind {
             BuildingKind::PitchMoat => {
                 let sticky = building.condition != Condition::Spent;
-                if sticky && steps_on(enemy, building.cell) {
+                if sticky && steps_on(enemy, building) {
                     pace = pace.min(config::PITCH_PACE);
                 }
             }
             BuildingKind::Spotlight => {
-                let lit = building.cell.centre().distance(at) <= config::SPOTLIGHT_RANGE;
+                let lit = building.centre().distance(at) <= config::SPOTLIGHT_RANGE;
                 if lit && state.is_powered(building) {
                     pace = pace.min(config::LIGHT_PACE);
                 }
@@ -406,22 +370,21 @@ pub fn pace(state: &GameState, enemy: &Enemy) -> f32 {
             | BuildingKind::Bait
             | BuildingKind::Tent
             | BuildingKind::Hammock
-            | BuildingKind::Generator => {}
+            | BuildingKind::Generator
+            | BuildingKind::Foundation
+            | BuildingKind::Floor
+            | BuildingKind::Wall
+            | BuildingKind::WindowWall
+            | BuildingKind::StoneWall
+            | BuildingKind::HalfWall
+            | BuildingKind::Doorway
+            | BuildingKind::Door
+            | BuildingKind::Stairs
+            | BuildingKind::Roof
+            | BuildingKind::Gable
+            | BuildingKind::Pillar
+            | BuildingKind::Bed => {}
         }
     }
     pace
-}
-
-/// Above the mean sea level and roughly level.
-fn is_buildable(cell: GridCell, ground: &impl Ground) -> bool {
-    let centre = cell.centre();
-    let height = ground.height_at(centre.x, centre.y);
-    let half = config::BUILDING_CELL / 2.0;
-    height > 0.0
-        && [(-half, -half), (half, -half), (-half, half), (half, half)]
-            .into_iter()
-            .all(|(dx, dz)| {
-                let corner = ground.height_at(centre.x + dx, centre.y + dz);
-                (corner - height).abs() <= config::MAX_BUILD_RISE
-            })
 }

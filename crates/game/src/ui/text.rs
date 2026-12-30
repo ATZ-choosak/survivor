@@ -11,7 +11,7 @@ use sim::{
 };
 
 use super::{Problem, story};
-use crate::storage::Broken;
+use crate::{book::Chapter, storage::Broken};
 
 /// Sets up the letters: a narrow font of Windows, which stays where it is, before the ones that
 /// come with the UI.
@@ -63,6 +63,7 @@ pub fn resource(kind: ResourceKind) -> &'static str {
         ResourceKind::IronOre => "Iron ore",
         ResourceKind::Coal => "Coal",
         ResourceKind::Meat => "Raw meat",
+        ResourceKind::Fish => "Raw fish",
         ResourceKind::Herb => "Herb",
     }
 }
@@ -86,6 +87,68 @@ pub fn building(kind: BuildingKind) -> &'static str {
         BuildingKind::Hammock => "Hammock",
         BuildingKind::Generator => "Generator",
         BuildingKind::Spotlight => "Spotlight",
+        BuildingKind::Foundation => "Foundation",
+        BuildingKind::Floor => "Floor",
+        BuildingKind::Wall => "Wall",
+        BuildingKind::WindowWall => "Window wall",
+        BuildingKind::StoneWall => "Stone wall",
+        BuildingKind::HalfWall => "Low wall",
+        BuildingKind::Doorway => "Doorway",
+        BuildingKind::Door => "Door",
+        BuildingKind::Stairs => "Stairs",
+        BuildingKind::Roof => "Roof",
+        BuildingKind::Gable => "Gable",
+        BuildingKind::Pillar => "Pillar",
+        BuildingKind::Bed => "Bed",
+    }
+}
+
+pub fn chapter(chapter: Chapter) -> &'static str {
+    match chapter {
+        Chapter::Pack => "PACK",
+        Chapter::Tools => "TOOLS",
+        Chapter::Food => "FOOD & CURES",
+        Chapter::Materials => "MATERIALS",
+        Chapter::House => "HOUSE",
+        Chapter::Camp => "CAMP",
+        Chapter::Defence => "DEFENCE",
+        Chapter::Ship => "SHIP",
+    }
+}
+
+/// What a building is good for.
+pub fn building_purpose(kind: BuildingKind) -> &'static str {
+    match kind {
+        BuildingKind::Fence => "Stops the small ones for a while. Lines up with other fences",
+        BuildingKind::ThornFence => "Holds longer, and hurts whoever bites it",
+        BuildingKind::SpikeTrap => "Hurts whatever walks over it",
+        BuildingKind::Tripwire => "Bursts into splinters when the wire is touched",
+        BuildingKind::SteelTrap => "Snaps shut and holds one creature",
+        BuildingKind::PitchMoat => "Slows creatures down, and burns once it is lit",
+        BuildingKind::NoiseAlarm => "Rattles when something sneaks up",
+        BuildingKind::Bait => "Draws creatures away from the camp",
+        BuildingKind::Torch => "Light that keeps the mind calm",
+        BuildingKind::Campfire => "Warmth, light, and a place to cook. Burns down in time",
+        BuildingKind::Bench => "For planks, ropes, and tools of stone",
+        BuildingKind::Forge => "Turns ore and scrap into iron, and iron into tools",
+        BuildingKind::CartographyTable => "For a compass and a storm chart",
+        BuildingKind::Tent => "Keeps the acid rain off",
+        BuildingKind::Hammock => "Resting beside it heals",
+        BuildingKind::Generator => "Powers spotlights. Burns resin",
+        BuildingKind::Spotlight => "Slows creatures in its light, near a running generator",
+        BuildingKind::Foundation => "Level ground for a house, even on a slope",
+        BuildingKind::Floor => "The next storey, or a flat roof. Lies on walls and pillars",
+        BuildingKind::Wall => "Snaps to the edge of a floor or onto another wall",
+        BuildingKind::WindowWall => "A wall to look out of. Nothing climbs through",
+        BuildingKind::StoneWall => "Holds several times longer than wood",
+        BuildingKind::HalfWall => "A railing for a porch, or cover to shoot over",
+        BuildingKind::Doorway => "An open way through a wall",
+        BuildingKind::Door => "Opens for you and for nobody else",
+        BuildingKind::Stairs => "Up to the next storey",
+        BuildingKind::Roof => "Keeps the rain off. Rests on a wall and rises inwards",
+        BuildingKind::Gable => "Closes the triangle below a roof",
+        BuildingKind::Pillar => "Carries a floor where no wall should be",
+        BuildingKind::Bed => "Resting beside it heals",
     }
 }
 
@@ -157,6 +220,7 @@ pub fn animal(kind: AnimalKind) -> &'static str {
         AnimalKind::Alligator => "Alligator",
         AnimalKind::Fox => "Fox",
         AnimalKind::Rabbit => "Rabbit",
+        AnimalKind::Fish => "Fish",
     }
 }
 
@@ -205,6 +269,10 @@ pub fn supply(kind: SupplyKind) -> &'static str {
     match kind {
         SupplyKind::Meal => "Roasted coconut",
         SupplyKind::Roast => "Roast meat",
+        SupplyKind::GrilledFish => "Grilled fish",
+        SupplyKind::SmokedMeat => "Smoked meat",
+        SupplyKind::FishSoup => "Fish soup",
+        SupplyKind::Stew => "Hunter's stew",
         SupplyKind::Bandage => "Bandage",
         SupplyKind::Bolt => "Bolt",
         SupplyKind::VenomBolt => "Venom bolt",
@@ -269,6 +337,10 @@ pub fn purpose(recipe: Recipe) -> &'static str {
         Recipe::Supply(kind) => match kind {
             SupplyKind::Meal => "Food and warmth, restores 20 health",
             SupplyKind::Roast => "Fills you up far better than coconut. Hunt deer or boar for meat",
+            SupplyKind::GrilledFish => "A quick meal. Spear fish in the shallows or while diving",
+            SupplyKind::SmokedMeat => "Two pieces of meat become three meals for the road",
+            SupplyKind::FishSoup => "Food and drink in one bowl, and it warms",
+            SupplyKind::Stew => "The best meal there is: fills, warms, heals and calms",
             SupplyKind::Bandage => "Stops bleeding, restores 40 health",
             SupplyKind::Bolt => "For the crossbow",
             SupplyKind::Water => "Quenches thirst",
@@ -300,6 +372,8 @@ pub fn operation(kind: BuildingKind, operation: Operation) -> String {
         Operation::Arm => "Arm",
         Operation::Ignite => "Ignite",
         Operation::Fill => "Refuel",
+        Operation::Open => "Open",
+        Operation::Shut => "Shut",
     };
     format!("{what} the {}", self::building(kind).to_lowercase())
 }
@@ -399,6 +473,8 @@ pub fn rejection(reason: Rejection) -> &'static str {
         Rejection::NoMarkers => "No markers left. Make some at a campfire",
         Rejection::TooManyMarkers => "Too many markers. Pull one out first",
         Rejection::NeedsPickaxe => "Bare hands cannot break this. Use a pickaxe",
+        Rejection::NeedsSupport => "Needs something to rest on",
+        Rejection::TooManyBlueprints => "Too many plans. Finish or remove some first",
         Rejection::NotUsable => "Cannot be used now",
     }
 }
@@ -407,7 +483,6 @@ pub fn rejection(reason: Rejection) -> &'static str {
 pub fn event(event: &GameEvent) -> Option<String> {
     Some(match *event {
             GameEvent::Damaged { .. }
-            | GameEvent::BuildingPlaced { .. }
             | GameEvent::NodeStruck { .. }
             | GameEvent::FlareThrown
             | GameEvent::DeviceUsed(_)
@@ -419,7 +494,17 @@ pub fn event(event: &GameEvent) -> Option<String> {
             | GameEvent::BossStalks(_)
             | GameEvent::BossHunts(_)
             | GameEvent::TempleFell
+            // These show and sound for themselves.
+            | GameEvent::BlueprintPlaced { .. }
+            | GameEvent::Supplied { .. }
+            | GameEvent::Splashed { .. }
+            | GameEvent::EnemyThreatens { .. }
+            | GameEvent::EnemyStrikes { .. }
+            | GameEvent::EnemyEvaded { .. }
+            | GameEvent::SpitBurst(_)
             | GameEvent::Harvested(_) => return None,
+            GameEvent::EnemyGuarded { .. } => "Its armor turns the blow. Strike from the side".into(),
+            GameEvent::Dismantled { kind, .. } => format!("{} taken down", self::building(kind)),
             GameEvent::AnimalKilled { kind, .. } => format!("{} brought down", self::animal(kind)),
             GameEvent::LandmarkSearched(kind) => format!("{} searched", self::landmark(kind)),
             GameEvent::MarkerPlanted(number) => format!("Marker {number} planted"),
@@ -454,6 +539,7 @@ pub fn event(event: &GameEvent) -> Option<String> {
             GameEvent::TrapSprung { kind, .. } => format!("{} went off!", self::building(kind)),
             GameEvent::AlarmRaised { .. } => "The cans rattle! Something is coming"
                 .into(),
+            GameEvent::BuildingPlaced { kind, .. } => format!("{} finished", self::building(kind)),
             GameEvent::StormStarted => "Acid rain! Find shelter"
                 .into(),
             GameEvent::StormEnded => "The acid rain has passed".into(),
