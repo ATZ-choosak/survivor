@@ -62,7 +62,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         if green > 0.0 {
             var small = detail(GRASS_LAYER, in.world / 1.7, up, dx / 1.7, dy / 1.7, 0.8);
-            if ground.moss > 0.0 {
+            if ground.moss > 0.0 && distance < 45.0 {
                 let moss = detail(MOSS_LAYER, in.world / 2.1, up, dx / 2.1, dy / 2.1, 0.9);
                 small.tint = mix(small.tint, moss.tint, ground.moss);
                 small.normal = mix(small.normal, moss.normal, ground.moss);

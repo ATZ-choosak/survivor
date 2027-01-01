@@ -292,7 +292,10 @@ impl Ears {
                 Recipe::Tool(..) | Recipe::Material(_) | Recipe::Supply(_) | Recipe::Gear(_) => {}
             },
             GameEvent::ToolMended(_) | GameEvent::ShipPartInstalled(_) => {
-                cues.push(at(Sound::Smith, me));
+                // All parts are put in at once.
+                if !cues.iter().any(|cue| cue.sound == Sound::Smith) {
+                    cues.push(at(Sound::Smith, me));
+                }
             }
             // These have no sound yet.
             GameEvent::LootPickedUp(_)

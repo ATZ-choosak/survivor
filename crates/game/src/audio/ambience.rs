@@ -171,12 +171,15 @@ impl Ambience {
         let forest = forest_at(ears);
         let living = 1.0 - smoothstep(config::TREE_LINE - 20.0, config::SNOW_LINE, ears.y);
 
+        let Shore { surf, way, open } = shore(map, ears);
+        // Nothing lives on the open sea but gulls.
+        let living = living * (1.0 - open);
+
         set(Loop::Forest, air * forest * (0.55 + 0.45 * dry), 0.0);
         let birds = day * (0.25 + 0.20 * dry) * living + 0.55 * day * dry * forest;
         set(Loop::Birds, air * birds, 0.0);
         set(Loop::Crickets, air * (1.0 - day) * dry * living, 0.0);
 
-        let (surf, way) = shore(map, ears);
         let low = 1.0 - smoothstep(18.0, 75.0, ears.y);
         set(Loop::Surf, air * surf * low, side_of(camera, way));
 
@@ -220,7 +223,7 @@ impl Ambience {
         if !fair || storming(state).max(showering(state)) > 0.1 {
             return;
         }
-        let (surf, way) = shore(map, camera.position);
+        let Shore { surf, way, .. } = shore(map, camera.position);
         if surf < 0.15 {
             return;
         }
@@ -286,8 +289,17 @@ fn madness(state: &GameState) -> f32 {
     smoothstep(0.0, TROUBLED, TROUBLED - state.player.vitals.sanity)
 }
 
-/// How much of the sea is heard, and the direction it comes from, with a length up to 1.
-fn shore(map: &Heightmap, ears: Vec3) -> (f32, Vec2) {
+/// The sea around the ears.
+struct Shore {
+    /// How much of its waves is heard.
+    surf: f32,
+    /// The direction it comes from, with a length up to 1.
+    way: Vec2,
+    /// 1 where there is nothing but water.
+    open: f32,
+}
+
+fn shore(map: &Heightmap, ears: Vec3) -> Shore {
     const WAYS: usize = 16;
     let (mut near, mut way) = (0.0, Vec2::ZERO);
     for i in 0..WAYS {
@@ -302,7 +314,11 @@ fn shore(map: &Heightmap, ears: Vec3) -> (f32, Vec2) {
     }
     // Waves break on the beach, not out on the open sea.
     let open = smoothstep(0.65, 1.0, near);
-    (smoothstep(0.0, 0.45, near) * (1.0 - 0.65 * open), way)
+    Shore {
+        surf: smoothstep(0.0, 0.45, near) * (1.0 - 0.65 * open),
+        way,
+        open,
+    }
 }
 
 /// The nearest point of a river that `counts`.
@@ -390,7 +406,7 @@ mod tests {
         let inland = (0..side * side)
             .map(|i| (map.world_coord(i % side), map.world_coord(i / side)))
             .map(|(x, z)| Vec3::new(x, map.height_at(x, z) + 1.6, z))
-            .find(|&place| forest_at(place) > 0.95 && shore(map, place).0 == 0.0)
+            .find(|&place| forest_at(place) > 0.95 && shore(map, place).surf == 0.0)
             .unwrap();
         let heard = at(&day, inland);
         assert!(volume(&heard, Loop::Birds) > 0.4, "{heard:?}");
@@ -417,9 +433,21 @@ mod tests {
     }
 
     #[test]
+    fn nothing_sings_on_the_open_sea() {
+        let edge = WORLD.map.world_coord(0) + 80.0;
+        let place = Vec3::new(edge, 1.0, edge);
+        for hour in [0.0, 12.0] {
+            let heard = at(&game(hour), place);
+            assert_eq!(volume(&heard, Loop::Crickets), 0.0);
+            assert_eq!(volume(&heard, Loop::Birds), 0.0);
+            assert!(volume(&heard, Loop::Surf) > 0.1);
+        }
+    }
+
+    #[test]
     fn waves_come_from_the_side_of_the_sea() {
         let place = WORLD.sites.ship + Vec3::Y * 1.6;
-        let (_, way) = shore(&WORLD.map, place);
+        let way = shore(&WORLD.map, place).way;
         // Looks along -z at yaw 0 and turns right with it.
         let yaw = way.x.atan2(-way.y);
         let right = Camera::new(place, yaw - std::f32::consts::FRAC_PI_2, 0.0);

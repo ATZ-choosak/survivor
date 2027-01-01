@@ -759,8 +759,6 @@ impl Running {
         self.advance(elapsed);
 
         let camera = self.camera();
-        self.audio
-            .pause(self.screen.has_unfinished_game() && !self.screen.is_playing());
         match self.screen {
             Screen::MainMenu
             | Screen::NewGame
@@ -773,6 +771,10 @@ impl Running {
             | Screen::Dead
             | Screen::Escaped => {}
         }
+        let unseen =
+            matches!(self.screen, Screen::Dead | Screen::Escaped) && !self.window.has_focus();
+        self.audio
+            .pause(unseen || self.screen.has_unfinished_game() && !self.screen.is_playing());
         // The last thing to hear is how the player dies.
         if went_on && let (Some(session), Some(world)) = (&self.session, &self.world) {
             self.audio.hear(session, &camera, &world.map, elapsed);
@@ -954,14 +956,16 @@ impl Running {
         }
         for command in commands.drain(..) {
             match &command {
-                // These turn a page, or are heard by what they make.
-                Command::Turn(_) | Command::Craft(_) | Command::Mend(_) => {}
+                // This one turns a page.
+                Command::Turn(_) => {}
                 Command::Screen(_)
                 | Command::Continue
                 | Command::StartNew(_)
                 | Command::RandomSeed
                 | Command::SaveAndLeave
                 | Command::Quit
+                | Command::Craft(_)
+                | Command::Mend(_)
                 | Command::ClosePanels
                 | Command::Choose(_)
                 | Command::Place(_)

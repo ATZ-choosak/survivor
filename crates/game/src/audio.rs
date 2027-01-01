@@ -53,6 +53,8 @@ pub struct Audio {
     volume: f32,
     chance: Chance,
     paused: bool,
+    /// Whether the last game has been left and none has begun since.
+    away: bool,
 }
 
 /// What is there once the device is open and all files are read.
@@ -99,6 +101,7 @@ impl Audio {
             volume: 1.0,
             chance: Chance(0x9e37_79b9),
             paused: false,
+            away: false,
         }
     }
 
@@ -115,8 +118,9 @@ impl Audio {
         }
     }
 
-    /// Stops all sounds where they are while the game is paused.
+    /// Stops all sounds where they are while the game is paused. Called in every frame.
     pub fn pause(&mut self, paused: bool) {
+        self.finish_loading();
         if self.paused == paused {
             return;
         }
@@ -135,6 +139,12 @@ impl Audio {
         self.ears = Ears::default();
         self.ambience = Ambience::default();
         self.book = None;
+        self.away = false;
+        self.cut_off();
+    }
+
+    /// Ends every sound of the game at once.
+    fn cut_off(&mut self) {
         self.paused = false;
         if let Some(player) = &mut self.player
             && let Err(error) = player.renew(self.volume)
@@ -144,10 +154,17 @@ impl Audio {
         }
     }
 
-    /// Nobody is on the island any more, so its surroundings end.
+    /// Nobody is on the island any more, so its sounds end. Only the first call does something.
     pub fn leave(&mut self) {
+        if self.away {
+            return;
+        }
+        self.away = true;
         self.ambience = Ambience::default();
-        if let Some(player) = &mut self.player {
+        if self.paused {
+            // They are silent already, and must not go on in the menu.
+            self.cut_off();
+        } else if let Some(player) = &mut self.player {
             player.surround(self.ambience.levels());
         }
     }
@@ -164,7 +181,6 @@ impl Audio {
 
     /// Plays what has happened in the last frame.
     pub fn hear(&mut self, session: &Session, camera: &Camera, map: &Heightmap, elapsed: Duration) {
-        self.finish_loading();
         self.cues.clear();
         let state = session.state();
         let seconds = elapsed.as_secs_f32().min(0.25);
@@ -210,6 +226,9 @@ impl Audio {
                 player
                     .interface
                     .set_volume(decibels(self.volume), glide(0.0));
+                if self.paused {
+                    player.effects.pause(glide(0.0));
+                }
                 self.player = Some(player);
                 self.loading = None;
             }

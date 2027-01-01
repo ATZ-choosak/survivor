@@ -102,10 +102,10 @@ RECORDED = {
     "boss_die": [[part("monster_20", 0.45), part("roar_05", 0.45, 0.8, 0.8), part("stomp_01", 0.35, 0.9, 2.6)]],
     "storm_begin": [[part("thunder_01")]],
     "step_snow": one(*(f"Corsica_S-Walking_on_snow_covered_gravel_{n:02}" for n in (2, 3, 6, 7, 11, 13, 14, 15)), low=120),
-    # The trunk reaches the ground after 1.7 seconds, see FALL in felling.rs.
+    # The trunk reaches the ground after 1.9 seconds, see FALL in felling.rs.
     "tree_fall": [
-        [part("tree_creak_0", 1.0, 0.5, until=1.7), part("chop-tree-fall", 0.8, 1.0, 1.7, since=1.55)],
-        [part("tree_creak_0", 0.9, 0.5, since=2.1, until=3.6), part("chop-tree-fall", 0.7, 1.0, 1.7, since=1.55)],
+        [part("tree_creak_0", 1.0, 0.5, until=1.9), part("chop-tree-fall", 0.8, 1.0, 1.9, since=1.55)],
+        [part("tree_creak_0", 0.9, 0.5, since=2.1, until=3.8), part("chop-tree-fall", 0.7, 1.0, 1.9, since=1.55)],
     ],
     "wave_horn": [[part("theircoming_0", until=7.0)], [part("theircoming3_0")]],
     "eat": one("crunch.1", "crunch.2", "crunch.4", "crunch.5", "crunch.7"),
