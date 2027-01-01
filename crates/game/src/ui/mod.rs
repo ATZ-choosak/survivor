@@ -234,6 +234,7 @@ fn show(ui: &mut egui::Ui, model: &mut Model) {
             Screen::Paused | Screen::Settings(Origin::Paused) => hud::show(ui, game),
             Screen::MainMenu
             | Screen::NewGame
+            | Screen::Credits
             | Screen::Settings(Origin::MainMenu)
             | Screen::Loading(_)
             | Screen::Intro
@@ -244,6 +245,7 @@ fn show(ui: &mut egui::Ui, model: &mut Model) {
     match model.screen {
         Screen::MainMenu => menus::main(ui, model),
         Screen::NewGame => menus::new_game(ui, model),
+        Screen::Credits => menus::credits(ui, model),
         Screen::Settings(_) => options::show(ui, model),
         Screen::Loading(_) => menus::loading(ui),
         Screen::Intro => menus::intro(ui, model),

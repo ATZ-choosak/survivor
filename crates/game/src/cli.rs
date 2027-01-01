@@ -33,7 +33,7 @@ files:
                           fishing, prowlers, pounce, book-pack, book-house or book-food
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
-  --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,
+  --screen NAME         draw this screen over the capture: loading, menu, new, credits, settings, hud,
                           craft, pause, dead, escaped, intro or note
   --moment SECONDS      how far the intro is in the capture, from 0 to 60
   --thai                in Thai";
@@ -44,6 +44,7 @@ pub enum StillScreen {
     Loading,
     Menu,
     New,
+    Credits,
     Settings,
     Hud,
     Craft,
@@ -61,6 +62,7 @@ impl StillScreen {
             "loading" => Self::Loading,
             "menu" => Self::Menu,
             "new" => Self::New,
+            "credits" => Self::Credits,
             "settings" => Self::Settings,
             "hud" => Self::Hud,
             "craft" => Self::Craft,

@@ -80,6 +80,9 @@ pub fn main(ui: &mut egui::Ui, model: &mut Model) {
                 break;
             }
         }
+        if wide_button(ui, tr("Credits")) {
+            commands.push(Command::Screen(Action::OpenCredits));
+        }
         if wide_button(ui, tr("Quit")) {
             commands.push(Command::Quit);
         }
@@ -127,6 +130,72 @@ pub fn new_game(ui: &mut egui::Ui, model: &mut Model) {
                 commands.push(Command::StartNew(number));
             }
         });
+        if wide_button(ui, tr("Back")) {
+            commands.push(Command::Screen(Action::Back));
+        }
+    });
+}
+
+/// Models by others: name, author and the number of the page on sketchfab.com. Names stay as their
+/// authors wrote them. The same list is in art/README.md.
+const MODELS_BY: [(&str, &str, &str); 6] = [
+    (
+        "Old Survival Knife",
+        "Vishal_R",
+        "42496f36f25841ecae7814713cfd4db6",
+    ),
+    (
+        "Kukri knife",
+        "maxij174",
+        "1964c05fd5b9462791219c90fa2d24a0",
+    ),
+    (
+        "Wooden club with spikes",
+        "windu101",
+        "8eef6a0780de4405a301dbdbb67844ca",
+    ),
+    (
+        "Wooden Bow Free",
+        "Red_Ilya",
+        "a762abcffc27478caf19dfaac086485d",
+    ),
+    (
+        "CC0 - Wooden Arrow",
+        "plaggy",
+        "cab3cc4e956e469db3b9e431110fbbcd",
+    ),
+    (
+        "Old wooden chest",
+        "Yury Misiyuk",
+        "45f93c78e5174036801bfb535c139ac7",
+    ),
+];
+
+/// What the licenses ask for, and thanks to those who ask for nothing.
+pub fn credits(ui: &mut egui::Ui, model: &mut Model) {
+    let commands = &mut model.commands;
+    centered(ui, "credits", 860.0, |ui| {
+        title(ui, tr("Credits"));
+        ui.label(tr(
+            "Models from sketchfab.com, changed in size, detail and color",
+        ));
+        ui.label(
+            RichText::new("Creative Commons Attribution 4.0 · creativecommons.org/licenses/by/4.0")
+                .small()
+                .color(FAINT),
+        );
+        ui.add_space(6.0);
+        for (name, author, page) in MODELS_BY {
+            ui.label(format!("{name} · {author}"));
+            let page = format!("sketchfab.com/3d-models/{page}");
+            ui.label(RichText::new(page).small().color(FAINT));
+        }
+        ui.add_space(10.0);
+        ui.label(tr("Public domain (CC0), with thanks"));
+        let free = "Pirate Cutlass, Old Wooden Barrel · Stuffin3D.com\n\
+                    ambientCG.com · OpenGameArt.org";
+        ui.label(RichText::new(free).small().color(FAINT));
+        ui.add_space(8.0);
         if wide_button(ui, tr("Back")) {
             commands.push(Command::Screen(Action::Back));
         }

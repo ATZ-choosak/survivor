@@ -6,6 +6,8 @@ pub enum Screen {
     MainMenu,
     /// Choosing the seed of a new game.
     NewGame,
+    /// Who made what is in the game.
+    Credits,
     Settings(Origin),
     /// The island is being made; what follows depends on why.
     Loading(Purpose),
@@ -37,6 +39,7 @@ pub enum Purpose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     ChooseNewGame,
+    OpenCredits,
     OpenSettings,
     /// Escape, or a button that leaves the current screen.
     Back,
@@ -59,9 +62,10 @@ impl Screen {
         use Action as A;
         match (self, action) {
             (Self::MainMenu, A::ChooseNewGame) => Self::NewGame,
+            (Self::MainMenu, A::OpenCredits) => Self::Credits,
             (Self::MainMenu, A::OpenSettings) => Self::Settings(Origin::MainMenu),
             (Self::Paused, A::OpenSettings) => Self::Settings(Origin::Paused),
-            (Self::NewGame, A::Back) => Self::MainMenu,
+            (Self::NewGame | Self::Credits, A::Back) => Self::MainMenu,
             (Self::Settings(Origin::MainMenu), A::Back) => Self::MainMenu,
             (Self::Settings(Origin::Paused), A::Back) => Self::Paused,
             (Self::MainMenu | Self::NewGame | Self::Dead, A::StartGame) => {
@@ -94,6 +98,7 @@ impl Screen {
             Self::Intro | Self::Playing | Self::Paused | Self::Settings(Origin::Paused) => true,
             Self::MainMenu
             | Self::NewGame
+            | Self::Credits
             | Self::Settings(Origin::MainMenu)
             | Self::Loading(_)
             | Self::Dead
@@ -106,9 +111,10 @@ impl Screen {
 mod tests {
     use super::*;
 
-    const SCREENS: [Screen; 12] = [
+    const SCREENS: [Screen; 13] = [
         Screen::MainMenu,
         Screen::NewGame,
+        Screen::Credits,
         Screen::Settings(Origin::MainMenu),
         Screen::Settings(Origin::Paused),
         Screen::Loading(Purpose::Backdrop),

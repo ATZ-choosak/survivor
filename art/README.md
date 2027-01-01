@@ -118,7 +118,20 @@
 
 ## อาวุธแบบเดียวและของจากซากเรือ
 
-`knife`, `club`, `machete`, `cutlass`, `bow`, `arrow`, `barrel` และ `chest` ใน `art/models/tools` ทำด้วย `tools/blender/arms.py -- ชื่อ` ซึ่ง**เขียนทับไฟล์นั้น** แล้วตามด้วย `cook.py -- skins ชื่อ` ด้ามชี้ขึ้นตาม +Z มือจับที่จุดกำเนิด คมหันไป -X สายธนูไม่อยู่ในโมเดล เพราะเกมวาดเองให้ตามมือ ถ้าเปลี่ยนรูปธนูต้องแก้ตำแหน่งปลายสายใน `Shapes::string`
+`knife`, `club`, `machete`, `cutlass`, `bow`, `arrow`, `barrel` และ `chest` ใน `art/models/tools` มาจาก [Sketchfab](https://sketchfab.com) แปลงด้วย `tools/blender/sketchfab.py -- โฟลเดอร์ ชื่อ` (วางไฟล์ไว้ที่ `โฟลเดอร์/ชื่อ/*.glb`) ซึ่ง**เขียนทับไฟล์นั้น** ชุดที่ปั้นเองก่อนหน้านี้ยังสร้างกลับได้ด้วย `tools/blender/arms.py -- ชื่อ` ทั้งสองทางตามด้วย `cook.py -- skins ชื่อ` ด้ามชี้ขึ้นตาม +Z มือจับที่จุดกำเนิด คมหันไป -X สายธนูไม่อยู่ในโมเดล เพราะเกมวาดเองให้ตามมือ ถ้าเปลี่ยนรูปธนูต้องแก้ตำแหน่งปลายสายใน `Shapes::string` และใน `bow()` ของ `icons.py`
+
+| ชื่อในเกม | โมเดลต้นฉบับ | ผู้สร้าง | สัญญา |
+|---|---|---|---|
+| `knife` | [Old Survival Knife](https://sketchfab.com/3d-models/42496f36f25841ecae7814713cfd4db6) | Vishal_R | CC BY 4.0 |
+| `machete` | [Kukri knife](https://sketchfab.com/3d-models/1964c05fd5b9462791219c90fa2d24a0) | maxij174 | CC BY 4.0 |
+| `club` | [Wooden club with spikes](https://sketchfab.com/3d-models/8eef6a0780de4405a301dbdbb67844ca) | windu101 | CC BY 4.0 |
+| `bow` | [Wooden Bow Free](https://sketchfab.com/3d-models/a762abcffc27478caf19dfaac086485d) | Red_Ilya | CC BY 4.0 |
+| `arrow` | [CC0 - Wooden Arrow](https://sketchfab.com/3d-models/cab3cc4e956e469db3b9e431110fbbcd) | plaggy | CC BY 4.0 (ตามหน้าเว็บ แม้ชื่อจะเขียน CC0) |
+| `chest` | [Old wooden chest](https://sketchfab.com/3d-models/45f93c78e5174036801bfb535c139ac7) | Yury Misiyuk | CC BY 4.0 |
+| `cutlass` | [Pirate Cutlass](https://sketchfab.com/3d-models/e360214e8ea04749b9363119ff63628e) | Stuffin3D.com | CC0 1.0 |
+| `barrel` | [Old Wooden Barrel](https://sketchfab.com/3d-models/4a567f562a6e4d8eb5b22f6cdb1d1e2c) | Stuffin3D.com | CC0 1.0 |
+
+ทุกชิ้นถูกแก้ขนาด จำนวนสามเหลี่ยม สี และลายย่อเหลือ 512 px **CC BY บังคับให้มีเครดิต** รายชื่อเดียวกันอยู่ในหน้า Credits ของเกม (`MODELS_BY` ใน `ui/menus.rs`) ถ้าเปลี่ยนโมเดลต้องแก้ทั้งสองที่
 
 ## สัตว์ป่า
 

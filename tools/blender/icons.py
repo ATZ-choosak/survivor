@@ -1051,7 +1051,7 @@ def bow():
     import_tool("bow", (32, 0, 0))
     m = mat((0.62, 0.58, 0.50), 0.8)
     a = math.radians(32)
-    ends = [(0, math.cos(a) * -0.155 - math.sin(a) * z, math.sin(a) * -0.155 + math.cos(a) * z) for z in (-0.655, 0.655)]
+    ends = [(0, math.cos(a) * -0.181 - math.sin(a) * z, math.sin(a) * -0.181 + math.cos(a) * z) for z in (-0.603, 0.603)]
     rod(ends[0], ends[1], 0.0045, m)
 
 

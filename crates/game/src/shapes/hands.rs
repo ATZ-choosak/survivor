@@ -529,7 +529,7 @@ impl Shapes {
     pub(super) fn string(&mut self, bow: &Pose, nock: Option<Vec3>) {
         const COLOR: Vec3 = v(0.26, 0.22, 0.16);
         const THICK: f32 = 0.0030;
-        let [low, high] = [-0.655, 0.655].map(|y| bow.origin + bow.turn * v(0.0, y, 0.155));
+        let [low, high] = [-0.603, 0.603].map(|y| bow.origin + bow.turn * v(0.0, y, 0.181));
         let middle = nock.unwrap_or((low + high) / 2.0);
         let world = Pose {
             origin: Vec3::ZERO,

@@ -505,6 +505,10 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                 look.pitch = -0.25;
                 let loots = (ResourceKind::ALL.into_iter())
                     .map(|kind| Loot::Resource { kind, amount: 1 })
+                    .chain(
+                        [SupplyKind::Flare, SupplyKind::Water]
+                            .map(|kind| Loot::Supply { kind, amount: 1 }),
+                    )
                     .chain([Loot::ShipPart(ShipPart::Sail)]);
                 for (i, loot) in loots.enumerate() {
                     let across = side * ((i % 8) as f32 - 3.5) * 0.9;

@@ -259,6 +259,7 @@ fn capture(
         Some(StillScreen::Loading) => Some(Screen::Loading(Purpose::Play)),
         Some(StillScreen::Menu) => Some(Screen::MainMenu),
         Some(StillScreen::New) => Some(Screen::NewGame),
+        Some(StillScreen::Credits) => Some(Screen::Credits),
         Some(StillScreen::Settings) => Some(Screen::Settings(Origin::MainMenu)),
         Some(StillScreen::Hud) => Some(Screen::Playing),
         Some(StillScreen::Craft) => {
@@ -279,7 +280,12 @@ fn capture(
     };
     let behind_menu = matches!(
         screen,
-        Some(Screen::MainMenu | Screen::NewGame | Screen::Settings(Origin::MainMenu))
+        Some(
+            Screen::MainMenu
+                | Screen::NewGame
+                | Screen::Credits
+                | Screen::Settings(Origin::MainMenu)
+        )
     );
     if behind_menu && options.time.is_none() {
         session.start_at_hour(BACKDROP_HOUR);
@@ -767,9 +773,10 @@ impl Running {
             return Camera::new(Vec3::ZERO, 0.0, 0.0);
         };
         let camera = match self.screen {
-            Screen::MainMenu | Screen::NewGame | Screen::Settings(Origin::MainMenu) => {
-                backdrop_camera(world, self.idle_seconds)
-            }
+            Screen::MainMenu
+            | Screen::NewGame
+            | Screen::Credits
+            | Screen::Settings(Origin::MainMenu) => backdrop_camera(world, self.idle_seconds),
             Screen::Loading(_)
             | Screen::Intro
             | Screen::Playing
@@ -812,6 +819,7 @@ impl Running {
         match self.screen {
             Screen::MainMenu
             | Screen::NewGame
+            | Screen::Credits
             | Screen::Settings(Origin::MainMenu)
             | Screen::Loading(_) => self.audio.leave(),
             Screen::Settings(Origin::Paused)

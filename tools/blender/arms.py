@@ -4,6 +4,8 @@
 Writes FBX and PNG files to art/, over whatever was changed there by hand, so it does nothing
 without names. `cook.py -- skins name ...` brings them into the game.
 
+The game now has models from sketchfab.py in their place; these are kept as the way back.
+
 Laid out like tools.py: the handle runs along +Z and is gripped at the origin, blades point to -X,
 and the player looks along +Y.
 """
