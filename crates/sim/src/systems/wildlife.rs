@@ -12,7 +12,9 @@ use super::{
 };
 use crate::{
     config::{self, TICK_SECONDS, seconds},
-    model::{Animal, AnimalKind, DayPhase, GameEvent, GameState, Loot, Manner, Mood, Target},
+    model::{
+        Animal, AnimalKind, DayPhase, Enemy, GameEvent, GameState, Loot, Manner, Mood, Target,
+    },
 };
 
 pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent>) {
@@ -146,6 +148,13 @@ fn hunting_time(state: &GameState) -> bool {
         DayPhase::Day => false,
         DayPhase::Night => true,
     }
+}
+
+/// Whether the creatures of the night are after the player. Animals stay out of that.
+fn is_beset(state: &GameState) -> bool {
+    let player = state.player.position;
+    let near = |enemy: &Enemy| enemy.position.distance(player) < config::WOLF_NIGHT;
+    state.enemies.iter().any(near)
 }
 
 /// It minds whoever comes closer than this now.
@@ -416,7 +425,8 @@ fn live(
     let wary = if running { 1.6 } else { 1.0 };
     let notices = notices(animal.kind, hunting_time(state));
     let manner = animal.kind.manner();
-    if calm && distance < notices * wary {
+    let minds = manner == Manner::Shy || !is_beset(state);
+    if calm && minds && distance < notices * wary {
         animal.mood = match manner {
             Manner::Shy => Mood::Flee {
                 ticks_left: seconds(6),

@@ -157,6 +157,11 @@ impl Enemy {
         matches!(self.stance, Stance::Windup { .. } | Stance::Strike { .. })
     }
 
+    /// Whether it takes up a turn of its pack: until it has recovered from its attack.
+    pub fn has_the_turn(&self) -> bool {
+        self.is_striking() || matches!(self.stance, Stance::Recover { .. })
+    }
+
     /// Whether it holds on to a tree.
     pub fn is_up_a_tree(&self) -> bool {
         matches!(self.stance, Stance::Climb { .. } | Stance::Perch { .. })

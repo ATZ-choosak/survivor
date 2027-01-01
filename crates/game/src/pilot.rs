@@ -72,10 +72,29 @@ impl Pilot {
         if let Some(evasion) = evade(state) {
             return evasion;
         }
-        if let Some(enemy) = nearest_enemy(state, at, 6.0) {
+        if let Some(punish) = punish(state) {
+            return PlayerInput {
+                command: hold(state, ToolKind::Spear),
+                ..punish
+            };
+        }
+        let beast = (state.animals.iter())
+            .filter(|animal| matches!(animal.mood, Mood::Charge { .. }) && !animal.kind.swims())
+            .map(|animal| animal.position.distance(at))
+            .fold(4.5, f32::min);
+        if let Some(enemy) = nearest_enemy(state, at, 6.0).filter(|e| {
+            // Whatever charges is there first.
+            beast == 4.5 || e.position.distance(at) < beast
+        }) {
             return PlayerInput {
                 command: hold(state, ToolKind::Spear),
                 ..strike_at(state, enemy)
+            };
+        }
+        if let Some(input) = face_beast(state) {
+            return PlayerInput {
+                command: hold(state, ToolKind::Spear),
+                ..input
             };
         }
         let dry = |boss: &Boss| !boss.is_shielded(state.tide_level() + 0.3);
@@ -400,6 +419,12 @@ impl Pilot {
         if let Some(evasion) = evade(state) {
             return evasion;
         }
+        if let Some(punish) = punish(state) {
+            return PlayerInput {
+                command: hold(state, ToolKind::Spear),
+                ..punish
+            };
+        }
         let intruder = (state.enemies.iter())
             .filter(|enemy| enemy.position.distance(ship) < 20.0)
             .min_by(|a, b| {
@@ -508,10 +533,10 @@ fn evade(state: &GameState) -> Option<PlayerInput> {
             dodge: soon && can_dodge && away(enemy) < strike.spec().reach + 0.4,
             ..input
         }),
-        Strike::Lunge | Strike::Charge | Strike::Pounce if ticks > ATTACK_TICKS => Some(stab),
+        Strike::Lunge | Strike::Charge if ticks > ATTACK_TICKS => Some(stab),
         Strike::Lunge | Strike::Charge | Strike::Pounce => Some(PlayerInput {
             movement: Vec2::X,
-            dodge: soon && can_dodge && away(enemy) < 4.5,
+            dodge: soon && can_dodge && away(enemy) < 2.4,
             ..input
         }),
         Strike::Spit => Some(PlayerInput {
@@ -527,22 +552,95 @@ fn evade(state: &GameState) -> Option<PlayerInput> {
     }
 }
 
-/// Swings as it comes into range, then steps back until the next swing.
+/// Stands up to an animal that attacks, and leaves the big ones alone as long as they only warn.
+fn face_beast(state: &GameState) -> Option<PlayerInput> {
+    let player = &state.player;
+    let away = |animal: &Animal| animal.position.distance(player.position);
+    let (animal, charges) = (state.animals.iter())
+        .filter_map(|animal| match animal.mood {
+            Mood::Threaten { .. } => Some((animal, false)),
+            Mood::Charge { .. } => Some((animal, true)),
+            Mood::Graze { .. } | Mood::Roam { .. } | Mood::Flee { .. } => None,
+        })
+        .filter(|(animal, _)| !animal.kind.swims() && away(animal) < 9.0)
+        .min_by(|a, b| away(a.0).total_cmp(&away(b.0)))?;
+    let spec = animal.kind.spec();
+    let input = facing(state, animal.position);
+    if !charges && spec.max_hp > 50.0 {
+        return Some(PlayerInput {
+            movement: Vec2::NEG_Y,
+            ..input
+        });
+    }
+    let can_dodge = player.stamina >= DODGE_STAMINA && player.action == PlayerAction::Free;
+    if charges && can_dodge && away(animal) < animal.kind.reach() + 0.9 {
+        return Some(PlayerInput {
+            movement: Vec2::X,
+            dodge: true,
+            ..input
+        });
+    }
+    Some(swing_at(state, animal.position, spec.speed))
+}
+
+/// Goes for whoever has just missed and is open now.
+fn punish(state: &GameState) -> Option<PlayerInput> {
+    let away = |enemy: &Enemy| enemy.position.distance(state.player.position);
+    let time_for_a_blow = ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT;
+    let open = (state.enemies.iter())
+        .filter(|enemy| match enemy.stance {
+            Stance::Recover { ticks_left } => {
+                let steps = (ticks_left.saturating_sub(time_for_a_blow)) as f32 * TICK_SECONDS;
+                away(enemy) < ATTACK_RANGE - 0.3 + steps * WALK_SPEED
+            }
+            Stance::Rush
+            | Stance::Lurk { .. }
+            | Stance::Flank { .. }
+            | Stance::Climb { .. }
+            | Stance::Perch { .. }
+            | Stance::Circle { .. }
+            | Stance::Windup { .. }
+            | Stance::Strike { .. }
+            | Stance::Sidestep { .. }
+            | Stance::Guard { .. }
+            | Stance::Retreat { .. } => false,
+        })
+        .min_by(|a, b| away(a).total_cmp(&away(b)))?;
+    let close = away(open) < ATTACK_RANGE - 0.2;
+    Some(PlayerInput {
+        movement: if close { Vec2::ZERO } else { Vec2::Y },
+        attack: close,
+        ..facing(state, open.position)
+    })
+}
+
+/// Swings at an enemy unless its arms are raised, and with enough breath left to get out of the
+/// way.
 fn strike_at(state: &GameState, enemy: &Enemy) -> PlayerInput {
-    let distance = enemy.position.distance(state.player.position);
-    // How far it comes closer before the swing connects.
-    let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;
-    let range = ATTACK_RANGE + enemy.kind.spec().speed * lead;
-    let swinging = matches!(state.player.action, PlayerAction::Attack { .. });
+    let swing = swing_at(state, enemy.position, enemy.kind.spec().speed);
+    let fresh = state.player.stamina >= 1.5 * DODGE_STAMINA + ATTACK_STAMINA;
     PlayerInput {
         // Raised arms are waited out.
-        attack: distance < range && !matches!(enemy.stance, Stance::Guard { .. }),
+        attack: swing.attack && fresh && !matches!(enemy.stance, Stance::Guard { .. }),
+        ..swing
+    }
+}
+
+/// Swings as something comes into range at this speed, then steps back until the next swing.
+fn swing_at(state: &GameState, target: Vec3, speed: f32) -> PlayerInput {
+    let distance = target.distance(state.player.position);
+    // How far it comes closer before the swing connects.
+    let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;
+    let range = ATTACK_RANGE + speed * lead;
+    let swinging = matches!(state.player.action, PlayerAction::Attack { .. });
+    PlayerInput {
+        attack: distance < range,
         movement: if swinging && distance < ENEMY_REACH + 0.5 {
             Vec2::NEG_Y
         } else {
             Vec2::ZERO
         },
-        ..facing(state, enemy.position)
+        ..facing(state, target)
     }
 }
 

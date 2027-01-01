@@ -39,14 +39,13 @@ pub fn hunt(
     let player = state.player.position;
     let offset = (player - enemy.position).xz();
     let striking = (state.enemies.iter())
-        .filter(|other| other.id != enemy.id && other.hp > 0.0 && other.is_striking())
+        .filter(|other| other.id != enemy.id && other.hp > 0.0 && other.has_the_turn())
         .count();
-    let bold = usize::from(state.day_night.day >= config::BOLD_DAY);
     let scene = Scene {
         player,
         offset,
         distance: offset.length(),
-        turn: striking < config::ATTACKERS + bold,
+        turn: striking < config::attackers(state.day_night.day),
         pace: building_defense::pace(state, enemy),
     };
     enemy.wary_ticks = enemy.wary_ticks.saturating_sub(1);
@@ -564,10 +563,11 @@ fn begin(
     });
     match strike {
         Strike::Pounce => {
-            // In an arc to where the player was looking to go when it jumped, but only roughly.
+            // In an arc to where the player stands, and a little ahead of somebody who runs in a
+            // straight line. Walking aside is enough to be missed.
             let speed = 9.5;
             let time = (scene.distance / speed).clamp(0.35, 1.1);
-            let lead = state.player.velocity.xz() * time * 0.4;
+            let lead = state.player.velocity.xz() * time * 0.1;
             let way = scene.offset + lead;
             let rise = scene.player.y - enemy.position.y;
             enemy.velocity = Vec3::new(

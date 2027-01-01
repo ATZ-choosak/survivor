@@ -339,7 +339,7 @@ impl Session {
     /// How far the thing under the crosshair is taken apart, from 0 to 1.
     pub fn dismantling(&self) -> Option<f32> {
         let (_, ticks) = self.dismantling?;
-        (ticks > 0 && ticks <= DISMANTLE_TICKS).then(|| ticks as f32 / DISMANTLE_TICKS as f32)
+        (ticks > 0 && ticks <= DISMANTLE_TICKS).then_some(ticks as f32 / DISMANTLE_TICKS as f32)
     }
 
     /// The part of the book that is open.

@@ -981,11 +981,11 @@ impl Strike {
                 windup_ticks: 34,
                 ticks: 90,
                 recovery_ticks: 56,
-                from: 3.0,
+                from: 4.0,
                 to: 9.0,
                 reach: 1.4,
                 speed: 0.0,
-                damage_factor: 1.6,
+                damage_factor: 1.4,
             },
             Self::Spit => StrikeSpec {
                 windup_ticks: 38,
@@ -1031,9 +1031,15 @@ impl Strike {
     }
 }
 
-/// So many of a pack attack at once; one more from this day on. The others wait their turn.
-pub const ATTACKERS: usize = 2;
-pub const BOLD_DAY: u32 = 5;
+/// So many of a pack attack at once on this day. The others wait their turn, which comes when
+/// one that attacked is ready again: in between, the player can strike back.
+pub const fn attackers(day: u32) -> usize {
+    match day {
+        0..=2 => 1,
+        3..=5 => 2,
+        6.. => 3,
+    }
+}
 /// How long a stance lasts at least, and how much longer it may last.
 pub const LURK_TICKS: (u32, u32) = (seconds(2), seconds(5));
 pub const CIRCLE_TICKS: (u32, u32) = (seconds(1), seconds(2));

@@ -392,6 +392,19 @@ fn survivor(state: &GameState) -> PlayerInput {
     };
     // Swings as it comes into range, then steps back until the next swing.
     let strike = |enemy: &Enemy| {
+        // Whoever has just missed is open.
+        let open = (state.enemies.iter())
+            .filter(|e| matches!(e.stance, Stance::Recover { ticks_left } if ticks_left > 12))
+            .filter(|e| e.position.distance(at) < 4.5)
+            .min_by(closest);
+        if let Some(open) = open {
+            let close = open.position.distance(at) < ATTACK_RANGE - 0.2;
+            return PlayerInput {
+                attack: close,
+                movement: if close { Vec2::ZERO } else { Vec2::Y },
+                ..towards(open.position)
+            };
+        }
         let distance = enemy.position.distance(at);
         // How far it comes closer before the swing connects.
         let lead = (ATTACK_TICKS - ATTACK_HIT_TICKS_LEFT) as f32 * TICK_SECONDS;

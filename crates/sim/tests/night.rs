@@ -107,6 +107,26 @@ fn every_strike_hurts_whoever_stands_still_and_misses_whoever_reacts() {
 }
 
 #[test]
+fn walking_aside_is_enough_without_any_stamina() {
+    for (strike, distance) in [
+        (Strike::Pounce, 5.0),
+        (Strike::Pounce, 8.0),
+        (Strike::Lunge, 5.0),
+    ] {
+        let mut state = meet(EnemyKind::Crawler, distance, windup(strike));
+        state.player.stamina = 0.0;
+        let spec = strike.spec();
+        run(&mut state, IDLE, spec.windup_ticks / 3);
+        let aside = PlayerInput {
+            movement: Vec2::X,
+            ..IDLE
+        };
+        run(&mut state, aside, spec.windup_ticks + spec.ticks);
+        assert_eq!(state.player.hp, PLAYER_MAX_HP, "{strike:?} from {distance}");
+    }
+}
+
+#[test]
 fn a_jump_saves_from_a_slam() {
     let mut state = meet(EnemyKind::Brute, 2.5, windup(Strike::Slam));
     run(&mut state, IDLE, Strike::Slam.spec().windup_ticks - 4);
@@ -180,19 +200,22 @@ fn a_blow_or_an_axe_brings_it_down_again() {
 
 #[test]
 fn a_pack_takes_turns() {
-    let mut state = meet(EnemyKind::Crawler, 5.0, Stance::Rush);
-    for i in 1..8 {
-        let way = Vec2::from_angle(i as f32 * 0.8) * 5.0;
-        let at = Vec3::new(way.x, 1.0, way.y);
-        add(&mut state, EnemyKind::Crawler, at, Stance::Rush);
+    for (day, turns) in [(1, 1), (4, 2), (9, 3)] {
+        let mut state = meet(EnemyKind::Crawler, 5.0, Stance::Rush);
+        state.day_night.day = day;
+        for i in 1..8 {
+            let way = Vec2::from_angle(i as f32 * 0.8) * 5.0;
+            let at = Vec3::new(way.x, 1.0, way.y);
+            add(&mut state, EnemyKind::Crawler, at, Stance::Rush);
+        }
+        let mut most = 0;
+        for _ in 0..10 * TICK_HZ {
+            state.player.hp = PLAYER_MAX_HP;
+            run(&mut state, IDLE, 1);
+            most = most.max(state.enemies.iter().filter(|e| e.has_the_turn()).count());
+        }
+        assert_eq!(most, turns, "day {day}");
     }
-    let mut most = 0;
-    for _ in 0..10 * TICK_HZ {
-        state.player.hp = PLAYER_MAX_HP;
-        run(&mut state, IDLE, 1);
-        most = most.max(state.enemies.iter().filter(|e| e.is_striking()).count());
-    }
-    assert_eq!(most, ATTACKERS);
 }
 
 #[test]
