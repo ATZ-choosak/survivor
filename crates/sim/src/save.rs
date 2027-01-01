@@ -190,7 +190,7 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
     };
     let action_fits = match player.action {
         PlayerAction::Free => true,
-        PlayerAction::Attack { ticks_left } => ticks_left <= config::ATTACK_TICKS,
+        PlayerAction::Attack { ticks_left } => ticks_left <= config::ATTACK_MAX_TICKS,
         PlayerAction::Dodge {
             ticks_left,
             direction,

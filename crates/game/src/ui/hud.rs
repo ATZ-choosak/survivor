@@ -14,6 +14,7 @@ use crate::{
     aim::{self, Action, Aimed, Interaction},
     collision::Terrain,
     hotbar::{Content, Slot},
+    language::{say, tr},
     session::Ghost,
 };
 
@@ -232,7 +233,7 @@ fn vitals(pen: &Pen, state: &GameState) {
     pen.gauge(at, 38.0, sanity, color);
     pen.icon(at, 44.0, Icon::Mind, 1.0);
     let below = at + vec2(0.0, 61.0);
-    pen.heading(below, Align2::CENTER_CENTER, "SANITY", 16.0, color);
+    pen.heading(below, Align2::CENTER_CENTER, tr("SANITY"), 16.0, color);
     let text = format!("{:.0}%", sanity * 100.0);
     let below = below + vec2(0.0, 20.0);
     pen.heading(below, Align2::CENTER_CENTER, &text, 18.0, color);
@@ -254,18 +255,18 @@ fn vitals(pen: &Pen, state: &GameState) {
     };
     for ailment in vitals.ailments.keys() {
         match ailment {
-            Ailment::Bleeding => sign(Icon::Bleeding, "BLEEDING", true),
-            Ailment::Poisoned => sign(Icon::Poison, "POISONED", true),
+            Ailment::Bleeding => sign(Icon::Bleeding, tr("BLEEDING"), true),
+            Ailment::Poisoned => sign(Icon::Poison, tr("POISONED"), true),
         }
     }
     // Warm at a fire, cold at night without one.
     if state.is_by_fire() {
-        sign(Icon::Warmth, "WARM", false);
+        sign(Icon::Warmth, tr("WARM"), false);
     } else if state.is_cold() {
-        sign(Icon::Cold, "COLD", false);
+        sign(Icon::Cold, tr("COLD"), false);
     }
     if !state.notes.is_empty() {
-        let text = format!("[J] {}/{}", state.notes.len(), sim::NoteId::ALL.len());
+        let text = say!("[J] {}/{}", state.notes.len(), sim::NoteId::ALL.len());
         sign(Icon::Note, &text, false);
     }
 
@@ -276,7 +277,7 @@ fn vitals(pen: &Pen, state: &GameState) {
         let at = pen.screen.center() + vec2(-190.0, 130.0);
         pen.gauge(at, 44.0, breath, color);
         pen.icon(at, 48.0, Icon::Breath, 1.0);
-        let text = format!("OXYGEN: {:.0}%", breath * 100.0);
+        let text = say!("OXYGEN: {}%", format_args!("{:.0}", breath * 100.0));
         let below = at + vec2(0.0, 68.0);
         pen.heading(below, Align2::CENTER_CENTER, &text, 19.0, color);
     }
@@ -286,13 +287,13 @@ fn vitals(pen: &Pen, state: &GameState) {
 fn warnings(pen: &Pen, state: &GameState, hunted: bool) {
     let mut at = pos2(pen.screen.center().x, pen.screen.bottom() - 206.0);
     if state.below().is_some() && hunted {
-        let keys = [("CTRL", "HOLD BREATH (Stamina drain)")];
+        let keys = [(tr("CTRL"), tr("HOLD BREATH (Stamina drain)"))];
         pen.legend(at, &keys, 17.0);
         at.y -= 44.0;
     }
     let sanity = state.player.vitals.sanity / config::VITAL_MAX;
     if state.is_dark() && sanity < 0.75 {
-        let text = "SANITY DROPPING - SEEK LIGHT";
+        let text = tr("SANITY DROPPING - SEEK LIGHT");
         let wide = pen.heading_width(text, 18.0) + 64.0;
         let rect = Rect::from_center_size(at, vec2(wide, 36.0));
         pen.alarm(rect);
@@ -415,9 +416,9 @@ fn ship_panel(pen: &Pen, game: &GameView) {
     let ship = &state.shipyard;
     let place = match zone_at(game) {
         _ if state.below().is_some() => state.below().map_or("", story::lair).to_uppercase(),
-        Some(Zone::Beach) => "BEACH HUB".into(),
+        Some(Zone::Beach) => tr("BEACH HUB").into(),
         Some(zone) => text::zone(zone).to_uppercase(),
-        None => "THE WILDS".into(),
+        None => tr("THE WILDS").into(),
     };
     let has = |part: &ShipPart| ship.installed.contains(part);
     let carries = |part: &ShipPart| state.player.inventory.ship_parts.contains(part);
@@ -434,7 +435,7 @@ fn ship_panel(pen: &Pen, game: &GameView) {
     let at = pos2(rect.right() - 32.0, rect.top() + 28.0);
     pen.icon(at, 38.0, Icon::Ship, 1.0);
     let at = pos2(left, rect.top() + 54.0);
-    let text = format!("{found}/{all} PARTS FOUND");
+    let text = say!("{}/{} PARTS FOUND", found, all);
     pen.heading(at, Align2::LEFT_CENTER, &text, 18.0, TEXT);
     for (i, part) in ShipPart::ALL.into_iter().enumerate() {
         let at = pos2(
@@ -486,18 +487,18 @@ fn dial(pen: &Pen, state: &GameState, yaw: f32) {
 
     let mut below = center + vec2(0.0, RADIUS + 38.0);
     let (hours, minutes) = clock(time);
-    let name = if night { "NIGHT" } else { "DAY" };
+    let name = if night { tr("NIGHT") } else { tr("DAY") };
     let half = if (12..24).contains(&hours) {
-        "PM"
+        tr("PM")
     } else {
-        "AM"
+        tr("AM")
     };
     let hour = (hours + 11) % 12 + 1;
     let text = format!("{name} {} - {hour}:{minutes:02} {half}", time.day);
     pen.heading(below, Align2::CENTER_CENTER, &text, 22.0, TEXT);
     if state.player.inventory.gear.contains(&Gear::Compass) && state.below().is_none() {
         below.y += 24.0;
-        let text = format!("FACING {}", heading(yaw));
+        let text = say!("FACING {}", heading(yaw));
         pen.heading(below, Align2::CENTER_CENTER, &text, 17.0, ACCENT);
     }
 
@@ -526,20 +527,23 @@ fn dial(pen: &Pen, state: &GameState, yaw: f32) {
     let (m, s) = (seconds / 60, seconds % 60);
     match time.phase {
         DayPhase::Day => chip(
-            &format!("DUSK - {m}m {s:02}s until night"),
+            &say!("DUSK - {}m {}s until night", m, format_args!("{:02}", s)),
             time.progress() > 0.6,
         ),
-        DayPhase::Night => chip(&format!("NIGHT - {m}m {s:02}s until dawn"), true),
+        DayPhase::Night => chip(
+            &say!("NIGHT - {}m {}s until dawn", m, format_args!("{:02}", s)),
+            true,
+        ),
     }
     match state.weather {
         Weather::AcidRain { ticks_left } => {
             let time = minutes_and_seconds(ticks_left);
-            let text = format!("ACID RAIN - {time} left");
+            let text = say!("ACID RAIN - {} left", time);
             chip(&text, !state.is_sheltered());
         }
         Weather::Clear { ticks_left } if state.player.inventory.gear.contains(&Gear::Chart) => {
             chip(
-                &format!("Acid rain in {}", minutes_and_seconds(ticks_left)),
+                &say!("Acid rain in {}", minutes_and_seconds(ticks_left)),
                 false,
             );
         }
@@ -547,27 +551,27 @@ fn dial(pen: &Pen, state: &GameState, yaw: f32) {
     }
     if state.below().is_none() {
         if state.frost() > 0.0 {
-            chip("FREEZING - find a fire or go down", true);
+            chip(tr("FREEZING - find a fire or go down"), true);
         } else if state.is_showering() && !state.is_sheltered() {
-            chip("Rain - you are wet and cold", false);
+            chip(tr("Rain - you are wet and cold"), false);
         }
     }
 }
 
 /// The point of the compass that the camera looks at. Its yaw grows to the right.
 fn heading(yaw: f32) -> &'static str {
-    const POINTS: [&str; 8] = [
-        "NORTH",
-        "NORTH-EAST",
-        "EAST",
-        "SOUTH-EAST",
-        "SOUTH",
-        "SOUTH-WEST",
-        "WEST",
-        "NORTH-WEST",
+    let points = [
+        tr("NORTH"),
+        tr("NORTH-EAST"),
+        tr("EAST"),
+        tr("SOUTH-EAST"),
+        tr("SOUTH"),
+        tr("SOUTH-WEST"),
+        tr("WEST"),
+        tr("NORTH-WEST"),
     ];
     let point = (yaw / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0);
-    POINTS[point as usize % 8]
+    points[point as usize % 8]
 }
 
 /// The boss, the night or the countdown, whatever matters most, and below it what to do next.
@@ -577,10 +581,10 @@ fn top_center(pen: &Pen, state: &GameState) {
     if let RunState::Departing { ticks_left } = state.run {
         let away = state.player.position.distance(state.shipyard.position) > config::BOARDING_RANGE;
         let text = if ticks_left == 0 && away {
-            "THE SHIP IS READY. GET BACK TO IT!".to_string()
+            tr("THE SHIP IS READY. GET BACK TO IT!").to_string()
         } else {
             let left = minutes_and_seconds(ticks_left);
-            format!("DEFEND THE SHIP! LEAVING IN {left}")
+            say!("DEFEND THE SHIP! LEAVING IN {}", left)
         };
         let share = state.shipyard.hp / config::SHIP_MAX_HP;
         height = banner(pen, top, &text, share, ACCENT, None);
@@ -591,18 +595,18 @@ fn top_center(pen: &Pen, state: &GameState) {
         } else {
             Color32::from_rgb(214, 52, 40)
         };
-        let shield = "The sea protects it. Wait for low tide";
+        let shield = tr("The sea protects it. Wait for low tide");
         let note = match boss.state {
-            BossState::Stagger { .. } => Some("Staggered. Strike now!"),
+            BossState::Stagger { .. } => Some(tr("Staggered. Strike now!")),
             _ if shielded => Some(shield),
-            _ if boss.is_raging() => Some("Raging"),
+            _ if boss.is_raging() => Some(tr("Raging")),
             _ => None,
         };
         let share = boss.hp / boss.kind.spec().max_hp;
         let name = text::boss(boss.kind).to_uppercase();
         height = banner(pen, top, &name, share, color, note);
     } else if state.day_night.phase == DayPhase::Night && state.below().is_none() {
-        let text = "NIGHT INVASION: DEFEND THE CAMP";
+        let text = tr("NIGHT INVASION: DEFEND THE CAMP");
         let share = 1.0 - state.day_night.progress();
         let red = Color32::from_rgb(222, 48, 42);
         height = banner(pen, top, text, share, red, None);
@@ -614,7 +618,7 @@ fn top_center(pen: &Pen, state: &GameState) {
 fn objective(pen: &Pen, state: &GameState, top: Pos2) {
     let goal = state.goal();
     let text = text::goal(goal).to_uppercase();
-    let prefix = "OBJECTIVE:";
+    let prefix = tr("OBJECTIVE:");
     let (first, second) = (
         pen.heading_width(prefix, 19.0),
         pen.heading_width(&text, 19.0),
@@ -730,14 +734,17 @@ fn hotbar(pen: &Pen, state: &GameState) {
         }
     }
     let markers = inventory.supply(sim::SupplyKind::Marker);
-    let marker = format!("Marker ({markers})");
-    let keys = [("B", "Book"), ("E", "Interact"), ("M", marker.as_str())];
+    let marker = say!("Marker ({})", markers);
+    let keys = [
+        ("B", tr("Book")),
+        ("E", tr("Interact")),
+        ("M", marker.as_str()),
+    ];
     let at = rect.center_top() - vec2(0.0, 25.0);
     pen.legend(at, &keys, 17.0);
-    // Bolts for the crossbow.
-    if state.player.weapon() == Some(sim::ToolKind::Crossbow) {
-        let bolts = [sim::SupplyKind::VenomBolt, sim::SupplyKind::Bolt];
-        for (i, kind) in bolts.into_iter().enumerate() {
+    // What the crossbow or the bow has left.
+    if let Some(weapon) = state.player.weapon() {
+        for (i, &kind) in weapon.ammunition().iter().enumerate() {
             let at = rect.right_center() + vec2(30.0, -20.0 + 40.0 * i as f32);
             pen.icon(at, 30.0, Icon::Supply(kind), 1.0);
             let text = format!("×{}", inventory.supply(kind));
@@ -750,10 +757,10 @@ fn hotbar(pen: &Pen, state: &GameState) {
 /// What the keys do while something is held up to be placed.
 fn placing(pen: &Pen, game: &GameView, ghost: &Ghost) {
     let keys = [
-        ("L-CLICK", "Mark out"),
-        ("WHEEL", "Turn"),
-        ("R", "Quarter turn"),
-        ("R-CLICK", "Put away"),
+        (tr("L-CLICK"), tr("Mark out")),
+        (tr("WHEEL"), tr("Turn")),
+        ("R", tr("Quarter turn")),
+        (tr("R-CLICK"), tr("Put away")),
     ];
     let at = pen.screen.center_bottom() - vec2(0.0, MARGIN + 130.0);
     pen.legend(at, &keys, 17.0);
@@ -795,7 +802,7 @@ fn plan_panel(pen: &Pen, game: &GameView, blueprint: &Blueprint, reached: bool) 
             let owned = state.player.inventory.count(*kind);
             let color = if owned > 0 { FAINT } else { BAD };
             let at = pos2(rect.right() - 18.0, y);
-            let text = format!("you carry {owned}");
+            let text = say!("you carry {}", owned);
             pen.text(at, Align2::RIGHT_CENTER, &text, 16.0, color);
         }
     }
@@ -803,12 +810,12 @@ fn plan_panel(pen: &Pen, game: &GameView, blueprint: &Blueprint, reached: bool) 
     let words = match reason {
         _ if !reached => text::rejection(Rejection::OutOfReach),
         Some(reason) => text::rejection(reason),
-        None => "Hold [E] to add material",
+        None => tr("Hold [E] to add material"),
     };
     let color = if reason.is_some() { BAD } else { GOOD };
     pen.text(at, Align2::CENTER_CENTER, words, 16.0, color);
     let below = pos2(rect.center().x, rect.bottom() + 24.0);
-    pen.legend(below, &[("X", "Remove this plan")], 16.0);
+    pen.legend(below, &[("X", tr("Remove this plan"))], 16.0);
 }
 
 fn prompt(pen: &Pen, game: &GameView) {
@@ -825,31 +832,31 @@ fn prompt(pen: &Pen, game: &GameView) {
     let mut what = game.action.map(|action| match action {
         Action::Interact(Interaction::PickUp(loot)) => {
             let name = text::loot(loot);
-            ("E", format!("Pick up {name}"), nothing)
+            ("E", say!("Pick up {}", name), nothing)
         }
         Action::Interact(Interaction::Use(handle)) => ("E", text::handle(handle, state), nothing),
         // The board of the ship says what it costs.
         Action::Interact(Interaction::Ship(work)) => ("E", text::ship_work(work).into(), nothing),
         Action::Interact(Interaction::PartsMissing) => {
-            let text = "Parts are missing. Something dragged them inland";
+            let text = tr("Parts are missing. Something dragged them inland");
             ("!", text.into(), nothing)
         }
         Action::Repair(_, kind) => {
             let name = text::building(kind);
-            ("E", format!("Repair {name}"), kind.spec().repair)
+            ("E", say!("Repair {}", name), kind.spec().repair)
         }
         Action::Tend(_, kind, operation, cost) => ("E", text::operation(kind, operation), cost),
         Action::Supply(_, kind) => {
             let name = text::building(kind);
-            ("E", format!("Add material to {name}"), nothing)
+            ("E", say!("Add material to {}", name), nothing)
         }
-        Action::Gather(_, kind) => ("E", format!("Gather {}", text::herb(kind)), nothing),
-        Action::Open(station) => ("E", format!("Use {}", text::station(station)), nothing),
+        Action::Gather(_, kind) => ("E", say!("Gather {}", text::herb(kind)), nothing),
+        Action::Open(station) => ("E", say!("Use {}", text::station(station)), nothing),
     });
     if what.is_none()
         && let Some(marker) = aim::marker(state)
     {
-        what = Some(("M", format!("Take marker {}", marker.number), nothing));
+        what = Some(("M", say!("Take marker {}", marker.number), nothing));
     }
     if what.is_none() {
         // Something to strike with the right tool.
@@ -859,17 +866,22 @@ fn prompt(pen: &Pen, game: &GameView) {
             let node = &state.nodes[index];
             let name = text::node(node.kind);
             let tool = match node.kind {
-                NodeKind::Palm | NodeKind::Tree => "an axe",
-                NodeKind::Rock | NodeKind::IronVein | NodeKind::CoalSeam => "a pickaxe",
-                NodeKind::Wreck => "an axe or pickaxe",
+                NodeKind::Palm | NodeKind::Tree => tr("an axe"),
+                NodeKind::Rock | NodeKind::IronVein | NodeKind::CoalSeam => tr("a pickaxe"),
+                NodeKind::Wreck => tr("an axe or pickaxe"),
             };
             let left = node.hp / node.kind.max_hp() * 100.0;
             let text = match (state.player.weapon(), node.kind.yields_to_hands()) {
-                (Some(_), _) => format!("{name} {left:.0}% - use {tool}"),
-                (None, true) => format!("{name} {left:.0}% - use {tool}, bare hands get hurt"),
-                (None, false) => format!("{name} - needs {tool}"),
+                (Some(_), _) => say!("{} {}% - use {}", name, format_args!("{:.0}", left), tool),
+                (None, true) => say!(
+                    "{} {}% - use {}, bare hands get hurt",
+                    name,
+                    format_args!("{:.0}", left),
+                    tool
+                ),
+                (None, false) => say!("{} - needs {}", name, tool),
             };
-            ("L-CLICK", text, nothing)
+            (tr("L-CLICK"), text, nothing)
         });
     }
     let mut at = pen.screen.center() + vec2(0.0, 84.0);
@@ -890,10 +902,10 @@ fn prompt(pen: &Pen, game: &GameView) {
         let name = text::building(building.kind);
         let mut text = format!("{name} {:.0}/{max_hp:.0}", building.hp);
         if building.hp < max_hp && !matches!(game.action, Some(Action::Repair(..))) {
-            text += "  [H] Repair";
+            text += tr("  [H] Repair");
         }
         if aimed.is_in_reach(state) {
-            text += "  hold [X] Take down";
+            text += tr("  hold [X] Take down");
         }
         pen.text(at, Align2::CENTER_CENTER, &text, 17.0, FAINT);
         if let Some(share) = game.session.dismantling() {
@@ -905,7 +917,7 @@ fn prompt(pen: &Pen, game: &GameView) {
 }
 
 fn needs(cost: Cost) -> String {
-    let mut text = "Requires ".to_string();
+    let mut text = tr("Requires ").to_string();
     for (i, (kind, amount)) in cost.iter().enumerate() {
         if i > 0 {
             text += ", ";

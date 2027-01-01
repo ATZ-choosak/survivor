@@ -49,6 +49,31 @@ impl GameState {
         }
     }
 
+    /// Throws what was in the ship over the beach. Call it once for a new game.
+    pub fn scatter_wreckage(&mut self, ground: &impl Ground) {
+        let things = (config::WRECKAGE.iter()).flat_map(|&(loot, count)| vec![loot; count]);
+        let all: usize = config::WRECKAGE.iter().map(|(_, count)| count).sum();
+        let (near, far) = config::WRECKAGE_DISTANCE;
+        let ship = self.shipyard.position;
+        // Draws nothing from the random numbers of the game, so the rest of it stays the same.
+        let first = self.world_seed as f32 * 0.37 % TAU;
+        let mut tries = 0;
+        for (index, loot) in things.enumerate() {
+            let distance = near + (far - near) * (index as f32 / all as f32).sqrt();
+            // Much of the circle is sea.
+            for _ in 0..24 {
+                tries += 1;
+                let (sin, cos) = (first + tries as f32 * 2.4).sin_cos();
+                let (x, z) = (ship.x + cos * distance, ship.z + sin * distance);
+                let place = Vec3::new(x, ground.height_at(x, z), z);
+                if lies(ground, place) {
+                    self.spawn_pickup(loot, place);
+                    break;
+                }
+            }
+        }
+    }
+
     /// One random place around the ship, if things can lie there.
     fn find_forage(&mut self, ground: &impl Ground) -> Option<Vec3> {
         let (sin, cos) = (random(&mut self.rng) * TAU).sin_cos();
@@ -57,8 +82,11 @@ impl GameState {
         let ship = self.shipyard.position;
         let (x, z) = (ship.x + cos * distance, ship.z + sin * distance);
         let place = Vec3::new(x, ground.height_at(x, z), z);
-        let lies =
-            place.y > config::TIDE_AMPLITUDE && slope(ground, place).length() < config::MAX_SLOPE;
-        lies.then_some(place)
+        lies(ground, place).then_some(place)
     }
+}
+
+/// Whether things stay where they are at `place`, whatever the tide does.
+fn lies(ground: &impl Ground, place: Vec3) -> bool {
+    place.y > config::TIDE_AMPLITUDE && slope(ground, place).length() < config::MAX_SLOPE
 }

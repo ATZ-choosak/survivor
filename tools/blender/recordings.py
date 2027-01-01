@@ -42,7 +42,18 @@ RECORDED = {
     "step_stone": one(*STONE),
     "step_water": one("footstep_wet_01", "footstep_wet_02", "footstep_wet_03", speed=0.85)
     + one("footstep_wet_01", "footstep_wet_03", speed=0.72),
-    "land": [[part("SandL1", 0.7), part("footstep_wood_02", 0.7, 0.9)], [part("SandR1", 0.7), part("footstep_wood_04", 0.8, 0.9)]],
+    # Made of other sounds of the game: the feet push off and the clothes follow, and then both feet
+    # come down one just after the other. No voice and no wood, which would fit no ground.
+    "jump": [
+        [part("step_sand_1", 1.15, 0.9), part("swing_2", 0.62, 0.22, 0.03, high=2600)],
+        [part("step_sand_4", 1.25, 0.9), part("swing_3", 0.58, 0.22, 0.04, high=2400)],
+        [part("step_sand_5", 1.20, 0.9), part("swing_1", 0.66, 0.22, 0.03, high=2500)],
+    ],
+    "land": [
+        [part("step_sand_2", 0.66, 1.0, high=3200), part("step_sand_5", 0.78, 0.8, 0.045, high=4200)],
+        [part("step_sand_3", 0.70, 1.0, high=3000), part("step_sand_6", 0.74, 0.8, 0.055, high=4000)],
+        [part("step_sand_1", 0.64, 1.0, high=3200), part("step_sand_4", 0.80, 0.8, 0.040, high=4200)],
+    ],
     "splash": one("splash1", "splash2"),
     "stroke": [[part("swim", since=1.15)], [part("swim", 0.9, until=0.95)], [part("swim", 1.1, since=1.15)], [part("swim", 1.05, until=0.95)]],
     "hurt": one("human_02", "human_03", "human_06", "human_07", speed=0.9),
@@ -140,6 +151,7 @@ LOUD = {
     **dict.fromkeys(["step_stone", "chop", "hit_stone"], -17),
     **dict.fromkeys(["hit_flesh"], -19),
     **dict.fromkeys(["land"], -20),
+    **dict.fromkeys(["jump"], -26),
     **dict.fromkeys(["hit_wood", "boss_step"], -22),
     **dict.fromkeys(["brute_step"], -23),
     **dict.fromkeys(["step_snow", "bear_growl", "wolf_growl"], -12),

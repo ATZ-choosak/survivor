@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::language::Language;
+
 /// Bump when a change makes older files mean something else.
 const VERSION: u32 = 1;
 
@@ -234,6 +236,7 @@ pub struct Settings {
     /// Of all sounds, in percent.
     pub volume: u32,
     pub show_fps: bool,
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -249,6 +252,7 @@ impl Default for Settings {
             mouse_sensitivity: 1.0,
             volume: 80,
             show_fps: false,
+            language: Language::default(),
         }
     }
 }

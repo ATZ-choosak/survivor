@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// Height of the eyes above the feet.
-const EYE_HEIGHT: f32 = 1.65;
+pub const EYE_HEIGHT: f32 = 1.65;
 /// The eyes stay at least this far above the ground, which keeps the near plane out of it.
 const MIN_EYE_CLEARANCE: f32 = 0.3;
 /// Ticks between two pieces of material while the use key is held, and before the second one.
@@ -158,6 +158,7 @@ impl Session {
         });
         state.settle(&sites.places);
         state.scatter_resources(&Terrain(map));
+        state.scatter_wreckage(&Terrain(map));
         state.open_lairs();
         Self {
             look: Camera::facing(sites.spawn, Vec3::ZERO),
@@ -1021,6 +1022,8 @@ mod tests {
         assert_eq!(session.state.player.action, PlayerAction::Free);
 
         session.arrange(|state, look| {
+            // The key would take the wreckage first.
+            state.pickups.clear();
             state
                 .player
                 .inventory
@@ -1029,9 +1032,11 @@ mod tests {
             look.pitch = -0.5;
         });
         session.hold_up(BuildingKind::Campfire);
-        // Another way, in case the ground is too steep.
+        // Another way, in case the ground is too steep, or falls away out of reach.
         for _ in 0..16 {
-            if session.ghost(map).unwrap().allowed.is_ok() {
+            let (ghost, feet) = (session.ghost(map).unwrap(), session.state.player.position);
+            let near = ghost.spot.middle.distance(feet.xz()) < sim::config::SUPPLY_RANGE;
+            if ghost.allowed.is_ok() && near {
                 break;
             }
             session.look((200.0, 0.0));

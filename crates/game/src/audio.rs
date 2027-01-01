@@ -18,8 +18,10 @@ use worldgen::Heightmap;
 
 use crate::{book::Chapter, camera::Camera, session::Session};
 use ambience::{Ambience, Level, Loop};
-use ears::{Cue, Ears};
-use sound::Sound;
+use ears::Ears;
+
+pub use ears::Cue;
+pub use sound::Sound;
 
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
@@ -50,6 +52,7 @@ pub struct Audio {
     book: Option<Chapter>,
     /// Reused between frames.
     cues: Vec<Cue>,
+    planned: Vec<Cue>,
     volume: f32,
     chance: Chance,
     paused: bool,
@@ -98,6 +101,7 @@ impl Audio {
             ambience: Ambience::default(),
             book: None,
             cues: Vec::with_capacity(VOICES),
+            planned: Vec::new(),
             volume: 1.0,
             chance: Chance(0x9e37_79b9),
             paused: false,
@@ -179,9 +183,15 @@ impl Audio {
         }
     }
 
+    /// Plays what belongs to no game, in the frame after this.
+    pub fn plan(&mut self, cues: &mut Vec<Cue>) {
+        self.planned.append(cues);
+    }
+
     /// Plays what has happened in the last frame.
     pub fn hear(&mut self, session: &Session, camera: &Camera, map: &Heightmap, elapsed: Duration) {
         self.cues.clear();
+        self.cues.append(&mut self.planned);
         let state = session.state();
         let seconds = elapsed.as_secs_f32().min(0.25);
         self.ears.listen(

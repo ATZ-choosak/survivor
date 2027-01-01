@@ -4,17 +4,18 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 
 use super::{Ground, harvest, random, survival, tactics, wildlife};
 use crate::{
-    config,
+    config::{self, Attack},
     model::{
-        Boss, BossState, Building, Enemy, GameEvent, GameState, Loot, Player, PlayerAction,
-        Rejection, RunState, ShipUpgrade, Shipyard, SupplyKind, Target, ToolKind, ToolTier,
+        Boss, BossState, Building, Enemy, EnemyKind, GameEvent, GameState, Loot, Player,
+        PlayerAction, Rejection, RunState, ShipUpgrade, Shipyard, Stance, SupplyKind, Target,
+        ToolKind, ToolTier,
     },
 };
 
 /// Lands the player's swing or bolt, on the one tick when it connects.
 pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEvent>) {
     let connects = PlayerAction::Attack {
-        ticks_left: config::ATTACK_HIT_TICKS_LEFT,
+        ticks_left: state.player.attack().hits_at,
     };
     if state.player.action != connects {
         return;
@@ -23,10 +24,13 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
     let (sin, cos) = state.player.yaw.sin_cos();
     let facing = Vec2::new(-sin, -cos);
     let weapon = state.player.weapon();
-    if weapon == Some(ToolKind::Crossbow) {
-        shoot(state, facing, ground, events);
+    if let Some(tool) = weapon
+        && tool.shoots()
+    {
+        shoot(state, tool, facing, ground, events);
         return;
     }
+    let attack = state.player.attack();
     let player = &state.player;
     let inventory = &player.inventory;
     let tier = weapon.and_then(|tool| Some((tool, *inventory.tools.get(&tool)?)));
@@ -36,19 +40,26 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
     });
     let mut connected = false;
     for enemy in &mut state.enemies {
-        if in_arc(
-            player.position,
-            facing,
-            enemy.position,
-            config::ATTACK_RANGE,
-        ) {
+        if in_reach(&attack, player.position, facing, enemy.position, 0.0) {
             tactics::struck(enemy, player.position, damage, events);
+            let falters = match enemy.kind {
+                EnemyKind::Crawler => attack.staggers,
+                EnemyKind::Brute => false,
+            };
+            // Whoever is down for longer stays down.
+            let down = matches!(enemy.stance, Stance::Recover { ticks_left }
+                if ticks_left > config::STAGGER_TICKS);
+            if falters && !down {
+                enemy.stance = Stance::Recover {
+                    ticks_left: config::STAGGER_TICKS,
+                };
+            }
             connected = true;
         }
     }
     for animal in &mut state.animals {
-        let reach = config::ATTACK_RANGE + config::ANIMAL_RADIUS;
-        if in_arc(player.position, facing, animal.position, reach) {
+        let radius = config::ANIMAL_RADIUS;
+        if in_reach(&attack, player.position, facing, animal.position, radius) {
             wildlife::hurt(animal, damage, events);
             connected = true;
         }
@@ -56,8 +67,8 @@ pub fn swing(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameE
     let sea = state.sea_at(state.player.position);
     let player = &state.player;
     for boss in &mut state.bosses {
-        let reach = config::ATTACK_RANGE + config::BOSS_RADIUS;
-        if in_arc(player.position, facing, boss.position, reach) {
+        let radius = config::BOSS_RADIUS;
+        if in_reach(&attack, player.position, facing, boss.position, radius) {
             let factor = if boss.is_shielded(sea) {
                 config::GOLEM_WET_FACTOR
             } else {
@@ -97,12 +108,17 @@ fn wear(state: &mut GameState, tool: ToolKind, events: &mut Vec<GameEvent>) {
     }
 }
 
-/// Sends a bolt along `facing`, which hits the first creature near its line that no hill hides.
-/// The best bolts go first.
-fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut Vec<GameEvent>) {
+/// Sends a bolt or an arrow along `facing`, which hits the first creature near its line that no
+/// hill hides. The best ones go first.
+fn shoot(
+    state: &mut GameState,
+    tool: ToolKind,
+    facing: Vec2,
+    ground: &impl Ground,
+    events: &mut Vec<GameEvent>,
+) {
     let supplies = &mut state.player.inventory.supplies;
-    let ammunition = [SupplyKind::VenomBolt, SupplyKind::Bolt]
-        .into_iter()
+    let ammunition = (tool.ammunition().iter().copied())
         .find(|kind| supplies.get(kind).is_some_and(|left| *left > 0));
     let Some(ammunition) = ammunition else {
         events.push(GameEvent::CommandRejected(Rejection::NoAmmunition));
@@ -110,14 +126,16 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
     };
     supplies.entry(ammunition).and_modify(|left| *left -= 1);
     let from = state.player.position;
-    let sharpness = state.player.inventory.sharpness(ToolKind::Crossbow);
-    let damage = ToolKind::Crossbow.damage(ToolTier::Metal) * sharpness;
+    let inventory = &state.player.inventory;
+    let tier = (inventory.tools.get(&tool).copied()).unwrap_or(ToolTier::Wood);
+    let damage = tool.damage(tier) * inventory.sharpness(tool);
+    let range = tool.attack().range;
     let venom = ammunition == SupplyKind::VenomBolt;
     let ahead = |at: Vec3, radius: f32| {
         let offset = (at - from).xz();
         let along = offset.dot(facing);
         let aside = offset.perp_dot(facing).abs();
-        let hit = (0.0..=config::CROSSBOW_RANGE).contains(&along)
+        let hit = (0.0..=range).contains(&along)
             && aside <= config::BOLT_RADIUS + radius
             && is_in_sight(from, at, ground);
         hit.then_some(along)
@@ -140,7 +158,7 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
         && at < first
     {
         wildlife::hurt(&mut state.animals[index], damage, events);
-        wear(state, ToolKind::Crossbow, events);
+        wear(state, tool, events);
         return;
     }
     let sea = state.sea_at(from);
@@ -168,7 +186,7 @@ fn shoot(state: &mut GameState, facing: Vec2, ground: &impl Ground, events: &mut
         }
         (Some(_) | None, None) => {}
     }
-    wear(state, ToolKind::Crossbow, events);
+    wear(state, tool, events);
 }
 
 /// Whether no ground rises above the line between the chests of two creatures.
@@ -233,11 +251,19 @@ pub fn hurt_ship(ship: &mut Shipyard, amount: f32, events: &mut Vec<GameEvent>) 
 
 /// Whether a melee attack from `at` towards `facing` connects with somebody at `other`.
 pub fn in_arc(at: Vec3, facing: Vec2, other: Vec3, reach: f32) -> bool {
+    in_wedge(at, facing, other, reach, config::ATTACK_ARC_COS)
+}
+
+/// Whether an attack of the player reaches somebody of this size.
+fn in_reach(attack: &Attack, at: Vec3, facing: Vec2, other: Vec3, radius: f32) -> bool {
+    in_wedge(at, facing, other, attack.range + radius, attack.arc_cos)
+}
+
+fn in_wedge(at: Vec3, facing: Vec2, other: Vec3, reach: f32, arc_cos: f32) -> bool {
     let offset = (other - at).xz();
     let distance = offset.length();
     // Somebody standing in the attacker has no direction, and is always hit.
-    let in_front =
-        distance < config::BODY_RADIUS || offset.dot(facing) >= config::ATTACK_ARC_COS * distance;
+    let in_front = distance < config::BODY_RADIUS || offset.dot(facing) >= arc_cos * distance;
     in_front && within_melee(at, other, reach)
 }
 

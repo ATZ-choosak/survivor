@@ -16,6 +16,7 @@ use super::{
     skin, text,
 };
 use crate::book::{Chapter, Entry};
+use crate::language::{say, tr};
 
 /// What is written and drawn on the paper.
 const INK: Color32 = Color32::from_rgb(52, 36, 24);
@@ -78,7 +79,7 @@ pub fn show(
                 ui,
                 hint,
                 Align2::CENTER_CENTER,
-                "[B] CLOSE THE BOOK",
+                tr("[B] CLOSE THE BOOK"),
                 15.0,
                 color,
             );
@@ -193,7 +194,7 @@ fn contents(
         .entries()
         .filter(|e| e.is_ready(state).is_ok())
         .count();
-    let text = format!("{ready} of {} ready", chapter.entries().count());
+    let text = say!("{} of {} ready", ready, chapter.entries().count());
     let at = pos2(rect.right(), rect.top() + 18.0);
     let font = egui::FontId::proportional(17.0);
     let color = if ready > 0 { GREEN } else { PALE };
@@ -308,12 +309,12 @@ fn page(
             Entry::Build(kind) => {
                 let known = state.has_part(kind.spec().part).is_ok();
                 ui.add_enabled_ui(known, |ui| {
-                    if skin::button(ui, "Place it", vec2(220.0, 48.0)) {
+                    if skin::button(ui, tr("Place it"), vec2(220.0, 48.0)) {
                         commands.push(Command::Place(kind));
                     }
                 });
                 ui.add_space(8.0);
-                let words = "Mark it out first, then bring the materials to it";
+                let words = tr("Mark it out first, then bring the materials to it");
                 ui.label(RichText::new(words).size(16.0).color(PALE));
             }
         });
@@ -350,11 +351,11 @@ fn sketch(painter: &egui::Painter, entry: Entry, rect: Rect) {
     if let Entry::Build(kind) = entry {
         // As a carpenter would note it down.
         let half = kind.half();
-        let size = format!(
-            "{:.1} × {:.1} m, {:.1} m high",
-            half.x * 2.0,
-            half.y * 2.0,
-            kind.tall()
+        let size = say!(
+            "{} × {} m, {} m high",
+            format_args!("{:.1}", half.x * 2.0),
+            format_args!("{:.1}", half.y * 2.0),
+            format_args!("{:.1}", kind.tall())
         );
         let at = frame.right_bottom() - vec2(12.0, 14.0);
         let font = egui::FontId::proportional(15.0);
@@ -401,9 +402,9 @@ fn workplace(ui: &mut egui::Ui, state: &GameState, entry: Entry) {
     };
     let here = state.has_station(station, range);
     let (mark, color) = if here {
-        ("close by", GREEN)
+        (tr("close by"), GREEN)
     } else {
-        ("not here", RED)
+        (tr("not here"), RED)
     };
     ui.horizontal(|ui| {
         let icon = match station {
@@ -424,8 +425,8 @@ fn workplace(ui: &mut egui::Ui, state: &GameState, entry: Entry) {
 
 fn status(ui: &mut egui::Ui, state: &GameState, entry: Entry) {
     let (words, color) = match (entry.is_ready(state), entry) {
-        (Ok(()), Entry::Make(_)) => ("You can make this now", GREEN),
-        (Ok(()), Entry::Build(_)) => ("You carry everything for this", GREEN),
+        (Ok(()), Entry::Make(_)) => (tr("You can make this now"), GREEN),
+        (Ok(()), Entry::Build(_)) => (tr("You carry everything for this"), GREEN),
         (Err(reason), _) => (text::rejection(reason), RED),
     };
     ui.label(RichText::new(words).size(18.0).color(color));
@@ -433,7 +434,7 @@ fn status(ui: &mut egui::Ui, state: &GameState, entry: Entry) {
 
 fn make_buttons(ui: &mut egui::Ui, state: &GameState, recipe: Recipe, commands: &mut Vec<Command>) {
     ui.add_enabled_ui(state.can_craft(recipe).is_ok(), |ui| {
-        if skin::button(ui, "Craft", vec2(220.0, 48.0)) {
+        if skin::button(ui, tr("Craft"), vec2(220.0, 48.0)) {
             commands.push(Command::Craft(recipe));
         }
     });
@@ -447,7 +448,7 @@ fn make_buttons(ui: &mut egui::Ui, state: &GameState, recipe: Recipe, commands: 
     };
     if let Some((tool, condition, price)) = mend {
         ui.add_enabled_ui(state.can_mend(tool).is_ok(), |ui| {
-            let words = format!("Mend ({:.0}%)", condition * 100.0);
+            let words = say!("Mend ({}%)", format_args!("{:.0}", condition * 100.0));
             if skin::button(ui, &words, vec2(180.0, 48.0)) {
                 commands.push(Command::Mend(tool));
             }
@@ -477,7 +478,7 @@ fn character(ui: &mut egui::Ui, state: &GameState, rect: Rect) {
     const SIDE: f32 = 58.0;
     let inventory = &state.player.inventory;
     let title = pos2(rect.center().x, rect.top() + 22.0);
-    heading(ui, title, Align2::CENTER_CENTER, "CHARACTER", 19.0, INK);
+    heading(ui, title, Align2::CENTER_CENTER, tr("CHARACTER"), 19.0, INK);
     let middle = pos2(rect.center().x, rect.top() + 142.0);
     body(ui.painter(), middle, 196.0);
     let worn = [
@@ -507,7 +508,7 @@ fn character(ui: &mut egui::Ui, state: &GameState, rect: Rect) {
         response.on_hover_text(if owned {
             name.to_string()
         } else {
-            format!("{name} (not made yet)")
+            say!("{} (not made yet)", name)
         });
     }
     let line = rect.top() + 258.0;
@@ -587,7 +588,7 @@ fn condition(ui: &mut egui::Ui, state: &GameState, rect: Rect) {
     let vitals = &player.vitals;
     let ailing = |ailment| vitals.ailments.contains_key(&ailment);
     let title = pos2(rect.center().x, rect.top() + 22.0);
-    let name = "STATUS & INJURIES";
+    let name = tr("STATUS & INJURIES");
     heading(ui, title, Align2::CENTER_CENTER, name, 19.0, INK);
     let middle = pos2(rect.center().x, rect.top() + 182.0);
     let tall = 276.0;
@@ -620,29 +621,43 @@ fn condition(ui: &mut egui::Ui, state: &GameState, rect: Rect) {
     let share = |value: f32| value / config::VITAL_MAX * 100.0;
     let color = |value: f32| if value < 45.0 { RED } else { INK };
     let health = hp * 100.0;
-    let advice = if health < 45.0 { "Apply a bandage" } else { "" };
-    let line = format!("Health: {health:.0}%");
+    let advice = if health < 45.0 {
+        tr("Apply a bandage")
+    } else {
+        ""
+    };
+    let line = say!("Health: {}%", format_args!("{:.0}", health));
     lines.push((Icon::Heart, line, advice, color(health)));
     if ailing(Ailment::Bleeding) {
-        let line = "Bleeding (leg)".into();
-        lines.push((Icon::Bleeding, line, "Apply a bandage", RED));
+        let line = tr("Bleeding (leg)").into();
+        lines.push((Icon::Bleeding, line, tr("Apply a bandage"), RED));
     }
     if ailing(Ailment::Poisoned) {
-        let line = "Poisoned".into();
-        lines.push((Icon::Poison, line, "Drink an antidote", RED));
+        let line = tr("Poisoned").into();
+        lines.push((Icon::Poison, line, tr("Drink an antidote"), RED));
     }
     let warmth = share(vitals.warmth);
     if warmth < 45.0 {
-        let line = "Hypothermia risk".into();
-        lines.push((Icon::Cold, line, "Find a fire", RED));
+        let line = tr("Hypothermia risk").into();
+        lines.push((Icon::Cold, line, tr("Find a fire"), RED));
     } else {
-        let line = format!("Warmth: {warmth:.0}%");
+        let line = say!("Warmth: {}%", format_args!("{:.0}", warmth));
         lines.push((Icon::Warmth, line, "", INK));
     }
     for (icon, name, value, advice) in [
-        (Icon::Thirst, "Water", vitals.thirst, "Drink something"),
-        (Icon::Hunger, "Food", vitals.hunger, "Eat something"),
-        (Icon::Mind, "Sanity", vitals.sanity, "Stay in the light"),
+        (
+            Icon::Thirst,
+            tr("Water"),
+            vitals.thirst,
+            tr("Drink something"),
+        ),
+        (Icon::Hunger, tr("Food"), vitals.hunger, tr("Eat something")),
+        (
+            Icon::Mind,
+            tr("Sanity"),
+            vitals.sanity,
+            tr("Stay in the light"),
+        ),
     ] {
         let value = share(value);
         let advice = if value < 45.0 { advice } else { "" };

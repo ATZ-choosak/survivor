@@ -67,6 +67,8 @@ pub enum SupplyKind {
     Stew,
     /// A stake with a flag, planted to find the way back. See [`super::Marker`].
     Marker,
+    /// For the bow.
+    Arrow,
 }
 
 /// Things that work by being owned.
@@ -109,7 +111,7 @@ pub enum Recipe {
 
 impl Recipe {
     /// Everything that can be made, by station and then from simple to hard.
-    pub const ALL: [Self; 43] = {
+    pub const ALL: [Self; 49] = {
         use Recipe::*;
         [
             Tool(ToolKind::Torch, ToolTier::Wood),
@@ -117,6 +119,8 @@ impl Recipe {
             Tool(ToolKind::Axe, ToolTier::Wood),
             Tool(ToolKind::Pickaxe, ToolTier::Wood),
             Tool(ToolKind::PhosphorTorch, ToolTier::Wood),
+            Tool(ToolKind::Club, ToolTier::Wood),
+            Tool(ToolKind::Knife, ToolTier::Stone),
             Supply(SupplyKind::Meal),
             Supply(SupplyKind::Roast),
             Supply(SupplyKind::GrilledFish),
@@ -137,6 +141,8 @@ impl Recipe {
             Tool(ToolKind::Axe, ToolTier::Stone),
             Tool(ToolKind::Pickaxe, ToolTier::Stone),
             Tool(ToolKind::Hammer, ToolTier::Stone),
+            Tool(ToolKind::Bow, ToolTier::Wood),
+            Supply(SupplyKind::Arrow),
             Gear(super::Gear::Crowbar),
             Gear(super::Gear::ClimbingRope),
             Gear(super::Gear::WaterBag),
@@ -148,6 +154,8 @@ impl Recipe {
             Tool(ToolKind::Axe, ToolTier::Metal),
             Tool(ToolKind::Pickaxe, ToolTier::Metal),
             Tool(ToolKind::Hammer, ToolTier::Metal),
+            Tool(ToolKind::Machete, ToolTier::Metal),
+            Tool(ToolKind::Cutlass, ToolTier::Metal),
             Tool(ToolKind::Crossbow, ToolTier::Metal),
             Supply(SupplyKind::Bolt),
             Supply(SupplyKind::VenomBolt),

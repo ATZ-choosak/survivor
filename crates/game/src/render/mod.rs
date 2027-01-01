@@ -635,7 +635,8 @@ impl Renderer {
                 used[1] = i + 1;
             }
         }
-        let cover = cover(state);
+        // More than all of it leaves no gaps.
+        let cover = if shapes.storm { 1.75 } else { cover(state) };
         let forest = if below {
             0.0
         } else {
@@ -678,7 +679,8 @@ impl Renderer {
                     FOG_BELOW
                 } else {
                     // Rain takes the view.
-                    FOG * (1.0 - 0.72 * overcast(state))
+                    let storm = if shapes.storm { 0.40 } else { 1.0 };
+                    FOG * (1.0 - 0.72 * overcast(state)) * storm
                 },
             ],
             shadow_from_world: due.cascades.map(|c| c.from_world.to_cols_array_2d()),

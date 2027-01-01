@@ -4,98 +4,86 @@ use egui::{Color32, RichText, vec2};
 use sim::{DayPhase, GameEvent, GameState, NoteId, Puzzle, Zone};
 
 use super::{Command, FAINT, skin};
+use crate::language::{say, tr};
 
-/// The pages before a new game, each a heading and its text.
-pub fn intro() -> [(&'static str, &'static str); 3] {
+/// What is said while a new game begins, see `cutscene`.
+pub fn intro() -> [&'static str; 6] {
     [
-        (
-            "THE FOG",
-            "The compass had been spinning since sundown. Then the fog took everything.\n\
-                 The last wave lifted the whole ship onto the rocks, and it went quiet.",
+        tr("The compass had been spinning since sundown.\nThen the storm found us."),
+        tr("We held on for hours. And then something stood in the fog, higher than the mast."),
+        tr("The last wave lifted the whole ship onto the rocks."),
+        tr(
+            "Something got to the ship before I did.\nThey tore out the rudder, the sail and the engine.",
         ),
-        (
-            "NOT ON ANY CHART",
-            "You wake on the sand. The ship is still there, but something got to it first.\n\
-                 Rudder, sail and engine were torn out. The drag marks lead to the forest, the cave and the ruins.",
-        ),
-        (
-            "BEFORE DARK",
-            "By day the island is calm. At night it hunts, and it follows light and sound.\n\
-                 Those who were stranded before you left pages behind. Read them, and mend the ship.",
+        tr("This island is not on any chart."),
+        tr(
+            "The tracks lead to the forest, the cave and the ruins.\nI have to find it all, and be ready before dark.",
         ),
     ]
 }
 
 pub fn ending() -> &'static str {
-    "The engine drowns out the screaming on the beach. The hull scrapes over the reef one last time.\n\
+    tr(
+        "The engine drowns out the screaming on the beach. The hull scrapes over the reef one last time.\n\
          The fog opens, and the stars are back where they belong.\n\
-         Behind you there is no island. Only water, and the pages in your pocket."
+         Behind you there is no island. Only water, and the pages in your pocket.",
+    )
 }
 
 pub fn epitaph() -> &'static str {
-    "The fog closes again. One day somebody will find your page."
+    tr("The fog closes again. One day somebody will find your page.")
 }
 
 /// Who wrote it, and on which day of theirs.
 pub fn note_title(note: NoteId) -> &'static str {
     match note {
-        NoteId::LastWatch => "The last watch · night 9",
-        NoteId::Carpenter => "The ship's carpenter · day 4",
-        NoteId::Purser => "The purser · day 12",
-        NoteId::Diver => "The diver · day 15",
-        NoteId::Surgeon => "The surgeon · day 17",
-        NoteId::Scholar => "The scholar · day 21",
+        NoteId::LastWatch => tr("The last watch · night 9"),
+        NoteId::Carpenter => tr("The ship's carpenter · day 4"),
+        NoteId::Purser => tr("The purser · day 12"),
+        NoteId::Diver => tr("The diver · day 15"),
+        NoteId::Surgeon => tr("The surgeon · day 17"),
+        NoteId::Scholar => tr("The scholar · day 21"),
     }
 }
 
 /// The text of a page, with the secrets of this island in it.
 pub fn note_text(note: NoteId, state: &GameState) -> String {
     match note {
-        NoteId::LastWatch => "They come after sunset. The small ones run for us, the big ones break the fence.\n\
+        NoteId::LastWatch => tr("They come after sunset. The small ones run for us, the big ones break the fence.\n\
                  They hear everything and see a torch from far away, but they cannot bear a bright light.\n\n\
                  Resin and scrap wrapped in cloth, lit at the campfire, makes a flare.\n\
                  Throw it in its face and run. Do not stay to watch.\n\n\
-                 [Recipe: flare]"
+                 [Recipe: flare]")
             .into(),
-        NoteId::Carpenter => "It dragged the rudder into the wreck in the forest. The hatch is bent, it takes a crowbar.\n\
+        NoteId::Carpenter => tr("It dragged the rudder into the wreck in the forest. The hatch is bent, it takes a crowbar.\n\
                  Beams block the cave by the water as well, and only low tide lets you in.\n\
                  The temple lies under a deep shaft. Nobody gets down without a climbing rope.\n\n\
                  The rudder is too heavy to lift. Bring a rope and a pulley.\n\n\
-                 [Recipes: crowbar and climbing rope]"
+                 [Recipes: crowbar and climbing rope]")
             .into(),
         NoteId::Purser => {
             let [a, b, c] = state.code();
-            format!(
-                    "The hold is locked. I write the numbers down, my memory is going.\n\n\
-                     left {a}   middle {b}   right {c}\n\n\
-                     The hoist is loud. It hears it through the whole ship. When it came I put out my light\n\
-                     and stood in a gap, and held my breath while it passed. It looked right at me and saw nothing."
-                )
+            say!("The hold is locked. I write the numbers down, my memory is going.\n\nleft {}   middle {}   right {}\n\nThe hoist is loud. It hears it through the whole ship. When it came I put out my light\nand stood in a gap, and held my breath while it passed. It looked right at me and saw nothing.", a, b, c)
         }
         NoteId::Diver => {
             let name = |index: usize| match index {
-                0 => "the north room",
-                1 => "the south room",
-                _ => "the middle hall",
+                0 => tr("the north room"),
+                1 => tr("the south room"),
+                _ => tr("the middle hall"),
             };
             let [a, b, c] = state.valve_order().map(name);
-            format!(
-                    "The mast lies in the eastern basin. The water has to go first.\n\
-                     Turn the valves in the wrong order and they all spring back, and the noise calls the coral thing.\n\n\
-                     first {a}\nsecond {b}\nthird {c}\n\n\
-                     In the water nothing hurts it. Once it is dry, its shell turns brittle."
-                )
+            say!("The mast lies in the eastern basin. The water has to go first.\nTurn the valves in the wrong order and they all spring back, and the noise calls the coral thing.\n\nfirst {}\nsecond {}\nthird {}\n\nIn the water nothing hurts it. Once it is dry, its shell turns brittle.", a, b, c)
         }
-        NoteId::Surgeon => "Whoever stays in the dark too long sees people who are not there. Up close they vanish.\n\
+        NoteId::Surgeon => tr("Whoever stays in the dark too long sees people who are not there. Up close they vanish.\n\
                  A fire helps. Any light helps.\n\n\
                  Herbs boiled in coconut water calm the mind.\n\
                  Bandage what will not stop bleeding, use herbs on what turns black.\n\n\
-                 [Recipe: calming tonic]"
+                 [Recipe: calming tonic]")
             .into(),
-        NoteId::Scholar => "Three levers around the temple open the seal, west, east and south, in any order.\n\
+        NoteId::Scholar => tr("Three levers around the temple open the seal, west, east and south, in any order.\n\
                  But every one of them wakes the master of this place.\n\n\
                  The engine props up the ceiling of the vault. Take it and everything falls within a minute or so.\n\
-                 Nobody can run while carrying it. Know your way out before you touch it."
+                 Nobody can run while carrying it. Know your way out before you touch it.")
             .into(),
     }
 }
@@ -103,11 +91,11 @@ pub fn note_text(note: NoteId, state: &GameState) -> String {
 /// The name of the place below a zone.
 pub fn lair(zone: Zone) -> &'static str {
     match zone {
-        Zone::Beach => "The beach",
-        Zone::Forest => "INSIDE THE WRECK",
-        Zone::TidalCave => "THE TIDAL CAVE",
-        Zone::Ruins => "THE BURIED TEMPLE",
-        Zone::Caverns => "ORE CAVE",
+        Zone::Beach => tr("The beach"),
+        Zone::Forest => tr("INSIDE THE WRECK"),
+        Zone::TidalCave => tr("THE TIDAL CAVE"),
+        Zone::Ruins => tr("THE BURIED TEMPLE"),
+        Zone::Caverns => tr("ORE CAVE"),
     }
 }
 
@@ -118,56 +106,66 @@ pub fn alert(event: &GameEvent) -> Option<(&'static str, &'static str, bool)> {
             phase: DayPhase::Night,
             ..
         } => (
-            "NIGHTFALL",
-            "They follow light and sound. Stay near the fire",
+            tr("NIGHTFALL"),
+            tr("They follow light and sound. Stay near the fire"),
             true,
         ),
         GameEvent::PhaseChanged {
             phase: DayPhase::Day,
             ..
-        } => ("DAYBREAK", "The island is quiet again", false),
-        GameEvent::StormStarted => ("ACID RAIN", "Find shelter", true),
+        } => (tr("DAYBREAK"), tr("The island is quiet again"), false),
+        GameEvent::StormStarted => (tr("ACID RAIN"), tr("Find shelter"), true),
         GameEvent::LairEntered(zone) => (
             lair(*zone),
             match zone {
-                Zone::Beach | Zone::Forest => "Something is walking in here",
-                Zone::TidalCave => "Water is still seeping in",
-                Zone::Ruins => "The air is heavy and cold",
-                Zone::Caverns => "Ore shows in the walls. Bring a pickaxe",
+                Zone::Beach | Zone::Forest => tr("Something is walking in here"),
+                Zone::TidalCave => tr("Water is still seeping in"),
+                Zone::Ruins => tr("The air is heavy and cold"),
+                Zone::Caverns => tr("Ore shows in the walls. Bring a pickaxe"),
             },
             false,
         ),
         GameEvent::BossStalks(_) => (
-            "IT HEARD YOU",
-            "Lights out. Hide in a gap and hold Ctrl to hold your breath",
+            tr("IT HEARD YOU"),
+            tr("Lights out. Hide in a gap and hold Ctrl to hold your breath"),
             true,
         ),
-        GameEvent::BossHunts(_) => ("IT SEES YOU", "Throw a flare with G, or run", true),
+        GameEvent::BossHunts(_) => (tr("IT SEES YOU"), tr("Throw a flare with G, or run"), true),
         GameEvent::PuzzleAdvanced(zone, puzzle) => match puzzle {
-            Puzzle::Hoist => ("THE HOLD IS OPEN", "The rudder needs the hoist", false),
-            Puzzle::Hoisting { .. } => (
-                "THE HOIST IS RUNNING",
-                "The whole ship can hear it. Hide",
-                true,
-            ),
-            Puzzle::Draining { .. } => ("THE WATER IS FALLING", "The mast is coming up", false),
-            Puzzle::Unsealed => (
-                "THE SEAL IS OPEN",
-                "Know your way out before you lift it",
+            Puzzle::Hoist => (
+                tr("THE HOLD IS OPEN"),
+                tr("The rudder needs the hoist"),
                 false,
             ),
-            Puzzle::Collapsing { .. } => ("THE TEMPLE IS FALLING", "Get out!", true),
-            Puzzle::Solved if *zone != Zone::Ruins => {
-                ("THE PART IS FREE", "Take it back to the ship", false)
-            }
+            Puzzle::Hoisting { .. } => (
+                tr("THE HOIST IS RUNNING"),
+                tr("The whole ship can hear it. Hide"),
+                true,
+            ),
+            Puzzle::Draining { .. } => (
+                tr("THE WATER IS FALLING"),
+                tr("The mast is coming up"),
+                false,
+            ),
+            Puzzle::Unsealed => (
+                tr("THE SEAL IS OPEN"),
+                tr("Know your way out before you lift it"),
+                false,
+            ),
+            Puzzle::Collapsing { .. } => (tr("THE TEMPLE IS FALLING"), tr("Get out!"), true),
+            Puzzle::Solved if *zone != Zone::Ruins => (
+                tr("THE PART IS FREE"),
+                tr("Take it back to the ship"),
+                false,
+            ),
             Puzzle::Dials { .. }
             | Puzzle::Valves { .. }
             | Puzzle::Switches { .. }
             | Puzzle::Solved => return None,
         },
         GameEvent::DepartureStarted => (
-            "THE WHOLE ISLAND HEARS THE ENGINE",
-            "Hold the ship until it clears the reef",
+            tr("THE WHOLE ISLAND HEARS THE ENGINE"),
+            tr("Hold the ship until it clears the reef"),
             true,
         ),
         _ => return None,
@@ -177,8 +175,8 @@ pub fn alert(event: &GameEvent) -> Option<(&'static str, &'static str, bool)> {
 /// The last part is in.
 pub fn complete() -> (&'static str, &'static str) {
     (
-        "THE SHIP IS WHOLE",
-        "The engine will call everything on the island. Prepare before you start it",
+        tr("THE SHIP IS WHOLE"),
+        tr("The engine will call everything on the island. Prepare before you start it"),
     )
 }
 
@@ -218,7 +216,7 @@ pub fn page(ui: &mut egui::Ui, state: &GameState, note: NoteId, commands: &mut V
                         });
                     }
                 });
-                let keys = "[J] Close  •  Read again any time";
+                let keys = tr("[J] Close  •  Read again any time");
                 ui.label(RichText::new(keys).size(17.0).color(FAINT));
             });
         });

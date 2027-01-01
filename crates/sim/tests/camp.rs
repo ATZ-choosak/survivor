@@ -569,6 +569,166 @@ fn the_crossbow_hits_the_first_in_line_and_needs_bolts() {
     assert!(state.enemies[1].hp < before);
 }
 
+/// One whole attack with this tool, straight ahead.
+fn attack_with(state: &mut GameState, tool: ToolKind, tier: ToolTier) -> Vec<GameEvent> {
+    state.player.inventory.tools.insert(tool, tier);
+    order(state, PlayerCommand::Hold(tool));
+    state.player.stamina = PLAYER_MAX_STAMINA;
+    let attack = PlayerInput {
+        attack: true,
+        ..Default::default()
+    };
+    let mut events = run(state, attack, 1);
+    events.extend(wait(state, tool.attack().ticks));
+    assert_eq!(state.player.action, PlayerAction::Free, "{tool:?}");
+    events
+}
+
+#[test]
+fn every_weapon_strikes_in_its_own_way() {
+    let struck = |tool: ToolKind, tier: ToolTier| {
+        let mut state = rich_game();
+        add_enemy(&mut state, EnemyKind::Brute, GridCell { x: 0, z: -1 });
+        state.enemies[0].position = START - Vec3::Z * 1.5;
+        attack_with(&mut state, tool, tier);
+        EnemyKind::Brute.spec().max_hp - state.enemies[0].hp
+    };
+    let spear = struck(ToolKind::Spear, ToolTier::Stone);
+    let knife = struck(ToolKind::Knife, ToolTier::Stone);
+    let club = struck(ToolKind::Club, ToolTier::Wood);
+    assert!(0.0 < knife && knife < spear, "{knife} {spear}");
+    assert!(club > struck(ToolKind::Spear, ToolTier::Wood), "{club}");
+    for tool in [ToolKind::Machete, ToolKind::Cutlass] {
+        assert!(struck(tool, ToolTier::Metal) > spear, "{tool:?}");
+    }
+    // What a knife lacks in force it has in speed.
+    let [quick, usual, slow] =
+        [ToolKind::Knife, ToolKind::Spear, ToolKind::Club].map(|tool| tool.attack().ticks);
+    assert!(quick < usual && usual < slow);
+    for tool in ToolKind::ALL {
+        let attack = tool.attack();
+        assert!(attack.hits_at < attack.ticks && attack.ticks <= ATTACK_MAX_TICKS);
+    }
+}
+
+#[test]
+fn a_club_takes_the_balance_of_crawlers_but_not_of_brutes() {
+    for (kind, falters) in [(EnemyKind::Crawler, true), (EnemyKind::Brute, false)] {
+        let mut state = rich_game();
+        add_enemy(&mut state, kind, GridCell { x: 0, z: -1 });
+        state.enemies[0].position = START - Vec3::Z * 1.5;
+        state.enemies[0].hp = 1_000.0;
+        let attack = ToolKind::Club.attack();
+        state
+            .player
+            .inventory
+            .tools
+            .insert(ToolKind::Club, ToolTier::Wood);
+        order(&mut state, PlayerCommand::Hold(ToolKind::Club));
+        let input = PlayerInput {
+            attack: true,
+            ..Default::default()
+        };
+        run(&mut state, input, 1);
+        let before = state.enemies[0].hp;
+        for _ in 0..attack.ticks {
+            wait(&mut state, 1);
+            if state.enemies[0].hp < before {
+                break;
+            }
+        }
+        assert!(state.enemies[0].hp < before, "{kind:?} was not hit");
+        let recovers = matches!(state.enemies[0].stance, Stance::Recover { .. });
+        assert_eq!(recovers, falters, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_club_does_not_help_up_what_lies_on_the_ground() {
+    let mut state = rich_game();
+    add_enemy(&mut state, EnemyKind::Crawler, GridCell { x: 0, z: -1 });
+    state.enemies[0].position = START - Vec3::Z * 1.5;
+    state.enemies[0].hp = 1_000.0;
+    state.enemies[0].stance = Stance::Recover { ticks_left: 128 };
+    attack_with(&mut state, ToolKind::Club, ToolTier::Wood);
+    assert!(state.enemies[0].hp < 1_000.0);
+    let Stance::Recover { ticks_left } = state.enemies[0].stance else {
+        panic!("it got up: {:?}", state.enemies[0].stance);
+    };
+    assert!(ticks_left > STAGGER_TICKS, "{ticks_left}");
+}
+
+#[test]
+fn the_bow_needs_arrows_and_does_not_reach_as_far_as_the_crossbow() {
+    let empty = GameEvent::CommandRejected(Rejection::NoAmmunition);
+    for (distance, hit) in [(10.0, true), (BOW_RANGE + 4.0, false)] {
+        let mut state = rich_game();
+        add_enemy(&mut state, EnemyKind::Brute, GridCell { x: 0, z: -1 });
+        state.enemies[0].position = START - Vec3::Z * distance;
+        let max = state.enemies[0].hp;
+        // Bolts do not fit.
+        state.player.inventory.supplies.insert(SupplyKind::Bolt, 5);
+        assert!(attack_with(&mut state, ToolKind::Bow, ToolTier::Wood).contains(&empty));
+        assert_eq!(state.enemies[0].hp, max);
+        state.enemies[0].position = START - Vec3::Z * distance;
+        state.player.inventory.supplies.insert(SupplyKind::Arrow, 2);
+        attack_with(&mut state, ToolKind::Bow, ToolTier::Wood);
+        assert_eq!(state.player.inventory.supply(SupplyKind::Arrow), 1);
+        assert_eq!(state.player.inventory.supply(SupplyKind::Bolt), 5);
+        assert_eq!(state.enemies[0].hp < max, hit, "at {distance} m");
+    }
+}
+
+#[test]
+fn a_game_begins_among_the_wreckage() {
+    let mut state = rich_game();
+    let before = state.pickups.len();
+    state.scatter_wreckage(&Shore);
+    let things: usize = WRECKAGE.iter().map(|(_, count)| count).sum();
+    assert_eq!(state.pickups.len() - before, things);
+    let ship = state.shipyard.position;
+    for pickup in &state.pickups[before..] {
+        let distance = pickup.position.xz().distance(ship.xz());
+        let (near, far) = WRECKAGE_DISTANCE;
+        assert!((near - 0.1..far + 0.1).contains(&distance), "{distance}");
+    }
+    // The same island always begins in the same way.
+    let mut again = rich_game();
+    again.scatter_wreckage(&Shore);
+    let places = |state: &GameState| -> Vec<_> {
+        (state.pickups[before..].iter().map(|p| (p.loot, p.position))).collect()
+    };
+    assert_eq!(places(&state), places(&again));
+}
+
+#[test]
+fn tools_and_supplies_can_be_picked_up() {
+    let mut state = rich_game();
+    let take = PlayerInput {
+        interact: true,
+        ..Default::default()
+    };
+    state.player.inventory.tools.clear();
+    state.player.held = None;
+    let knife = Loot::Tool(ToolKind::Knife, ToolTier::Stone);
+    let bandages = SupplyKind::Bandage;
+    let found = Loot::Supply {
+        kind: bandages,
+        amount: 2,
+    };
+    for loot in [knife, found] {
+        let had = state.player.inventory.supply(bandages);
+        state.spawn_pickup(loot, START);
+        assert!(run(&mut state, take, 1).contains(&GameEvent::LootPickedUp(loot)));
+        wait(&mut state, 1);
+        let gained = if loot == found { 2 } else { 0 };
+        assert_eq!(state.player.inventory.supply(bandages), had + gained);
+    }
+    assert_eq!(state.player.held, Some(ToolKind::Knife));
+    let tools = &state.player.inventory.tools;
+    assert_eq!(tools.get(&ToolKind::Knife), Some(&ToolTier::Stone));
+}
+
 #[test]
 fn acid_rain_burns_without_a_tent_and_passes() {
     for sheltered in [false, true] {

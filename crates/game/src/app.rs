@@ -24,12 +24,13 @@ use winit::{
 
 use crate::{
     aim,
-    audio::Audio,
+    audio::{Audio, Cue},
     auto_quality::{AutoQuality, FrameCost},
     book::Chapter,
     camera::Camera,
     cli::{Options, StillScreen},
     collision::Terrain,
+    cutscene::{Cutscene, Shot},
     input::Click,
     pacing::{Pacer, effective_limit},
     render::{CAPTURE_SIZE, Renderer, Scene, Shown},
@@ -37,7 +38,7 @@ use crate::{
     screens::{Action, Origin, Purpose, Screen},
     session::Session,
     settings::{Level, Preset, Settings},
-    shapes::Shapes,
+    shapes::{Actors, Shapes},
     stats::{FrameTimes, Summary},
     storage::{Loaded, Storage},
     ui::{Command, Feed, GameView, Model, Problem, SaveInfo, Ui},
@@ -98,11 +99,14 @@ struct Running {
     loader: Option<Loader>,
     world: Option<World>,
     session: Option<Session>,
+    /// How the game in `session` begins, until it does.
+    cutscene: Option<Cutscene>,
     feed: Feed,
 
     // Reused between frames.
     shapes: Shapes,
     commands: Vec<Command>,
+    cues: Vec<Cue>,
     /// The text in the seed field.
     seed: String,
 
@@ -161,6 +165,7 @@ fn test_settings(options: &Options) -> Settings {
     Settings {
         // Fixed, so that measurements and captures can be compared.
         preset: options.quality.unwrap_or(Preset::Fixed(Level::High)),
+        language: options.language,
         ..Default::default()
     }
 }
@@ -290,7 +295,22 @@ fn capture(
     let mut shapes = Shapes::default();
     let hands = screen.is_none_or(Screen::has_unfinished_game);
     let map = &world.map;
-    shapes.collect(&session, &camera, ghost.as_ref(), map, seconds, hands);
+    let cutscene = (screen == Some(Screen::Intro)).then(|| {
+        let mut cutscene = Cutscene::new(&session, map);
+        cutscene.skip_to(options.moment);
+        cutscene
+    });
+    let shot = cutscene.as_ref().map(|cutscene| cutscene.shot(map));
+    let (stage, camera, seconds) = match (&cutscene, &shot) {
+        (Some(cutscene), Some(shot)) => {
+            let stage = cutscene.stage(&session);
+            let seconds = stage.seconds() + f64::from(options.moment);
+            (stage, shot.camera, seconds)
+        }
+        _ => (&session, camera, seconds),
+    };
+    let actors = Actors::new(shot.as_ref().map(|shot| &shot.staging), hands);
+    shapes.collect(stage, &camera, ghost.as_ref(), map, seconds, actors);
     let mut ui = Ui::new(None, renderer.max_texture_side());
     let mut feed = Feed::default();
     feed.update(&example_events(session.state()), 0.0);
@@ -315,6 +335,7 @@ fn capture(
                     feed: &feed,
                     map,
                 }),
+                shot,
                 frame_times: None,
                 commands: &mut Vec::new(),
             },
@@ -322,7 +343,7 @@ fn capture(
     };
     let scene = Scene {
         camera: &camera,
-        state: session.state(),
+        state: stage.state(),
         seconds,
         shapes: &shapes,
         ground: map.height_at(camera.position.x, camera.position.z),
@@ -433,9 +454,11 @@ impl Running {
             loader: Some(Loader::start(seed)),
             world: None,
             session: None,
+            cutscene: None,
             feed: Feed::default(),
             shapes: Shapes::default(),
             commands: Vec::new(),
+            cues: Vec::new(),
             seed: random_seed().to_string(),
             mouse_look: false,
             last_frame: Instant::now(),
@@ -498,6 +521,11 @@ impl Running {
         let grab = self.mouse_is_for_game() && self.start != Start::Test && self.window.has_focus();
         self.set_mouse_look(grab);
         self.screen_since = Instant::now();
+        if before == Screen::Intro {
+            self.cutscene = None;
+            // What happened in there is no news for the game.
+            self.audio.forget();
+        }
         // Whatever happens during the pause, this much is safe.
         if self.screen == Screen::Paused && before == Screen::Playing && self.start != Start::Test {
             self.save_game();
@@ -628,6 +656,7 @@ impl Running {
             }
         };
         self.audio.forget();
+        self.cutscene = (self.start == Start::New).then(|| Cutscene::new(&session, &world.map));
         self.session = Some(session);
         self.feed = Feed::default();
         self.act(if refused {
@@ -678,9 +707,23 @@ impl Running {
             return;
         };
         if !self.screen.is_playing() {
+            let step = elapsed.min(Duration::from_millis(250));
+            let mut over = false;
+            let plays = self.screen == Screen::Intro && self.window.has_focus();
+            if plays && let Some(cutscene) = &mut self.cutscene {
+                let before = std::ptr::from_ref(cutscene.stage(session));
+                over = cutscene.advance(step.as_secs_f32(), &mut self.cues);
+                if !std::ptr::eq(before, cutscene.stage(session)) {
+                    self.audio.forget();
+                }
+                self.audio.plan(&mut self.cues);
+            }
             // A paused game stands completely still, a backdrop moves.
-            if !self.screen.has_unfinished_game() {
-                self.idle_seconds += elapsed.min(Duration::from_millis(250)).as_secs_f64();
+            if plays || !self.screen.has_unfinished_game() {
+                self.idle_seconds += step.as_secs_f64();
+            }
+            if over {
+                self.act(Action::Back);
             }
             return;
         }
@@ -713,7 +756,13 @@ impl Running {
         }
     }
 
-    fn camera(&self) -> Camera {
+    /// What the cutscene shows, while there is one.
+    fn shot(&self) -> Option<Shot> {
+        let (cutscene, world) = (self.cutscene.as_ref()?, self.world.as_ref()?);
+        (self.screen == Screen::Intro).then(|| cutscene.shot(&world.map))
+    }
+
+    fn camera(&self, shot: Option<&Shot>) -> Camera {
         let (Some(session), Some(world)) = (&self.session, &self.world) else {
             return Camera::new(Vec3::ZERO, 0.0, 0.0);
         };
@@ -727,7 +776,7 @@ impl Running {
             | Screen::Paused
             | Screen::Settings(Origin::Paused)
             | Screen::Dead
-            | Screen::Escaped => session.view(&world.map),
+            | Screen::Escaped => shot.map_or_else(|| session.view(&world.map), |shot| shot.camera),
         };
         Camera {
             fov: self.settings.field_of_view.to_radians(),
@@ -758,7 +807,8 @@ impl Running {
         let went_on = self.screen.is_playing();
         self.advance(elapsed);
 
-        let camera = self.camera();
+        let shot = self.shot();
+        let camera = self.camera(shot.as_ref());
         match self.screen {
             Screen::MainMenu
             | Screen::NewGame
@@ -773,11 +823,20 @@ impl Running {
         }
         let unseen =
             matches!(self.screen, Screen::Dead | Screen::Escaped) && !self.window.has_focus();
-        self.audio
-            .pause(unseen || self.screen.has_unfinished_game() && !self.screen.is_playing());
+        let heard = match self.screen {
+            Screen::Intro => self.window.has_focus(),
+            screen => screen.is_playing() || !screen.has_unfinished_game(),
+        };
+        self.audio.pause(unseen || !heard);
         // The last thing to hear is how the player dies.
         if went_on && let (Some(session), Some(world)) = (&self.session, &self.world) {
             self.audio.hear(session, &camera, &world.map, elapsed);
+        } else if shot.is_some()
+            && let (Some(session), Some(world)) = (&self.session, &self.world)
+            && let Some(cutscene) = &self.cutscene
+        {
+            let stage = cutscene.stage(session);
+            self.audio.hear(stage, &camera, &world.map, elapsed);
         }
         let playing = self.screen.is_playing();
         let mut view = None;
@@ -790,10 +849,15 @@ impl Running {
             && !matches!(self.screen, Screen::Loading(_))
         {
             let map = &world.map;
+            let session = match &self.cutscene {
+                Some(cutscene) if shot.is_some() => cutscene.stage(session),
+                _ => session,
+            };
             let seconds = session.seconds() + self.idle_seconds;
             let hands = self.screen.has_unfinished_game();
+            let actors = Actors::new(shot.as_ref().map(|shot| &shot.staging), hands);
             self.shapes
-                .collect(session, &camera, ghost.as_ref(), map, seconds, hands);
+                .collect(session, &camera, ghost.as_ref(), map, seconds, actors);
             let state = session.state();
             scene = Some(Scene {
                 camera: &camera,
@@ -837,6 +901,7 @@ impl Running {
                 seed: &mut self.seed,
                 problems: &self.problems,
                 game: view,
+                shot,
                 frame_times: self.summary,
                 commands: &mut self.commands,
             },
@@ -1052,8 +1117,8 @@ impl Running {
         let (Some(session), Some(world), true) =
             (&mut self.session, &self.world, self.screen.is_playing())
         else {
-            // Any of the usual keys goes on from the story.
-            if self.screen == Screen::Intro && pressed && fresh {
+            let skips = matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter);
+            if self.screen == Screen::Intro && skips && pressed && fresh {
                 self.act(Action::Back);
             }
             return;

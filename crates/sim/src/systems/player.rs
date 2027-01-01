@@ -158,6 +158,7 @@ fn swim(
 ///
 /// Presses during another action are dropped, and so is a dodge in the air.
 fn advance_action(player: &mut Player, input: &PlayerInput, direction: Vec2) {
+    let attack = player.attack();
     player.action = match player.action {
         PlayerAction::Attack { ticks_left } if ticks_left > 1 => PlayerAction::Attack {
             ticks_left: ticks_left - 1,
@@ -181,10 +182,10 @@ fn advance_action(player: &mut Player, input: &PlayerInput, direction: Vec2) {
                         direction.normalize()
                     },
                 }
-            } else if input.attack && player.stamina >= config::ATTACK_STAMINA {
-                player.stamina -= config::ATTACK_STAMINA;
+            } else if input.attack && player.stamina >= attack.stamina {
+                player.stamina -= attack.stamina;
                 PlayerAction::Attack {
-                    ticks_left: config::ATTACK_TICKS,
+                    ticks_left: attack.ticks,
                 }
             } else {
                 PlayerAction::Free

@@ -269,6 +269,7 @@ impl Ears {
                 SupplyKind::Bandage
                 | SupplyKind::Bolt
                 | SupplyKind::VenomBolt
+                | SupplyKind::Arrow
                 | SupplyKind::Water
                 | SupplyKind::Antidote
                 | SupplyKind::Tonic
@@ -450,7 +451,11 @@ impl Ears {
             swimming: player.swimming,
             falling: (-player.velocity.y).max(0.0),
             attack,
-            bolts: supplies.supply(SupplyKind::Bolt) + supplies.supply(SupplyKind::VenomBolt),
+            bolts: (player.weapon())
+                .map_or(&[][..], |tool| tool.ammunition())
+                .iter()
+                .map(|kind| supplies.supply(*kind))
+                .sum(),
             exhausted: false,
         };
         let Some(before) = self.body.replace(now) else {
@@ -490,11 +495,11 @@ impl Ears {
         }
 
         let begins = attack.is_some_and(|left| before.attack.is_none_or(|old| left > old));
-        let crossbow = player.weapon() == Some(ToolKind::Crossbow);
-        if begins && !crossbow {
+        let shoots = player.weapon().is_some_and(ToolKind::shoots);
+        if begins && !shoots {
             cues.push(at(Sound::Swing, feet + Vec3::Y * 1.3));
         }
-        if crossbow && attack.is_some() && now.bolts < before.bolts {
+        if shoots && attack.is_some() && now.bolts < before.bolts {
             cues.push(at(Sound::Shoot, feet + Vec3::Y * 1.4));
         }
 
@@ -720,6 +725,10 @@ impl Ears {
 
 impl Cue {
     /// In the head of the player.
+    pub fn at(sound: Sound, place: Vec3) -> Self {
+        at(sound, place)
+    }
+
     pub fn inside(sound: Sound) -> Self {
         inside(sound)
     }

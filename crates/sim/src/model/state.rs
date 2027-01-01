@@ -110,6 +110,11 @@ impl Player {
         (self.held.filter(owned)).or(Some(ToolKind::Spear).filter(owned))
     }
 
+    /// How an attack with what is in the hands goes.
+    pub fn attack(&self) -> config::Attack {
+        (self.weapon()).map_or(config::Attack::USUAL, ToolKind::attack)
+    }
+
     pub fn is_dodging(&self) -> bool {
         matches!(self.action, PlayerAction::Dodge { .. })
     }

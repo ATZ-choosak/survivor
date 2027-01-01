@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use sim::{BossKind, Zone};
 use worldgen::{Heightmap, SEA_LEVEL, WorldConfig};
 
@@ -39,7 +39,7 @@ impl Sites {
     pub fn find(map: &Heightmap) -> Self {
         if let Some(sites) = map.find_sites() {
             return Self {
-                spawn: sites.spawn.into(),
+                spawn: ashore(map, sites.ship.into()).unwrap_or(sites.spawn.into()),
                 ship: sites.ship.into(),
                 forest: sites.forest.into(),
                 cave: sites.cave.into(),
@@ -88,6 +88,25 @@ impl Sites {
             .expect("every boss has a zone");
         self.zone(zone)
     }
+}
+
+/// Where the sea leaves the player: the lowest dry sand near the ship, out of its shadow.
+fn ashore(map: &Heightmap, ship: Vec3) -> Option<Vec3> {
+    let dry = SEA_LEVEL + map.config().high_tide + 0.1;
+    (0..96)
+        .filter_map(|i| {
+            let way = Vec2::from_angle(i as f32 / 32.0 * std::f32::consts::TAU);
+            let at = ship.xz() + way * [10.0, 12.5, 15.0][i / 32];
+            let place = Vec3::new(at.x, map.height_at(at.x, at.y), at.y);
+            // Nothing steep on the way to the ship.
+            let level = (1..8).all(|step| {
+                let on = ship.xz().lerp(at, step as f32 / 8.0);
+                let height = map.height_at(on.x, on.y);
+                height > dry - 0.5 && (height - ship.y).abs() < 2.0
+            });
+            (place.y > dry && level).then_some(place)
+        })
+        .min_by(|a, b| a.y.total_cmp(&b.y))
 }
 
 /// Gentle places on the sea floor, deep enough to dive for. The nearest to the ship first.

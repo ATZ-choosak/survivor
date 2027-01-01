@@ -28,7 +28,9 @@ ANIMALS = WILD + SMALL
 TOOLS = [f"{tier}_{kind}" for kind in ("axe", "pickaxe", "spear", "hammer") for tier in ("wooden", "stone", "iron")]
 # One layer of skins.tex each, and then four to a layer.
 WHOLE = CREATURES + ["hand"] + WILD
-QUARTERS = TOOLS + SMALL
+# From arms.py.
+ARMS = ["knife", "club", "machete", "cutlass", "bow", "arrow", "barrel", "chest"]
+QUARTERS = TOOLS + SMALL + ARMS
 FIGURES = WHOLE + QUARTERS
 # In the order of `Texture` in shapes.rs.
 MATERIALS = ["sand", "grass", "soil", "rock", "plank", "bark", "metal", "cloth", "masonry", "hide", "chipped", "rope"]

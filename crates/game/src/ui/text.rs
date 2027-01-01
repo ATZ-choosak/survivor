@@ -11,7 +11,11 @@ use sim::{
 };
 
 use super::{Problem, story};
-use crate::{book::Chapter, storage::Broken};
+use crate::{
+    book::Chapter,
+    language::{self, Language, say, tr},
+    storage::Broken,
+};
 
 /// Sets up the letters: a narrow font of Windows, which stays where it is, before the ones that
 /// come with the UI.
@@ -40,187 +44,210 @@ pub fn install_fonts(context: &egui::Context) {
         }
         Err(error) => log::warn!("using the built-in font: {error}"),
     }
+    // Thai letters, for which the others have none. They come last, so that they never replace any.
+    for (name, family, bytes) in [
+        (
+            "thai",
+            FontFamily::Proportional,
+            &include_bytes!("../../assets/fonts/NotoSansThai-Regular.ttf")[..],
+        ),
+        (
+            "thai bold",
+            FontFamily::Name("heading".into()),
+            &include_bytes!("../../assets/fonts/NotoSansThai-SemiBold.ttf")[..],
+        ),
+    ] {
+        (fonts.font_data).insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        if let Some(family) = fonts.families.get_mut(&family) {
+            family.push(name.into());
+        }
+    }
     context.set_fonts(fonts);
 }
 
 pub fn resource(kind: ResourceKind) -> &'static str {
     match kind {
-        ResourceKind::Wood => "Wood",
-        ResourceKind::Stone => "Stone",
-        ResourceKind::Fiber => "Fiber",
-        ResourceKind::Scrap => "Scrap",
-        ResourceKind::Rope => "Rope",
-        ResourceKind::Canvas => "Canvas",
-        ResourceKind::Resin => "Resin",
-        ResourceKind::Coconut => "Coconut",
-        ResourceKind::Bone => "Bone",
-        ResourceKind::VenomGland => "Venom gland",
-        ResourceKind::PhosphorGland => "Phosphor gland",
-        ResourceKind::Plank => "Plank",
-        ResourceKind::Iron => "Iron",
-        ResourceKind::Nails => "Nails",
-        ResourceKind::Pulley => "Pulley",
-        ResourceKind::IronOre => "Iron ore",
-        ResourceKind::Coal => "Coal",
-        ResourceKind::Meat => "Raw meat",
-        ResourceKind::Fish => "Raw fish",
-        ResourceKind::Herb => "Herb",
+        ResourceKind::Wood => tr("Wood"),
+        ResourceKind::Stone => tr("Stone"),
+        ResourceKind::Fiber => tr("Fiber"),
+        ResourceKind::Scrap => tr("Scrap"),
+        ResourceKind::Rope => tr("Rope"),
+        ResourceKind::Canvas => tr("Canvas"),
+        ResourceKind::Resin => tr("Resin"),
+        ResourceKind::Coconut => tr("Coconut"),
+        ResourceKind::Bone => tr("Bone"),
+        ResourceKind::VenomGland => tr("Venom gland"),
+        ResourceKind::PhosphorGland => tr("Phosphor gland"),
+        ResourceKind::Plank => tr("Plank"),
+        ResourceKind::Iron => tr("Iron"),
+        ResourceKind::Nails => tr("Nails"),
+        ResourceKind::Pulley => tr("Pulley"),
+        ResourceKind::IronOre => tr("Iron ore"),
+        ResourceKind::Coal => tr("Coal"),
+        ResourceKind::Meat => tr("Raw meat"),
+        ResourceKind::Fish => tr("Raw fish"),
+        ResourceKind::Herb => tr("Herb"),
     }
 }
 
 pub fn building(kind: BuildingKind) -> &'static str {
     match kind {
-        BuildingKind::Fence => "Fence",
-        BuildingKind::SpikeTrap => "Spike trap",
-        BuildingKind::Torch => "Standing torch",
-        BuildingKind::Campfire => "Campfire",
-        BuildingKind::Bench => "Shipwright bench",
-        BuildingKind::Forge => "Scrap forge",
-        BuildingKind::CartographyTable => "Cartography table",
-        BuildingKind::ThornFence => "Spiked barricade",
-        BuildingKind::Tripwire => "Splinter tripwire",
-        BuildingKind::SteelTrap => "Iron trap",
-        BuildingKind::PitchMoat => "Pitch moat",
-        BuildingKind::NoiseAlarm => "Noise alarm",
-        BuildingKind::Bait => "Lure",
-        BuildingKind::Tent => "Canvas tent",
-        BuildingKind::Hammock => "Hammock",
-        BuildingKind::Generator => "Generator",
-        BuildingKind::Spotlight => "Spotlight",
-        BuildingKind::Foundation => "Foundation",
-        BuildingKind::Floor => "Floor",
-        BuildingKind::Wall => "Wall",
-        BuildingKind::WindowWall => "Window wall",
-        BuildingKind::StoneWall => "Stone wall",
-        BuildingKind::HalfWall => "Low wall",
-        BuildingKind::Doorway => "Doorway",
-        BuildingKind::Door => "Door",
-        BuildingKind::Stairs => "Stairs",
-        BuildingKind::Roof => "Roof",
-        BuildingKind::Gable => "Gable",
-        BuildingKind::Pillar => "Pillar",
-        BuildingKind::Bed => "Bed",
+        BuildingKind::Fence => tr("Fence"),
+        BuildingKind::SpikeTrap => tr("Spike trap"),
+        BuildingKind::Torch => tr("Standing torch"),
+        BuildingKind::Campfire => tr("Campfire"),
+        BuildingKind::Bench => tr("Shipwright bench"),
+        BuildingKind::Forge => tr("Scrap forge"),
+        BuildingKind::CartographyTable => tr("Cartography table"),
+        BuildingKind::ThornFence => tr("Spiked barricade"),
+        BuildingKind::Tripwire => tr("Splinter tripwire"),
+        BuildingKind::SteelTrap => tr("Iron trap"),
+        BuildingKind::PitchMoat => tr("Pitch moat"),
+        BuildingKind::NoiseAlarm => tr("Noise alarm"),
+        BuildingKind::Bait => tr("Lure"),
+        BuildingKind::Tent => tr("Canvas tent"),
+        BuildingKind::Hammock => tr("Hammock"),
+        BuildingKind::Generator => tr("Generator"),
+        BuildingKind::Spotlight => tr("Spotlight"),
+        BuildingKind::Foundation => tr("Foundation"),
+        BuildingKind::Floor => tr("Floor"),
+        BuildingKind::Wall => tr("Wall"),
+        BuildingKind::WindowWall => tr("Window wall"),
+        BuildingKind::StoneWall => tr("Stone wall"),
+        BuildingKind::HalfWall => tr("Low wall"),
+        BuildingKind::Doorway => tr("Doorway"),
+        BuildingKind::Door => tr("Door"),
+        BuildingKind::Stairs => tr("Stairs"),
+        BuildingKind::Roof => tr("Roof"),
+        BuildingKind::Gable => tr("Gable"),
+        BuildingKind::Pillar => tr("Pillar"),
+        BuildingKind::Bed => tr("Bed"),
     }
 }
 
 pub fn chapter(chapter: Chapter) -> &'static str {
     match chapter {
-        Chapter::Pack => "PACK",
-        Chapter::Tools => "TOOLS",
-        Chapter::Food => "FOOD & CURES",
-        Chapter::Materials => "MATERIALS",
-        Chapter::House => "HOUSE",
-        Chapter::Camp => "CAMP",
-        Chapter::Defence => "DEFENCE",
-        Chapter::Ship => "SHIP",
+        Chapter::Pack => tr("PACK"),
+        Chapter::Tools => tr("TOOLS"),
+        Chapter::Food => tr("FOOD & CURES"),
+        Chapter::Materials => tr("MATERIALS"),
+        Chapter::House => tr("HOUSE"),
+        Chapter::Camp => tr("CAMP"),
+        Chapter::Defence => tr("DEFENCE"),
+        Chapter::Ship => tr("SHIP"),
     }
 }
 
 /// What a building is good for.
 pub fn building_purpose(kind: BuildingKind) -> &'static str {
     match kind {
-        BuildingKind::Fence => "Stops the small ones for a while. Lines up with other fences",
-        BuildingKind::ThornFence => "Holds longer, and hurts whoever bites it",
-        BuildingKind::SpikeTrap => "Hurts whatever walks over it",
-        BuildingKind::Tripwire => "Bursts into splinters when the wire is touched",
-        BuildingKind::SteelTrap => "Snaps shut and holds one creature",
-        BuildingKind::PitchMoat => "Slows creatures down, and burns once it is lit",
-        BuildingKind::NoiseAlarm => "Rattles when something sneaks up",
-        BuildingKind::Bait => "Draws creatures away from the camp",
-        BuildingKind::Torch => "Light that keeps the mind calm",
-        BuildingKind::Campfire => "Warmth, light, and a place to cook. Burns down in time",
-        BuildingKind::Bench => "For planks, ropes, and tools of stone",
-        BuildingKind::Forge => "Turns ore and scrap into iron, and iron into tools",
-        BuildingKind::CartographyTable => "For a compass and a storm chart",
-        BuildingKind::Tent => "Keeps the acid rain off",
-        BuildingKind::Hammock => "Resting beside it heals",
-        BuildingKind::Generator => "Powers spotlights. Burns resin",
-        BuildingKind::Spotlight => "Slows creatures in its light, near a running generator",
-        BuildingKind::Foundation => "Level ground for a house, even on a slope",
-        BuildingKind::Floor => "The next storey, or a flat roof. Lies on walls and pillars",
-        BuildingKind::Wall => "Snaps to the edge of a floor or onto another wall",
-        BuildingKind::WindowWall => "A wall to look out of. Nothing climbs through",
-        BuildingKind::StoneWall => "Holds several times longer than wood",
-        BuildingKind::HalfWall => "A railing for a porch, or cover to shoot over",
-        BuildingKind::Doorway => "An open way through a wall",
-        BuildingKind::Door => "Opens for you and for nobody else",
-        BuildingKind::Stairs => "Up to the next storey",
-        BuildingKind::Roof => "Keeps the rain off. Rests on a wall and rises inwards",
-        BuildingKind::Gable => "Closes the triangle below a roof",
-        BuildingKind::Pillar => "Carries a floor where no wall should be",
-        BuildingKind::Bed => "Resting beside it heals",
+        BuildingKind::Fence => tr("Stops the small ones for a while. Lines up with other fences"),
+        BuildingKind::ThornFence => tr("Holds longer, and hurts whoever bites it"),
+        BuildingKind::SpikeTrap => tr("Hurts whatever walks over it"),
+        BuildingKind::Tripwire => tr("Bursts into splinters when the wire is touched"),
+        BuildingKind::SteelTrap => tr("Snaps shut and holds one creature"),
+        BuildingKind::PitchMoat => tr("Slows creatures down, and burns once it is lit"),
+        BuildingKind::NoiseAlarm => tr("Rattles when something sneaks up"),
+        BuildingKind::Bait => tr("Draws creatures away from the camp"),
+        BuildingKind::Torch => tr("Light that keeps the mind calm"),
+        BuildingKind::Campfire => tr("Warmth, light, and a place to cook. Burns down in time"),
+        BuildingKind::Bench => tr("For planks, ropes, and tools of stone"),
+        BuildingKind::Forge => tr("Turns ore and scrap into iron, and iron into tools"),
+        BuildingKind::CartographyTable => tr("For a compass and a storm chart"),
+        BuildingKind::Tent => tr("Keeps the acid rain off"),
+        BuildingKind::Hammock => tr("Resting beside it heals"),
+        BuildingKind::Generator => tr("Powers spotlights. Burns resin"),
+        BuildingKind::Spotlight => tr("Slows creatures in its light, near a running generator"),
+        BuildingKind::Foundation => tr("Level ground for a house, even on a slope"),
+        BuildingKind::Floor => tr("The next storey, or a flat roof. Lies on walls and pillars"),
+        BuildingKind::Wall => tr("Snaps to the edge of a floor or onto another wall"),
+        BuildingKind::WindowWall => tr("A wall to look out of. Nothing climbs through"),
+        BuildingKind::StoneWall => tr("Holds several times longer than wood"),
+        BuildingKind::HalfWall => tr("A railing for a porch, or cover to shoot over"),
+        BuildingKind::Doorway => tr("An open way through a wall"),
+        BuildingKind::Door => tr("Opens for you and for nobody else"),
+        BuildingKind::Stairs => tr("Up to the next storey"),
+        BuildingKind::Roof => tr("Keeps the rain off. Rests on a wall and rises inwards"),
+        BuildingKind::Gable => tr("Closes the triangle below a roof"),
+        BuildingKind::Pillar => tr("Carries a floor where no wall should be"),
+        BuildingKind::Bed => tr("Resting beside it heals"),
     }
 }
 
 pub fn tool(kind: ToolKind) -> &'static str {
     match kind {
-        ToolKind::Axe => "Axe",
-        ToolKind::Pickaxe => "Pickaxe",
-        ToolKind::Spear => "Spear",
-        ToolKind::Hammer => "Hammer",
-        ToolKind::Crossbow => "Crossbow",
-        ToolKind::Torch => "Torch",
-        ToolKind::PhosphorTorch => "Phosphor torch",
+        ToolKind::Axe => tr("Axe"),
+        ToolKind::Pickaxe => tr("Pickaxe"),
+        ToolKind::Spear => tr("Spear"),
+        ToolKind::Hammer => tr("Hammer"),
+        ToolKind::Crossbow => tr("Crossbow"),
+        ToolKind::Knife => tr("Knife"),
+        ToolKind::Club => tr("Spiked club"),
+        ToolKind::Machete => tr("Machete"),
+        ToolKind::Cutlass => tr("Cutlass"),
+        ToolKind::Bow => tr("Bow"),
+        ToolKind::Torch => tr("Torch"),
+        ToolKind::PhosphorTorch => tr("Phosphor torch"),
     }
 }
 
 pub fn tier(tier: ToolTier) -> &'static str {
     match tier {
-        ToolTier::Wood => "Wood",
-        ToolTier::Stone => "Stone",
-        ToolTier::Metal => "Metal",
+        ToolTier::Wood => tr("Wood"),
+        ToolTier::Stone => tr("Stone"),
+        ToolTier::Metal => tr("Metal"),
     }
 }
 
 pub fn part(part: ShipPart) -> &'static str {
     match part {
-        ShipPart::Rudder => "Rudder",
-        ShipPart::Sail => "Sail",
-        ShipPart::Engine => "Engine",
+        ShipPart::Rudder => tr("Rudder"),
+        ShipPart::Sail => tr("Sail"),
+        ShipPart::Engine => tr("Engine"),
     }
 }
 
 pub fn boss(kind: BossKind) -> &'static str {
     match kind {
-        BossKind::WreckWarden => "Wreck Warden",
-        BossKind::CoralGolem => "Coral Golem",
-        BossKind::IslandLord => "Island Lord",
+        BossKind::WreckWarden => tr("Wreck Warden"),
+        BossKind::CoralGolem => tr("Coral Golem"),
+        BossKind::IslandLord => tr("Island Lord"),
     }
 }
 
 pub fn zone(zone: Zone) -> &'static str {
     match zone {
-        Zone::Beach => "Ship",
-        Zone::Forest => "Forest",
-        Zone::TidalCave => "Cave",
-        Zone::Ruins => "Ruins",
-        Zone::Caverns => "Ore cave",
+        Zone::Beach => tr("Ship"),
+        Zone::Forest => tr("Forest"),
+        Zone::TidalCave => tr("Cave"),
+        Zone::Ruins => tr("Ruins"),
+        Zone::Caverns => tr("Ore cave"),
     }
 }
 
 pub fn landmark(kind: LandmarkKind) -> &'static str {
     match kind {
-        LandmarkKind::Shrine => "Old shrine",
-        LandmarkKind::Tower => "Ruined tower",
-        LandmarkKind::Camp => "Lost camp",
-        LandmarkKind::StoneCircle => "Stone circle",
-        LandmarkKind::SunkenShip => "Sunken ship",
+        LandmarkKind::Shrine => tr("Old shrine"),
+        LandmarkKind::Tower => tr("Ruined tower"),
+        LandmarkKind::Camp => tr("Lost camp"),
+        LandmarkKind::StoneCircle => tr("Stone circle"),
+        LandmarkKind::SunkenShip => tr("Sunken ship"),
     }
 }
 
 pub fn animal(kind: AnimalKind) -> &'static str {
     match kind {
-        AnimalKind::Deer => "Deer",
-        AnimalKind::Boar => "Boar",
-        AnimalKind::Shark => "Shark",
-        AnimalKind::Turtle => "Sea turtle",
-        AnimalKind::Goat => "Mountain goat",
-        AnimalKind::Bear => "Bear",
-        AnimalKind::Wolf => "Wolf",
-        AnimalKind::Alligator => "Alligator",
-        AnimalKind::Fox => "Fox",
-        AnimalKind::Rabbit => "Rabbit",
-        AnimalKind::Fish => "Fish",
+        AnimalKind::Deer => tr("Deer"),
+        AnimalKind::Boar => tr("Boar"),
+        AnimalKind::Shark => tr("Shark"),
+        AnimalKind::Turtle => tr("Sea turtle"),
+        AnimalKind::Goat => tr("Mountain goat"),
+        AnimalKind::Bear => tr("Bear"),
+        AnimalKind::Wolf => tr("Wolf"),
+        AnimalKind::Alligator => tr("Alligator"),
+        AnimalKind::Fox => tr("Fox"),
+        AnimalKind::Rabbit => tr("Rabbit"),
+        AnimalKind::Fish => tr("Fish"),
     }
 }
 
@@ -228,70 +255,73 @@ pub fn loot(loot: Loot) -> String {
     match loot {
         Loot::Resource { kind, amount } => format!("{} ×{amount}", self::resource(kind)),
         Loot::ShipPart(part) => self::part(part).to_string(),
+        Loot::Supply { kind, amount } => format!("{} ×{amount}", self::supply(kind)),
+        Loot::Tool(tool, tier) => self::tiered(tool, tier),
     }
 }
 
 pub fn plants(plants: PlantQuality) -> &'static str {
     match plants {
-        PlantQuality::Few => "Few",
-        PlantQuality::Some => "Some",
-        PlantQuality::Many => "Many",
-        PlantQuality::Lush => "Lush",
+        PlantQuality::Few => tr("Few"),
+        PlantQuality::Some => tr("Some"),
+        PlantQuality::Many => tr("Many"),
+        PlantQuality::Lush => tr("Lush"),
     }
 }
 
 pub fn surfaces(surfaces: SurfaceQuality) -> &'static str {
     match surfaces {
-        SurfaceQuality::Plain => "Plain",
-        SurfaceQuality::Detailed => "Detailed",
+        SurfaceQuality::Plain => tr("Plain"),
+        SurfaceQuality::Detailed => tr("Detailed"),
     }
 }
 
 pub fn effects(effects: EffectQuality) -> &'static str {
     match effects {
-        EffectQuality::Off => "Off",
-        EffectQuality::Bloom => "Glow",
-        EffectQuality::Lens => "Full",
+        EffectQuality::Off => tr("Off"),
+        EffectQuality::Bloom => tr("Glow"),
+        EffectQuality::Lens => tr("Full"),
     }
 }
 
 pub fn station(station: Station) -> &'static str {
     match station {
-        Station::Campfire => "Campfire (T1)",
-        Station::Bench => "Shipwright (T2)",
-        Station::Forge => "Forge (T3)",
-        Station::Slipway => "Slipway (T4)",
-        Station::CartographyTable => "Cartography",
+        Station::Campfire => tr("Campfire (T1)"),
+        Station::Bench => tr("Shipwright (T2)"),
+        Station::Forge => tr("Forge (T3)"),
+        Station::Slipway => tr("Slipway (T4)"),
+        Station::CartographyTable => tr("Cartography"),
     }
 }
 
 pub fn supply(kind: SupplyKind) -> &'static str {
     match kind {
-        SupplyKind::Meal => "Roasted coconut",
-        SupplyKind::Roast => "Roast meat",
-        SupplyKind::GrilledFish => "Grilled fish",
-        SupplyKind::SmokedMeat => "Smoked meat",
-        SupplyKind::FishSoup => "Fish soup",
-        SupplyKind::Stew => "Hunter's stew",
-        SupplyKind::Bandage => "Bandage",
-        SupplyKind::Bolt => "Bolt",
-        SupplyKind::VenomBolt => "Venom bolt",
-        SupplyKind::Water => "Boiled water",
-        SupplyKind::Antidote => "Herbal medicine",
-        SupplyKind::Tonic => "Calming tonic",
-        SupplyKind::Flare => "Flare",
-        SupplyKind::Marker => "Marker",
+        SupplyKind::Meal => tr("Roasted coconut"),
+        SupplyKind::Roast => tr("Roast meat"),
+        SupplyKind::GrilledFish => tr("Grilled fish"),
+        SupplyKind::SmokedMeat => tr("Smoked meat"),
+        SupplyKind::FishSoup => tr("Fish soup"),
+        SupplyKind::Stew => tr("Hunter's stew"),
+        SupplyKind::Bandage => tr("Bandage"),
+        SupplyKind::Bolt => tr("Bolt"),
+        SupplyKind::Arrow => tr("Arrow"),
+        SupplyKind::VenomBolt => tr("Venom bolt"),
+        SupplyKind::Water => tr("Boiled water"),
+        SupplyKind::Antidote => tr("Herbal medicine"),
+        SupplyKind::Tonic => tr("Calming tonic"),
+        SupplyKind::Flare => tr("Flare"),
+        SupplyKind::Marker => tr("Marker"),
     }
 }
 
 pub fn gear(gear: Gear) -> &'static str {
     match gear {
-        Gear::Compass => "Compass",
-        Gear::Chart => "Storm chart",
-        Gear::WaterBag => "Large waterskin",
-        Gear::WarmCoat => "Warm coat",
-        Gear::Crowbar => "Crowbar",
-        Gear::ClimbingRope => "Climbing rope",
+        Gear::Compass => tr("Compass"),
+        Gear::Chart => tr("Storm chart"),
+        Gear::WaterBag => tr("Large waterskin"),
+        Gear::WarmCoat => tr("Warm coat"),
+        Gear::Crowbar => tr("Crowbar"),
+        Gear::ClimbingRope => tr("Climbing rope"),
     }
 }
 
@@ -299,12 +329,12 @@ pub fn recipe(recipe: Recipe) -> String {
     match recipe {
         Recipe::Tool(tool, tier) => self::tiered(tool, tier),
         Recipe::Material(kind) => self::resource(kind).to_string(),
-        Recipe::Smelt => "Iron (smelted ore)".to_string(),
+        Recipe::Smelt => tr("Iron (smelted ore)").to_string(),
         Recipe::Supply(kind) => self::supply(kind).to_string(),
         Recipe::Gear(gear) => self::gear(gear).to_string(),
         Recipe::Upgrade(upgrade) => match upgrade {
-            ShipUpgrade::Plating => "Iron plating",
-            ShipUpgrade::Windlass => "Windlass",
+            ShipUpgrade::Plating => tr("Iron plating"),
+            ShipUpgrade::Windlass => tr("Windlass"),
         }
         .to_string(),
     }
@@ -312,170 +342,183 @@ pub fn recipe(recipe: Recipe) -> String {
 
 /// The name of a tool with its tier, where there is more than one.
 pub fn tiered(tool: ToolKind, tier: ToolTier) -> String {
-    if tool.is_light() || tool == ToolKind::Crossbow {
+    if tool.only_tier().is_some() {
         return self::tool(tool).to_string();
     }
-    format!("{} {}", self::tier(tier), self::tool(tool))
+    match language::spoken() {
+        Language::English => format!("{} {}", self::tier(tier), self::tool(tool)),
+        Language::Thai => format!("{}{}", self::tool(tool), self::tier(tier)),
+    }
 }
 
 /// What something is good for.
 pub fn purpose(recipe: Recipe) -> &'static str {
     match recipe {
         Recipe::Tool(tool, _) => match tool {
-            ToolKind::Axe => "Fells trees and strips wrecks",
-            ToolKind::Pickaxe => "Breaks rocks and strips wrecks",
-            ToolKind::Spear => "The main weapon",
-            ToolKind::Hammer => "Repairs buildings",
-            ToolKind::Crossbow => "Shoots bolts from afar",
-            ToolKind::Torch => "Light and warmth in the left hand",
-            ToolKind::PhosphorTorch => "Its cold light slows creatures down",
+            ToolKind::Axe => tr("Fells trees and strips wrecks"),
+            ToolKind::Pickaxe => tr("Breaks rocks and strips wrecks"),
+            ToolKind::Spear => tr("The main weapon"),
+            ToolKind::Hammer => tr("Repairs buildings"),
+            ToolKind::Crossbow => tr("Shoots bolts from afar"),
+            ToolKind::Knife => tr("The quickest weapon, for what is very near"),
+            ToolKind::Club => tr("Slow and heavy. Small creatures lose their balance"),
+            ToolKind::Machete => tr("Cuts in a wide arc, and fells trees if it must"),
+            ToolKind::Cutlass => tr("The best blade: fast, sharp and wide"),
+            ToolKind::Bow => tr("Shoots arrows, and needs no iron"),
+            ToolKind::Torch => tr("Light and warmth in the left hand"),
+            ToolKind::PhosphorTorch => tr("Its cold light slows creatures down"),
         },
-        Recipe::Smelt => {
-            "Smelts ore with coal. A pickaxe finds a little in the hills and most of it in ore caves"
-        }
-        Recipe::Material(_) => "Used to make other things",
+        Recipe::Smelt => tr(
+            "Smelts ore with coal. A pickaxe finds a little in the hills and most of it in ore caves",
+        ),
+        Recipe::Material(_) => tr("Used to make other things"),
         Recipe::Supply(kind) => match kind {
-            SupplyKind::Meal => "Food and warmth, restores 20 health",
-            SupplyKind::Roast => "Fills you up far better than coconut. Hunt deer or boar for meat",
-            SupplyKind::GrilledFish => "A quick meal. Spear fish in the shallows or while diving",
-            SupplyKind::SmokedMeat => "Two pieces of meat become three meals for the road",
-            SupplyKind::FishSoup => "Food and drink in one bowl, and it warms",
-            SupplyKind::Stew => "The best meal there is: fills, warms, heals and calms",
-            SupplyKind::Bandage => "Stops bleeding, restores 40 health",
-            SupplyKind::Bolt => "For the crossbow",
-            SupplyKind::Water => "Quenches thirst",
-            SupplyKind::Antidote => "Cures poison",
-            SupplyKind::Tonic => "Calms the mind and its visions",
-            SupplyKind::Marker => {
-                "Plant it with M. It shows the way back from anywhere on the island"
+            SupplyKind::Meal => tr("Food and warmth, restores 20 health"),
+            SupplyKind::Roast => {
+                tr("Fills you up far better than coconut. Hunt deer or boar for meat")
             }
-            SupplyKind::Flare => "Thrown for light, drives off what lives in the dark",
-            SupplyKind::VenomBolt => "Poisons and slows whoever it hits",
+            SupplyKind::GrilledFish => {
+                tr("A quick meal. Spear fish in the shallows or while diving")
+            }
+            SupplyKind::SmokedMeat => tr("Two pieces of meat become three meals for the road"),
+            SupplyKind::FishSoup => tr("Food and drink in one bowl, and it warms"),
+            SupplyKind::Stew => tr("The best meal there is: fills, warms, heals and calms"),
+            SupplyKind::Bandage => tr("Stops bleeding, restores 40 health"),
+            SupplyKind::Bolt => tr("For the crossbow"),
+            SupplyKind::Arrow => tr("For the bow"),
+            SupplyKind::Water => tr("Quenches thirst"),
+            SupplyKind::Antidote => tr("Cures poison"),
+            SupplyKind::Tonic => tr("Calms the mind and its visions"),
+            SupplyKind::Marker => {
+                tr("Plant it with M. It shows the way back from anywhere on the island")
+            }
+            SupplyKind::Flare => tr("Thrown for light, drives off what lives in the dark"),
+            SupplyKind::VenomBolt => tr("Poisons and slows whoever it hits"),
         },
         Recipe::Gear(gear) => match gear {
-            Gear::Crowbar => "Forces hatches, blocked mouths and cracked walls",
-            Gear::ClimbingRope => "The only way down into the temple",
-            Gear::Compass => "Tells which way you are facing",
-            Gear::Chart => "Forecasts storms",
-            Gear::WaterBag => "Stamina returns half again as fast",
-            Gear::WarmCoat => "Keeps out the cold of the night",
+            Gear::Crowbar => tr("Forces hatches, blocked mouths and cracked walls"),
+            Gear::ClimbingRope => tr("The only way down into the temple"),
+            Gear::Compass => tr("Tells which way you are facing"),
+            Gear::Chart => tr("Forecasts storms"),
+            Gear::WaterBag => tr("Stamina returns half again as fast"),
+            Gear::WarmCoat => tr("Keeps out the cold of the night"),
         },
         Recipe::Upgrade(upgrade) => match upgrade {
-            ShipUpgrade::Plating => "The hull takes 40% less damage",
-            ShipUpgrade::Windlass => "The ship is ready a minute sooner",
+            ShipUpgrade::Plating => tr("The hull takes 40% less damage"),
+            ShipUpgrade::Windlass => tr("The ship is ready a minute sooner"),
         },
     }
 }
 
 pub fn operation(kind: BuildingKind, operation: Operation) -> String {
     let what = match operation {
-        Operation::Arm => "Arm",
-        Operation::Ignite => "Ignite",
-        Operation::Fill => "Refuel",
-        Operation::Open => "Open",
-        Operation::Shut => "Shut",
+        Operation::Arm => tr("Arm"),
+        Operation::Ignite => tr("Ignite"),
+        Operation::Fill => tr("Refuel"),
+        Operation::Open => tr("Open"),
+        Operation::Shut => tr("Shut"),
     };
-    format!("{what} the {}", self::building(kind).to_lowercase())
+    say!("{} the {}", what, self::building(kind).to_lowercase())
 }
 
 pub fn ship_work(work: ShipWork) -> &'static str {
     match work {
-        ShipWork::InstallParts => "Install the ship part",
-        ShipWork::Repair => "Repair the hull",
-        ShipWork::BuildSlipway => "Build the slipway",
-        ShipWork::Depart => "Set off",
+        ShipWork::InstallParts => tr("Install the ship part"),
+        ShipWork::Repair => tr("Repair the hull"),
+        ShipWork::BuildSlipway => tr("Build the slipway"),
+        ShipWork::Depart => tr("Set off"),
     }
 }
 
 pub fn goal(goal: Goal) -> String {
-    let make = "Make: ";
+    let make = tr("Make: ");
     match goal {
         Goal::Build(kind) => {
-            format!("{}{}", "Build: ", self::building(kind))
+            format!("{}{}", tr("Build: "), self::building(kind))
         }
-        Goal::Rekindle => "Rekindle the campfire".into(),
+        Goal::Rekindle => tr("Rekindle the campfire").into(),
         Goal::Craft(recipe) => format!("{make}{}", self::recipe(recipe)),
-        Goal::RepairShip => "Repair the boat on the beach".into(),
+        Goal::RepairShip => tr("Repair the boat on the beach").into(),
         Goal::BuildSlipway => self::ship_work(ShipWork::BuildSlipway).into(),
         Goal::InstallParts => self::ship_work(ShipWork::InstallParts).into(),
-        Goal::Defeat(kind) => format!("Defeat the {} for its ship part", self::boss(kind)),
-        Goal::Read(_) => "Find the page of an earlier sailor".into(),
-        Goal::Enter(zone) => format!("Search the {}", self::zone(zone)),
+        Goal::Defeat(kind) => say!("Defeat the {} for its ship part", self::boss(kind)),
+        Goal::Read(_) => tr("Find the page of an earlier sailor").into(),
+        Goal::Enter(zone) => say!("Search the {}", self::zone(zone)),
         Goal::Solve(zone) => match zone {
-            Zone::Beach | Zone::Forest => "Open the hold and hoist the rudder",
-            Zone::TidalCave => "Turn the valves in order",
-            Zone::Caverns => "Mine the cave",
-            Zone::Ruins => "Throw the three levers",
+            Zone::Beach | Zone::Forest => tr("Open the hold and hoist the rudder"),
+            Zone::TidalCave => tr("Turn the valves in order"),
+            Zone::Caverns => tr("Mine the cave"),
+            Zone::Ruins => tr("Throw the three levers"),
         }
         .into(),
-        Goal::Take(part) => format!("Take the {}", self::part(part).to_lowercase()),
-        Goal::Leave(_) => "Get out alive".into(),
-        Goal::Depart => "Set sail".into(),
-        Goal::HoldOut => "Defend the ship until it is ready".into(),
+        Goal::Take(part) => say!("Take the {}", self::part(part).to_lowercase()),
+        Goal::Leave(_) => tr("Get out alive").into(),
+        Goal::Depart => tr("Set sail").into(),
+        Goal::HoldOut => tr("Defend the ship until it is ready").into(),
     }
 }
 
 pub fn node(kind: NodeKind) -> &'static str {
     match kind {
-        NodeKind::Palm => "Palm",
-        NodeKind::Tree => "Tree",
-        NodeKind::Rock => "Rock",
-        NodeKind::IronVein => "Iron vein",
-        NodeKind::CoalSeam => "Coal seam",
-        NodeKind::Wreck => "Wreck",
+        NodeKind::Palm => tr("Palm"),
+        NodeKind::Tree => tr("Tree"),
+        NodeKind::Rock => tr("Rock"),
+        NodeKind::IronVein => tr("Iron vein"),
+        NodeKind::CoalSeam => tr("Coal seam"),
+        NodeKind::Wreck => tr("Wreck"),
     }
 }
 
 pub fn herb(kind: HerbKind) -> &'static str {
     match kind {
-        HerbKind::Grass => "grass",
-        HerbKind::TallGrass => "tall grass",
-        HerbKind::Fern => "fern",
-        HerbKind::BroadLeaf => "leaves",
-        HerbKind::Creeper => "vines",
-        HerbKind::Bush => "bush",
-        HerbKind::Flowers => "flowers",
-        HerbKind::Hibiscus => "hibiscus",
+        HerbKind::Grass => tr("grass"),
+        HerbKind::TallGrass => tr("tall grass"),
+        HerbKind::Fern => tr("fern"),
+        HerbKind::BroadLeaf => tr("leaves"),
+        HerbKind::Creeper => tr("vines"),
+        HerbKind::Bush => tr("bush"),
+        HerbKind::Flowers => tr("flowers"),
+        HerbKind::Hibiscus => tr("hibiscus"),
     }
 }
 
 pub fn rejection(reason: Rejection) -> &'static str {
     match reason {
-        Rejection::NotEnoughResources => "Not enough resources",
-        Rejection::OutOfReach => "Too far away",
-        Rejection::Occupied => "Something is in the way",
-        Rejection::BadGround => "The ground is not level enough",
-        Rejection::NotAnUpgrade => "You already have one as good",
-        Rejection::NeedsHammer => "You need a hammer",
-        Rejection::NothingToRepair => "Nothing to repair",
+        Rejection::NotEnoughResources => tr("Not enough resources"),
+        Rejection::OutOfReach => tr("Too far away"),
+        Rejection::Occupied => tr("Something is in the way"),
+        Rejection::BadGround => tr("The ground is not level enough"),
+        Rejection::NotAnUpgrade => tr("You already have one as good"),
+        Rejection::NeedsHammer => tr("You need a hammer"),
+        Rejection::NothingToRepair => tr("Nothing to repair"),
         Rejection::NeedsStation(station) => match station {
-            Station::Campfire => "Needs a burning campfire close by",
-            Station::Bench => "Needs a shipwright bench close by",
-            Station::Forge => "Needs a scrap forge close by",
-            Station::Slipway => "Needs the slipway at the ship",
-            Station::CartographyTable => "Needs a cartography table close by",
+            Station::Campfire => tr("Needs a burning campfire close by"),
+            Station::Bench => tr("Needs a shipwright bench close by"),
+            Station::Forge => tr("Needs a scrap forge close by"),
+            Station::Slipway => tr("Needs the slipway at the ship"),
+            Station::CartographyTable => tr("Needs a cartography table close by"),
         },
         Rejection::NeedsPart(part) => match part {
-            ShipPart::Rudder => "Install the rudder first",
-            ShipPart::Sail => "Install the sail first",
-            ShipPart::Engine => "Install the engine first",
+            ShipPart::Rudder => tr("Install the rudder first"),
+            ShipPart::Sail => tr("Install the sail first"),
+            ShipPart::Engine => tr("Install the engine first"),
         },
-        Rejection::NeedsSlipway => "Build the slipway first",
-        Rejection::NoAmmunition => "No bolts left",
-        Rejection::NothingToDo => "Nothing to do",
-        Rejection::NeedsNote(_) => "You do not know how. Find the page first",
+        Rejection::NeedsSlipway => tr("Build the slipway first"),
+        Rejection::NoAmmunition => tr("No ammunition left"),
+        Rejection::NothingToDo => tr("Nothing to do"),
+        Rejection::NeedsNote(_) => tr("You do not know how. Find the page first"),
         Rejection::NeedsGear(gear) => match gear {
-            Gear::Crowbar => "Needs a crowbar",
-            Gear::ClimbingRope => "Needs a climbing rope",
-            Gear::Compass | Gear::Chart | Gear::WaterBag | Gear::WarmCoat => "Needs other gear",
+            Gear::Crowbar => tr("Needs a crowbar"),
+            Gear::ClimbingRope => tr("Needs a climbing rope"),
+            Gear::Compass | Gear::Chart | Gear::WaterBag | Gear::WarmCoat => tr("Needs other gear"),
         },
-        Rejection::TideTooHigh => "The mouth is flooded. Wait for low tide",
-        Rejection::NoMarkers => "No markers left. Make some at a campfire",
-        Rejection::TooManyMarkers => "Too many markers. Pull one out first",
-        Rejection::NeedsPickaxe => "Bare hands cannot break this. Use a pickaxe",
-        Rejection::NeedsSupport => "Needs something to rest on",
-        Rejection::TooManyBlueprints => "Too many plans. Finish or remove some first",
-        Rejection::NotUsable => "Cannot be used now",
+        Rejection::TideTooHigh => tr("The mouth is flooded. Wait for low tide"),
+        Rejection::NoMarkers => tr("No markers left. Make some at a campfire"),
+        Rejection::TooManyMarkers => tr("Too many markers. Pull one out first"),
+        Rejection::NeedsPickaxe => tr("Bare hands cannot break this. Use a pickaxe"),
+        Rejection::NeedsSupport => tr("Needs something to rest on"),
+        Rejection::TooManyBlueprints => tr("Too many plans. Finish or remove some first"),
+        Rejection::NotUsable => tr("Cannot be used now"),
     }
 }
 
@@ -503,69 +546,69 @@ pub fn event(event: &GameEvent) -> Option<String> {
             | GameEvent::EnemyEvaded { .. }
             | GameEvent::SpitBurst(_)
             | GameEvent::Harvested(_) => return None,
-            GameEvent::EnemyGuarded { .. } => "Its armor turns the blow. Strike from the side".into(),
-            GameEvent::Dismantled { kind, .. } => format!("{} taken down", self::building(kind)),
-            GameEvent::AnimalKilled { kind, .. } => format!("{} brought down", self::animal(kind)),
-            GameEvent::LandmarkSearched(kind) => format!("{} searched", self::landmark(kind)),
-            GameEvent::MarkerPlanted(number) => format!("Marker {number} planted"),
-            GameEvent::MarkerTaken(number) => format!("Marker {number} pulled out"),
-            GameEvent::Drank => "You drink from the river".into(),
+            GameEvent::EnemyGuarded { .. } => tr("Its armor turns the blow. Strike from the side").into(),
+            GameEvent::Dismantled { kind, .. } => say!("{} taken down", self::building(kind)),
+            GameEvent::AnimalKilled { kind, .. } => say!("{} brought down", self::animal(kind)),
+            GameEvent::LandmarkSearched(kind) => say!("{} searched", self::landmark(kind)),
+            GameEvent::MarkerPlanted(number) => say!("Marker {} planted", number),
+            GameEvent::MarkerTaken(number) => say!("Marker {} pulled out", number),
+            GameEvent::Drank => tr("You drink from the river").into(),
             GameEvent::Ailing(ailment) => match ailment {
                 Ailment::Bleeding => {
-                    "A deep wound. You are bleeding"
+                    tr("A deep wound. You are bleeding")
                 }
-                Ailment::Poisoned => "Poison is in the wound",
+                Ailment::Poisoned => tr("Poison is in the wound"),
             }
             .into(),
             GameEvent::Cured(ailment) => match ailment {
-                Ailment::Bleeding => "The bleeding has stopped",
-                Ailment::Poisoned => "The poison is gone",
+                Ailment::Bleeding => tr("The bleeding has stopped"),
+                Ailment::Poisoned => tr("The poison is gone"),
             }
             .into(),
-            GameEvent::NoteFound(note) => format!("Page found: {}", story::note_title(note)),
-            GameEvent::LairOpened(_) => "The way in is clear".into(),
-            GameEvent::WallBroken(_) => "The wall gives way".into(),
-            GameEvent::PuzzleFailed(_) => "Wrong order! The valves spring back"
+            GameEvent::NoteFound(note) => say!("Page found: {}", story::note_title(note)),
+            GameEvent::LairOpened(_) => tr("The way in is clear").into(),
+            GameEvent::WallBroken(_) => tr("The wall gives way").into(),
+            GameEvent::PuzzleFailed(_) => tr("Wrong order! The valves spring back")
                 .into(),
-            GameEvent::BossFlees(kind) => format!("The {} flees from the light", self::boss(kind)),
-            GameEvent::Whisper => "Somebody whispers your name…"
+            GameEvent::BossFlees(kind) => say!("The {} flees from the light", self::boss(kind)),
+            GameEvent::Whisper => tr("Somebody whispers your name…")
                 .into(),
-            GameEvent::Crafted(recipe) => format!("Made: {}", self::recipe(recipe)),
-            GameEvent::ToolMended(tool) => format!("{} is as good as new", self::tool(tool)),
-            GameEvent::ToolBroke(tool) if tool.is_light() => format!("The {} burnt out", self::tool(tool).to_lowercase()),
-            GameEvent::ToolBroke(tool) => format!("{} is worn out. Mend it at a station", self::tool(tool)),
-            GameEvent::SupplyUsed(kind) => format!("Used: {}", self::supply(kind)),
-            GameEvent::BuildingTended { kind, .. } => format!("{} is ready", self::building(kind)),
-            GameEvent::TrapSprung { kind, .. } => format!("{} went off!", self::building(kind)),
-            GameEvent::AlarmRaised { .. } => "The cans rattle! Something is coming"
+            GameEvent::Crafted(recipe) => say!("Made: {}", self::recipe(recipe)),
+            GameEvent::ToolMended(tool) => say!("{} is as good as new", self::tool(tool)),
+            GameEvent::ToolBroke(tool) if tool.is_light() => say!("The {} burnt out", self::tool(tool).to_lowercase()),
+            GameEvent::ToolBroke(tool) => say!("{} is worn out. Mend it at a station", self::tool(tool)),
+            GameEvent::SupplyUsed(kind) => say!("Used: {}", self::supply(kind)),
+            GameEvent::BuildingTended { kind, .. } => say!("{} is ready", self::building(kind)),
+            GameEvent::TrapSprung { kind, .. } => say!("{} went off!", self::building(kind)),
+            GameEvent::AlarmRaised { .. } => tr("The cans rattle! Something is coming")
                 .into(),
-            GameEvent::BuildingPlaced { kind, .. } => format!("{} finished", self::building(kind)),
-            GameEvent::StormStarted => "Acid rain! Find shelter"
+            GameEvent::BuildingPlaced { kind, .. } => say!("{} finished", self::building(kind)),
+            GameEvent::StormStarted => tr("Acid rain! Find shelter")
                 .into(),
-            GameEvent::StormEnded => "The acid rain has passed".into(),
-            GameEvent::SlipwayBuilt => "The slipway stands".into(),
+            GameEvent::StormEnded => tr("The acid rain has passed").into(),
+            GameEvent::SlipwayBuilt => tr("The slipway stands").into(),
             // The death and escape screens tell these.
             GameEvent::PlayerDied | GameEvent::Escaped => return None,
             // The loot tells it.
             GameEvent::Gathered(_) => return None,
             GameEvent::LootPickedUp(loot) => format!("+ {}", self::loot(loot)),
             GameEvent::PhaseChanged { day, phase } => match phase {
-                DayPhase::Day => format!("Morning of day {day}"),
-                DayPhase::Night => "Night falls".into(),
+                DayPhase::Day => say!("Morning of day {}", day),
+                DayPhase::Night => tr("Night falls").into(),
             },
-            GameEvent::WaveStarted { .. } => "Enemies are coming! Hold out until morning"
+            GameEvent::WaveStarted { .. } => tr("Enemies are coming! Hold out until morning")
                 .into(),
-            GameEvent::ToolCrafted { tool, tier } => format!("Crafted: {}", self::tiered(tool, tier)),
-            GameEvent::BuildingRepaired { .. } => "Repaired".into(),
+            GameEvent::ToolCrafted { tool, tier } => say!("Crafted: {}", self::tiered(tool, tier)),
+            GameEvent::BuildingRepaired { .. } => tr("Repaired").into(),
             GameEvent::CommandRejected(reason) => self::rejection(reason).into(),
-            GameEvent::EnemyDefeated { .. } => "Enemy defeated".into(),
-            GameEvent::BuildingDestroyed { kind, .. } => format!("{} destroyed", self::building(kind)),
-            GameEvent::BossDefeated(kind) => format!("{} defeated!", self::boss(kind)),
-            GameEvent::ShipPartInstalled(part) => format!("{} installed", self::part(part)),
-            GameEvent::ShipRepaired => "Ship repaired".into(),
-            GameEvent::DepartureStarted => "Preparing to leave! Defend the ship"
+            GameEvent::EnemyDefeated { .. } => tr("Enemy defeated").into(),
+            GameEvent::BuildingDestroyed { kind, .. } => say!("{} destroyed", self::building(kind)),
+            GameEvent::BossDefeated(kind) => say!("{} defeated!", self::boss(kind)),
+            GameEvent::ShipPartInstalled(part) => say!("{} installed", self::part(part)),
+            GameEvent::ShipRepaired => tr("Ship repaired").into(),
+            GameEvent::DepartureStarted => tr("Preparing to leave! Defend the ship")
                 .into(),
-            GameEvent::DepartureFailed => "The ship broke down. Repair it and try again"
+            GameEvent::DepartureFailed => tr("The ship broke down. Repair it and try again")
                 .into(),
         })
 }
@@ -573,60 +616,60 @@ pub fn event(event: &GameEvent) -> Option<String> {
 /// What the use key does with something in the lairs or at their doors.
 pub fn handle(handle: Handle, state: &sim::GameState) -> String {
     match handle {
-        Handle::Note(_) => "READ THE PAGE".into(),
+        Handle::Note(_) => tr("READ THE PAGE").into(),
         Handle::Entrance(zone) => {
             let open = state.lair(zone).is_some_and(|lair| lair.open);
             match zone {
-                Zone::Beach | Zone::Forest if open => "CLIMB INTO THE WRECK",
-                Zone::TidalCave if open => "CRAWL INTO THE CAVE",
-                Zone::Ruins if open => "CLIMB DOWN INTO THE TEMPLE",
-                Zone::Beach | Zone::Forest => "FORCE THE HATCH OF THE WRECK",
-                Zone::TidalCave => "CLEAR THE MOUTH OF THE CAVE",
-                Zone::Ruins => "FIX THE ROPE TO THE SHAFT",
-                Zone::Caverns => "ENTER THE ORE CAVE",
+                Zone::Beach | Zone::Forest if open => tr("CLIMB INTO THE WRECK"),
+                Zone::TidalCave if open => tr("CRAWL INTO THE CAVE"),
+                Zone::Ruins if open => tr("CLIMB DOWN INTO THE TEMPLE"),
+                Zone::Beach | Zone::Forest => tr("FORCE THE HATCH OF THE WRECK"),
+                Zone::TidalCave => tr("CLEAR THE MOUTH OF THE CAVE"),
+                Zone::Ruins => tr("FIX THE ROPE TO THE SHAFT"),
+                Zone::Caverns => tr("ENTER THE ORE CAVE"),
             }
             .into()
         }
-        Handle::Cavern(_) => "ENTER THE ORE CAVE".into(),
-        Handle::WayOut(_) => "GO BACK OUTSIDE".into(),
-        Handle::Chest(_) => "OPEN THE CHEST".into(),
-        Handle::Drink => "DRINK".into(),
-        Handle::Exit(_) => "GO BACK OUTSIDE".into(),
-        Handle::Crack(_) => "BREAK THE CRACKED WALL".into(),
+        Handle::Cavern(_) => tr("ENTER THE ORE CAVE").into(),
+        Handle::WayOut(_) => tr("GO BACK OUTSIDE").into(),
+        Handle::Chest(_) => tr("OPEN THE CHEST").into(),
+        Handle::Drink => tr("DRINK").into(),
+        Handle::Exit(_) => tr("GO BACK OUTSIDE").into(),
+        Handle::Crack(_) => tr("BREAK THE CRACKED WALL").into(),
         Handle::Device(zone, index) => match state.lair(zone).map(|lair| lair.puzzle) {
             Some(Puzzle::Dials { set }) => {
-                let what = "TURN THE DIAL";
+                let what = tr("TURN THE DIAL");
                 format!("{what}: {}", set[index])
             }
-            Some(Puzzle::Switches { .. }) => "THROW THE LEVER".into(),
-            Some(_) | None => "TURN THE VALVE".into(),
+            Some(Puzzle::Switches { .. }) => tr("THROW THE LEVER").into(),
+            Some(_) | None => tr("TURN THE VALVE").into(),
         },
-        Handle::Hoist => "RIG THE HOIST (LOUD)".into(),
+        Handle::Hoist => tr("RIG THE HOIST (LOUD)").into(),
     }
 }
 
 pub fn problem(problem: &Problem) -> String {
     let fate = |broken: &Broken| match &broken.moved_to {
-        Some(name) => format!("The old file was kept as {name}"),
-        None => "The file is still in place and will not be overwritten".to_string(),
+        Some(name) => say!("The old file was kept as {}", name),
+        None => tr("The file is still in place and will not be overwritten").to_string(),
     };
     match problem {
         Problem::SaveUnreadable(broken) => {
-            format!("{} {}", "The saved game cannot be read.", fate(broken))
+            format!("{} {}", tr("The saved game cannot be read."), fate(broken))
         }
         Problem::SettingsUnreadable(broken) => format!(
             "{} {}",
-            "The settings cannot be read, so the defaults are used.",
+            tr("The settings cannot be read, so the defaults are used."),
             fate(broken)
         ),
         Problem::SaveFailed(reason) => {
-            format!("{}: {reason}", "Saving failed")
+            format!("{}: {reason}", tr("Saving failed"))
         }
         Problem::IslandFailed(reason) => {
-            let what = "The island could not be made";
+            let what = tr("The island could not be made");
             format!("{what}: {reason}")
         }
-        Problem::NoFolder => "There is no user folder, so nothing will be saved".into(),
+        Problem::NoFolder => tr("There is no user folder, so nothing will be saved").into(),
     }
 }
 

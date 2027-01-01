@@ -133,6 +133,7 @@ impl Pilot {
         let pickup = (state.pickups.iter())
             .filter(|pickup| match pickup.loot {
                 Loot::ShipPart(_) => true,
+                Loot::Supply { .. } | Loot::Tool(..) => distance(pickup.position) < 12.0,
                 Loot::Resource { kind, .. } => {
                     shortage.contains_key(&kind) || distance(pickup.position) < PICKUP_RANGE
                 }

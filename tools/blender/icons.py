@@ -1044,6 +1044,18 @@ ALL["meal"], ALL["water"] = (s_meal, (10, 36)), (s_water, (20, 26))
 ALL["ship"], ALL["note"] = (i_ship, (16, 14)), (i_note, (14, 6))
 for name in art.TOOLS:
     ALL[name] = (held(name, (0, 45, 0) if "spear" in name else (0, 32, 0)), (180, 6))
+for name in ("knife", "club", "machete", "cutlass"):
+    ALL[name] = (held(name, (0, 32, 0)), (180, 6))
+# These lie in the plane that the others are thin in.
+def bow():
+    import_tool("bow", (32, 0, 0))
+    m = mat((0.62, 0.58, 0.50), 0.8)
+    a = math.radians(32)
+    ends = [(0, math.cos(a) * -0.155 - math.sin(a) * z, math.sin(a) * -0.155 + math.cos(a) * z) for z in (-0.655, 0.655)]
+    rod(ends[0], ends[1], 0.0045, m)
+
+
+ALL["bow"], ALL["arrow"] = (bow, (90, 6)), (held("arrow", (50, 0, 0)), (90, 6))
 ALL["crossbow"] = (crossbow, (0, 10))
 ALL["torch"] = (torch((1.0, 0.20, 0.02), (1.0, 0.50, 0.04)), (0, 6))
 ALL["phosphor_torch"] = (torch((0.02, 0.75, 0.50), (0.25, 1.0, 0.75)), (0, 6))

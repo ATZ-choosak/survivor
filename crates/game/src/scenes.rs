@@ -106,6 +106,12 @@ pub enum Scene {
     Shoot,
     Punch,
     EmptyHands,
+    Knife,
+    Club,
+    Machete,
+    Slash,
+    Bow,
+    BowDrawn,
     /// A house of four rooms, with one wall of it still missing.
     House,
     /// Pieces of a house at different stages.
@@ -127,7 +133,7 @@ pub enum Scene {
 }
 
 impl Scene {
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 73] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -185,6 +191,12 @@ impl Scene {
         Self::Shoot,
         Self::Punch,
         Self::EmptyHands,
+        Self::Knife,
+        Self::Club,
+        Self::Machete,
+        Self::Slash,
+        Self::Bow,
+        Self::BowDrawn,
         Self::House,
         Self::Blueprints,
         Self::Swim,
@@ -256,6 +268,12 @@ impl Scene {
             Self::Shoot => "shoot",
             Self::Punch => "punch",
             Self::EmptyHands => "empty-hands",
+            Self::Knife => "knife",
+            Self::Club => "club",
+            Self::Machete => "machete",
+            Self::Slash => "slash",
+            Self::Bow => "bow",
+            Self::BowDrawn => "bow-drawn",
             Self::House => "house",
             Self::Blueprints => "blueprints",
             Self::Swim => "swim",
@@ -321,12 +339,22 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             | Scene::Thrust
             | Scene::Shoot
             | Scene::Punch
-            | Scene::EmptyHands => {
+            | Scene::EmptyHands
+            | Scene::Knife
+            | Scene::Club
+            | Scene::Machete
+            | Scene::Slash
+            | Scene::Bow
+            | Scene::BowDrawn => {
                 near_ship(state, look, map);
                 look.pitch = -0.1;
                 state.player.light = None;
                 let tools = &mut state.player.inventory.tools;
-                tools.insert(ToolKind::Crossbow, ToolTier::Metal);
+                for tool in ToolKind::ALL {
+                    if let Some(tier) = tool.only_tier() {
+                        tools.insert(tool, tier);
+                    }
+                }
                 state.player.held = match scene {
                     Scene::Punch | Scene::EmptyHands => {
                         tools.clear();
@@ -338,6 +366,17 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                         Some(ToolKind::Crossbow)
                     }
                     Scene::Thrust => Some(ToolKind::Spear),
+                    Scene::Knife => Some(ToolKind::Knife),
+                    Scene::Club => Some(ToolKind::Club),
+                    Scene::Machete => Some(ToolKind::Machete),
+                    Scene::Slash => Some(ToolKind::Cutlass),
+                    Scene::Bow | Scene::BowDrawn => {
+                        // Lit, but out of the way of both hands.
+                        state.player.light = Some(ToolKind::Torch);
+                        let supplies = &mut state.player.inventory.supplies;
+                        supplies.insert(SupplyKind::Arrow, 9);
+                        Some(ToolKind::Bow)
+                    }
                     _ => Some(ToolKind::Axe),
                 };
             }
@@ -729,6 +768,15 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
         Scene::Felled => config::ATTACK_TICKS + 200,
         Scene::Thrust | Scene::Punch => config::ATTACK_TICKS - config::ATTACK_HIT_TICKS_LEFT + 1,
         Scene::Shoot => 14,
+        Scene::Club | Scene::Machete | Scene::Slash => {
+            let attack =
+                (session.state().player.held).map_or(ToolKind::Axe.attack(), ToolKind::attack);
+            attack.ticks - attack.hits_at + 1
+        }
+        Scene::BowDrawn => {
+            let attack = ToolKind::Bow.attack();
+            attack.ticks - attack.hits_at - 3
+        }
         _ => 0,
     };
     if ticks > 0 {

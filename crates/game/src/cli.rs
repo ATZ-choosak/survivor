@@ -6,6 +6,7 @@ use glam::Vec3;
 
 use crate::{
     camera::Camera,
+    language::Language,
     scenes::Scene,
     settings::{Level, Preset},
 };
@@ -33,7 +34,9 @@ files:
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, settings, hud,
-                          craft, pause, dead, escaped, intro or note";
+                          craft, pause, dead, escaped, intro or note
+  --moment SECONDS      how far the intro is in the capture, from 0 to 60
+  --thai                in Thai";
 
 /// The UI to draw over a capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +88,9 @@ pub struct Options {
     pub fullscreen: bool,
     pub capture: Option<PathBuf>,
     pub screen: Option<StillScreen>,
+    /// Seconds into the cutscene for a picture of it.
+    pub moment: f32,
+    pub language: Language,
 }
 
 impl Options {
@@ -100,6 +106,8 @@ impl Options {
             fullscreen: false,
             capture: None,
             screen: None,
+            moment: 12.0,
+            language: Language::default(),
         };
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value\n{USAGE}"));
@@ -141,6 +149,12 @@ impl Options {
                     options.screen =
                         Some(screen.ok_or(format!("unknown screen '{text}'\n{USAGE}"))?);
                 }
+                "--moment" => {
+                    let text = value()?;
+                    let moment = text.parse().ok().filter(|s| (0.0..=60.0).contains(s));
+                    options.moment = moment.ok_or(format!("bad moment '{text}'\n{USAGE}"))?;
+                }
+                "--thai" => options.language = Language::Thai,
                 "--no-vsync" => options.vsync = false,
                 "--fullscreen" => options.fullscreen = true,
                 "--capture" => options.capture = Some(value()?.into()),

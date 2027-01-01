@@ -18,6 +18,8 @@ pub struct Camera {
     pub yaw: f32,
     /// Radians above the horizon.
     pub pitch: f32,
+    /// How far the head leans to the right, in radians.
+    pub roll: f32,
     /// Vertical field of view in radians.
     pub fov: f32,
 }
@@ -28,6 +30,7 @@ impl Camera {
             position,
             yaw,
             pitch: pitch.clamp(-MAX_PITCH, MAX_PITCH),
+            roll: 0.0,
             fov: DEFAULT_FOV,
         }
     }
@@ -42,6 +45,14 @@ impl Camera {
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         Vec3::new(sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
+    }
+
+    /// Unit vectors to the right and up, as they are on the screen.
+    fn sides(&self) -> [Vec3; 2] {
+        let level = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let up = level.cross(self.forward());
+        let (sin, cos) = self.roll.sin_cos();
+        [level * cos - up * sin, up * cos + level * sin]
     }
 
     /// Turns by a raw mouse delta. The delta already covers the time since the last event, so
@@ -64,32 +75,28 @@ impl Camera {
     /// World to clip space with reverse-Z: depth 1 at the near plane, 0 at infinity.
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         rh::proj::directx::perspective_infinite_reverse(self.fov, aspect, NEAR)
-            * rh::view::look_to_mat4(self.position, self.forward(), Vec3::Y)
+            * rh::view::look_to_mat4(self.position, self.forward(), self.sides()[1])
     }
 
     /// Vectors `[right, up, forward]` such that `forward + right * x + up * y` points along the
     /// pixel at clip position `(x, y)`.
     pub fn rays(&self, aspect: f32) -> [Vec3; 3] {
         let forward = self.forward();
-        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let [right, up] = self.sides();
         let half_height = (self.fov / 2.0).tan();
-        [
-            right * half_height * aspect,
-            right.cross(forward) * half_height,
-            forward,
-        ]
+        [right * half_height * aspect, up * half_height, forward]
     }
 
     /// Where a point is as seen from here: right and up in half screens per metre of depth, and
     /// the depth. Divide the first two by it for clip coordinates.
     pub fn see(&self, aspect: f32, at: Vec3) -> Vec3 {
         let forward = self.forward();
-        let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        let [right, up] = self.sides();
         let half_height = (self.fov / 2.0).tan();
         let to = at - self.position;
         Vec3::new(
             to.dot(right) / (half_height * aspect),
-            to.dot(right.cross(forward)) / half_height,
+            to.dot(up) / half_height,
             to.dot(forward),
         )
     }
@@ -160,7 +167,8 @@ mod tests {
 
     #[test]
     fn rays_point_along_their_pixels() {
-        let camera = Camera::new(Vec3::new(3.0, 40.0, 5.0), 2.2, -0.6);
+        let mut camera = Camera::new(Vec3::new(3.0, 40.0, 5.0), 2.2, -0.6);
+        camera.roll = 0.7;
         let [right, up, forward] = camera.rays(ASPECT);
         for (x, y) in [(0.0, 0.0), (1.0, 1.0), (-1.0, 0.3), (0.2, -1.0)] {
             let at = project(

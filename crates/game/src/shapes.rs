@@ -11,14 +11,15 @@ mod ship;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec2, Vec3, Vec4};
-use sim::{Loot, Marker, NodeKind, Pickup};
+use sim::{Loot, Marker, NodeKind, Pickup, SupplyKind};
 use worldgen::Heightmap;
 
 use crate::{
     camera::Camera,
     collision,
+    cutscene::Staging,
     felling::{Chip, Flying},
-    figures::Figures,
+    figures::{Act, Figures, Look, Model, Who},
     models::Shape,
     props::{self, Placed, Prop},
     session::{Ghost, Session},
@@ -26,6 +27,8 @@ use crate::{
 
 /// Most blocks in one frame. The buffer on the GPU has room for exactly this many.
 pub const CAPACITY: usize = 16384;
+/// How much larger what stands in the storm is than the lord of the ruins.
+const GIANT: f32 = 10.0;
 /// Nothing smaller than a boss is drawn beyond this distance from the camera.
 const SIGHT: f32 = 160.0;
 /// Most lamps that light their surroundings at the same time. Must match the arrays in
@@ -102,6 +105,24 @@ pub struct Lamp {
     pub reach: f32,
 }
 
+/// Whose arms are seen, and who else is there.
+#[derive(Clone, Copy)]
+pub enum Actors<'a> {
+    Nobody,
+    Player,
+    Cutscene(&'a Staging),
+}
+
+impl<'a> Actors<'a> {
+    pub fn new(staging: Option<&'a Staging>, plays: bool) -> Self {
+        match staging {
+            Some(staging) => Self::Cutscene(staging),
+            None if plays => Self::Player,
+            None => Self::Nobody,
+        }
+    }
+}
+
 /// The blocks of one frame. Reuses its memory.
 #[derive(Default)]
 pub struct Shapes {
@@ -117,6 +138,8 @@ pub struct Shapes {
     pub prop_marks: Vec<Placed>,
     /// Buildings that are not there yet.
     pub clear_props: Vec<Placed>,
+    /// Whether a cutscene needs the worst weather there is.
+    pub storm: bool,
     /// The nearest ones.
     pub lamps: Vec<Lamp>,
     /// Creatures near the camera as balls, for shadows in lamp light: middle and radius.
@@ -346,6 +369,7 @@ impl Shapes {
         self.clear_props.clear();
         self.lamps.clear();
         self.shades.clear();
+        self.storm = false;
     }
 
     pub fn len(&self) -> usize {
@@ -360,7 +384,7 @@ impl Shapes {
         ghost: Option<&Ghost>,
         map: &Heightmap,
         seconds: f64,
-        show_hands: bool,
+        actors: Actors,
     ) {
         self.clear();
         self.figures.begin(seconds);
@@ -373,13 +397,20 @@ impl Shapes {
         let sea = state.sea_at(camera.position);
         let surface = |x: f32, z: f32| collision::height(map, state, x, z).max(sea);
 
-        if show_hands && !session.is_flying() {
+        let staging = match actors {
+            Actors::Cutscene(staging) => Some(staging),
+            Actors::Player | Actors::Nobody => None,
+        };
+        if let Some(staging) = staging {
+            self.staging(staging, camera, time);
+        } else if matches!(actors, Actors::Player) && !session.is_flying() {
             self.hands(camera, session, time);
         }
         match sim::plan_at(camera.position) {
             Some(plan) => self.lair(plan, state, time),
             None => {
-                self.ship(state, map, time);
+                let afloat = staging.and_then(|staging| staging.afloat);
+                self.ship(state, map, time, afloat);
                 self.entrances(state, map, time);
                 self.places(state, map, camera.position, time);
                 if camera.position.y > sea {
@@ -460,6 +491,62 @@ impl Shapes {
             .sort_unstable_by(|a, b| distance(a).total_cmp(&distance(b)));
         self.shades.truncate(SHADES);
         self.fit();
+    }
+
+    /// What only a cutscene shows.
+    fn staging(&mut self, staging: &Staging, camera: &Camera, time: f32) {
+        for (index, thief) in staging.thieves.iter().enumerate() {
+            let Some(thief) = thief else {
+                continue;
+            };
+            let act = Act::Go { speed: thief.speed };
+            let who = Who::Actor(index);
+            let look = Look::default();
+            (self.figures).show(who, thief.model, thief.at, thief.facing, act, look);
+            // Across the back.
+            let back = Pose::new(thief.at, thief.facing).joint(
+                v(0.0, thief.height + 0.04 * (time * 7.0).sin(), 0.15),
+                Quat::from_euler(glam::EulerRot::YXZ, 1.2, 0.25, 0.1),
+            );
+            self.props.push(back.prop(Prop::of_part(thief.loot)));
+        }
+        self.storm = staging.afloat.is_some();
+        if let Some((at, facing, out)) = staging.giant {
+            let look = Look {
+                scale: GIANT,
+                ..Look::default()
+            };
+            let (who, act) = (Who::Actor(staging.thieves.len()), Act::Go { speed: 0.0 });
+            (self.figures).show(who, Model::Lord, at, facing, act, look);
+            let pose = Pose::new(at, facing);
+            for side in [-0.11, 0.11] {
+                let eye = (Model::Lord.eyes() + v(side, 0.0, -0.05)) * GIANT;
+                let eye = pose.block(eye, Vec3::splat(0.07 * GIANT), v(1.0, 0.62, 0.25));
+                self.marks.push(eye.shaped(Shape::Ball).glowing(9.0 * out));
+            }
+        }
+        if let Some((strength, foot)) = staging.lightning {
+            let jag = |i: u32| {
+                let off = |k| crate::models::chance(foot.x as i32 as u32 ^ k, i) - 0.5;
+                foot + v(off(1) * 9.0, i as f32 * 8.0, off(2) * 9.0)
+            };
+            for i in 0..9 {
+                let pose = Pose::new(Vec3::ZERO, Vec2::NEG_Y);
+                let bolt = pose.bar(jag(i), jag(i + 1), 0.35, v(0.75, 0.85, 1.0));
+                self.marks.push(bolt.glowing(14.0 * strength));
+            }
+            // Its light comes from above the ship, where a lamp can do something.
+            let at = camera.position + (foot - camera.position) * 0.12 + Vec3::Y * 16.0;
+            self.lamps.push(Lamp {
+                at,
+                brightness: 26.0 * strength,
+                color: v(0.72, 0.82, 1.0),
+                reach: 90.0,
+            });
+        }
+        if let Some(hands) = staging.hands {
+            self.perform(camera, hands, time);
+        }
     }
 
     /// Drops what does not fit into the buffers. Pickups come last, so they go first.
@@ -544,6 +631,32 @@ impl Shapes {
                 seed: (pickup.id.0 as f32 * 0.37).fract(),
                 ..pose.prop(Prop::of_resource(kind))
             }),
+            Loot::Supply { kind, .. } => match Prop::of_supply(kind) {
+                Some(prop) => self.props.push(pose.prop(prop)),
+                None => {
+                    let pack = if kind == SupplyKind::Water {
+                        Model::Barrel
+                    } else {
+                        Model::Chest
+                    };
+                    self.figures.rigid(pack, pose.origin, pose.turn, 0.0);
+                }
+            },
+            Loot::Tool(tool, tier) => {
+                // Flat on the ground.
+                let lying = pose.joint(Vec3::Y * 0.05, Quat::from_rotation_x(-1.5));
+                match Model::of_tool(tool, tier) {
+                    Some(model) => {
+                        self.figures.rigid(model, lying.origin, lying.turn, 0.0);
+                        if model == Model::Bow {
+                            self.string(&lying, None);
+                        }
+                    }
+                    None => {
+                        (self.props).extend(hands::tool_prop(tool).map(|prop| lying.prop(prop)));
+                    }
+                }
+            }
             Loot::ShipPart(part) => {
                 // Floats and shines, so that nobody walks past it.
                 let turning = pose.joint(
@@ -580,7 +693,14 @@ mod tests {
         let map = &WORLD.map;
         let mut shapes = Shapes::default();
         let ghost = session.ghost(map);
-        shapes.collect(session, &session.view(map), ghost.as_ref(), map, 1.0, true);
+        shapes.collect(
+            session,
+            &session.view(map),
+            ghost.as_ref(),
+            map,
+            1.0,
+            Actors::Player,
+        );
         shapes
     }
 

@@ -485,6 +485,7 @@ fn survivor(state: &GameState) -> PlayerInput {
     let shortage = state.shortage(goal);
     let wanted = |pickup: &&Pickup| match pickup.loot {
         Loot::ShipPart(_) => true,
+        Loot::Supply { .. } | Loot::Tool(..) => pickup.position.distance(at) < PICKUP_RANGE,
         Loot::Resource { kind, .. } => {
             shortage.contains_key(&kind) || pickup.position.distance(at) < PICKUP_RANGE
         }

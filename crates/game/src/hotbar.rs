@@ -38,7 +38,15 @@ impl Slot {
     fn tools(self) -> &'static [ToolKind] {
         match self {
             Self::Axe => &[ToolKind::Axe, ToolKind::Pickaxe],
-            Self::Weapon => &[ToolKind::Spear, ToolKind::Crossbow],
+            Self::Weapon => &[
+                ToolKind::Spear,
+                ToolKind::Cutlass,
+                ToolKind::Machete,
+                ToolKind::Club,
+                ToolKind::Knife,
+                ToolKind::Bow,
+                ToolKind::Crossbow,
+            ],
             Self::Light => &[ToolKind::Torch, ToolKind::PhosphorTorch],
             Self::Hammer => &[ToolKind::Hammer],
             Self::Food | Self::Water | Self::Medicine | Self::Flare => &[],

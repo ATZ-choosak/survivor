@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
-use sim::{BuildingKind, Condition, ResourceKind, ShipPart};
+use sim::{BuildingKind, Condition, ResourceKind, ShipPart, SupplyKind};
 
 /// Most props in one frame. The buffer on the GPU has room for exactly this many.
 pub const CAPACITY: usize = 4096;
@@ -168,6 +168,27 @@ impl Prop {
             ResourceKind::Coal => Self::Coal,
             ResourceKind::Meat => Self::Meat,
             ResourceKind::Fish => Self::Fish,
+        }
+    }
+
+    /// What lies on the ground for a supply, unless it is packed in something.
+    pub fn of_supply(kind: SupplyKind) -> Option<Self> {
+        match kind {
+            SupplyKind::Meal => Some(Self::Coconut),
+            SupplyKind::Bandage => Some(Self::Bandage),
+            SupplyKind::Antidote => Some(Self::Antidote),
+            SupplyKind::Tonic => Some(Self::Tonic),
+            SupplyKind::Roast => Some(Self::Roast),
+            SupplyKind::GrilledFish => Some(Self::GrilledFish),
+            SupplyKind::SmokedMeat => Some(Self::SmokedMeat),
+            SupplyKind::FishSoup => Some(Self::Soup),
+            SupplyKind::Stew => Some(Self::Stew),
+            SupplyKind::Marker => Some(Self::Marker),
+            SupplyKind::Water
+            | SupplyKind::Bolt
+            | SupplyKind::VenomBolt
+            | SupplyKind::Arrow
+            | SupplyKind::Flare => None,
         }
     }
 

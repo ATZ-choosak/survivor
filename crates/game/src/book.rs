@@ -76,6 +76,7 @@ impl Entry {
                     | SupplyKind::Tonic => Chapter::Food,
                     SupplyKind::Bolt
                     | SupplyKind::VenomBolt
+                    | SupplyKind::Arrow
                     | SupplyKind::Flare
                     | SupplyKind::Marker => Chapter::Tools,
                 },

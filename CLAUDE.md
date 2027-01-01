@@ -4,7 +4,7 @@
 
 The game was called Survivor until December 2026; the repository folder still is.
 
-First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code, comments and every text of the game in English. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
+First-person 3D survival / base defense / boss raid in Rust, on wgpu 30 and winit 0.30 without a game engine. World, rendering, budgets and M milestones are in `docs/PLAN.md`; game rules and S milestones are in `docs/DESIGN.md`. Read the relevant section before starting work. Reply to the user in Thai; write code, comments and every text of the game in English, and add the Thai for each text to `crates/game/src/language/thai.rs`. The user manages the git repository: do not commit, push or re-initialise it unless they ask.
 
 ## Architecture
 

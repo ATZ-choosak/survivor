@@ -7,6 +7,7 @@ use sim::{PlayerAction, SupplyKind, ToolKind, ToolTier, config};
 
 use super::*;
 use crate::{
+    cutscene::Hands,
     figures::{HandClip, Model},
     gestures::Gesture,
 };
@@ -107,7 +108,11 @@ struct Held {
     turn: Quat,
 }
 
+/// How far a handle turns in the palm, in radians.
+const SLANT: f32 = 0.60;
 const RIGHT_ELBOW: Vec3 = Vec3::new(0.40, -0.60, -0.16);
+/// Of an arm with nothing in the hand.
+const BARE_ELBOW: Vec3 = Vec3::new(0.36, -0.50, -0.10);
 const LEFT_ELBOW: Vec3 = Vec3::new(-0.40, -0.60, -0.16);
 
 impl Shapes {
@@ -120,7 +125,9 @@ impl Shapes {
         let strokes = player.swimming && free && session.gestures().current().is_none();
         let kept = player
             .weapon()
-            .filter(|tool| !strokes || matches!(tool, ToolKind::Spear | ToolKind::Crossbow));
+            .filter(|tool| !strokes || *tool == ToolKind::Spear || tool.shoots());
+        // A bow takes both hands. Its light goes to the belt, and still shines.
+        let shown_light = (player.light).filter(|_| kept != Some(ToolKind::Bow));
         let (held, right_down, light, left_down, stroke, swims) = {
             let Holding {
                 right,
@@ -141,12 +148,12 @@ impl Shapes {
                     new: tool,
                     begin: f64::NEG_INFINITY,
                 };
-                (*right, *left) = (still(kept), still(player.light));
+                (*right, *left) = (still(kept), still(shown_light));
                 *swims = wanted;
             }
             *last = seconds;
             let (held, right) = right.follow(kept, seconds);
-            let (light, left) = left.follow(player.light, seconds);
+            let (light, left) = left.follow(shown_light, seconds);
             (held, right, light, left, *done, *swims)
         };
 
@@ -156,9 +163,18 @@ impl Shapes {
             PlayerAction::Free => 0.0,
             PlayerAction::Dodge { .. } => -0.25,
             PlayerAction::Attack { ticks_left } => {
-                let left = ticks_left as f32 / config::ATTACK_TICKS as f32;
-                let hit = config::ATTACK_HIT_TICKS_LEFT as f32 / config::ATTACK_TICKS as f32;
-                if left > hit {
+                let attack = player.attack();
+                let left = (ticks_left as f32 / attack.ticks as f32).min(1.0);
+                let hit = attack.hits_at as f32 / attack.ticks as f32;
+                if held == Some(ToolKind::Bow) {
+                    // Drawn until the arrow flies, and then calmly back to the next one.
+                    if left > hit {
+                        let t = (1.0 - left) / (1.0 - hit);
+                        -0.42 * (t / 0.75 * FRAC_PI_2).min(FRAC_PI_2).sin()
+                    } else {
+                        -0.42 * (left / hit).powi(2)
+                    }
+                } else if left > hit {
                     let t = (1.0 - left) / (1.0 - hit);
                     blow = Some(t * HIT);
                     // Reaches back before it comes down with all its weight.
@@ -194,8 +210,28 @@ impl Shapes {
         right.sink(right_down);
         let mut left = left_arm(light, held);
         left.sink(left_down);
-        // The left hand is only there when it has something to do.
-        let mut left_seen = light.is_some() || held == Some(ToolKind::Crossbow);
+        // The left hand is there when it has something to do, or when both are empty.
+        let bare = held.is_none() && light.is_none();
+        let mut left_seen = light.is_some() || both_hands(held) || bare;
+        if bare {
+            left = mirrored_arm(right_arm(None, 0.0, None));
+            // One arm after the other, as far as the legs go.
+            let stride = (time * 5.0).sin() * speed.min(1.6);
+            if blow.is_none() {
+                right.at += v(-0.010, 0.020, -0.060) * stride;
+            }
+            left.at += v(-0.010, -0.020, 0.060) * stride;
+            // While the other one strikes it guards.
+            let guard = smooth(0.0, 0.25, blow.unwrap_or(0.0))
+                * (1.0 - smooth(0.75, 1.0, blow.unwrap_or(0.0)));
+            left.at += v(0.07, 0.07, 0.02) * guard;
+            let breath = 0.23 + 0.025 * (time * 1.1).sin();
+            if blow.is_none() {
+                right.phase = Some(breath);
+            }
+            left.does(HandClip::Punch, Some(breath + 0.13 * guard));
+            left.sink(right_down.max(left_down));
+        }
         let (mut tool, mut other) = (held, None);
         if swims > 0.02 {
             let speed = (player.velocity.length() / 1.6).min(1.0);
@@ -206,7 +242,7 @@ impl Shapes {
                 right.elbow = right.elbow.lerp(arm.elbow, swims);
                 right.does(HandClip::Idle, phase);
             }
-            if light.is_none() && held != Some(ToolKind::Crossbow) {
+            if light.is_none() && !both_hands(held) {
                 left = mirrored_arm(arm);
                 left.sink(1.0 - swims);
                 left_seen = true;
@@ -246,6 +282,7 @@ impl Shapes {
                             | SupplyKind::Bandage
                             | SupplyKind::Bolt
                             | SupplyKind::VenomBolt
+                            | SupplyKind::Arrow
                             | SupplyKind::Flare
                             | SupplyKind::Marker => held_up(Prop::Cup),
                         });
@@ -279,6 +316,7 @@ impl Shapes {
                             | SupplyKind::Bandage
                             | SupplyKind::Bolt
                             | SupplyKind::VenomBolt
+                            | SupplyKind::Arrow
                             | SupplyKind::Flare
                             | SupplyKind::Marker => None,
                         };
@@ -310,6 +348,7 @@ impl Shapes {
                                     | SupplyKind::Bandage
                                     | SupplyKind::Bolt
                                     | SupplyKind::VenomBolt
+                                    | SupplyKind::Arrow
                                     | SupplyKind::Flare
                                     | SupplyKind::Marker => Prop::Bowl,
                                 },
@@ -367,7 +406,7 @@ impl Shapes {
                 }
                 Gesture::Take => {
                     let reach = hump([0.0, 0.42, 0.52, 1.0], t);
-                    if light.is_none() && held != Some(ToolKind::Crossbow) {
+                    if light.is_none() && !both_hands(held) {
                         left_seen = true;
                         left = arm(v(-0.30, -0.62, -0.40), wrist_turn(-0.5, 0.7));
                         left.does(HandClip::Take, Some(t));
@@ -425,7 +464,7 @@ impl Shapes {
             .and_then(|tool| player.inventory.condition(tool))
             .map_or(0.0, |condition| 1.0 - condition);
         let pose = self.arm(&view, &right, sway, Model::RightHand);
-        if let Some(tool) = tool {
+        if let Some(tool) = tool.filter(|tool| *tool != ToolKind::Bow) {
             match Model::of_tool(tool, tier) {
                 Some(model) => self.figures.rigid(model, pose.origin, pose.turn, wear),
                 None => self.prop_marks.extend(tool_prop(tool).map(|prop| Placed {
@@ -439,16 +478,31 @@ impl Shapes {
         }
 
         let mirrored = sway * v(-1.0, 1.0, 1.0);
-        let bows = tool == Some(ToolKind::Crossbow);
+        let bows = both_hands(tool);
         let left_sway = if light.is_none() && bows {
             sway
         } else {
             mirrored
         };
         let wrapping = matches!(session.gestures().current(), Some((Gesture::Wrap, _)));
-        let both = left_seen && (light.is_some() || bows || held != Some(ToolKind::Crossbow));
+        let both = left_seen && (light.is_some() || bows || !both_hands(held));
         if both {
             let pose = self.arm(&view, &left, left_sway, Model::LeftHand);
+            if light.is_none() && tool == Some(ToolKind::Bow) {
+                self.figures.rigid(Model::Bow, pose.origin, pose.turn, wear);
+                // From the string over the hand that holds the bow, until it flies.
+                let loose = matches!(player.action, PlayerAction::Attack { ticks_left }
+                    if ticks_left <= player.attack().hits_at);
+                let nock = view.origin + view.turn * (right.at + sway);
+                let nocked = !loose && player.inventory.supply(SupplyKind::Arrow) > 0;
+                self.string(&pose, nocked.then_some(nock));
+                if nocked {
+                    let rest = pose.origin + pose.turn * v(0.014, 0.035, 0.0);
+                    let way = (rest - nock).normalize_or(view.turn * Vec3::NEG_Z);
+                    let turn = Quat::from_rotation_arc(Vec3::NEG_Z, way);
+                    self.figures.rigid(Model::Arrow, nock, turn, 0.0);
+                }
+            }
             if let Some(light) = light
                 && left.clip == HandClip::Grip
             {
@@ -469,6 +523,68 @@ impl Shapes {
             let strength = if wrapping { 0.9 } else { 1.35 };
             self.lamp(lamp, strength, 17.0, light_color(light), time);
         }
+    }
+
+    /// The string of a bow, which is not part of its model, pulled towards `nock`.
+    pub(super) fn string(&mut self, bow: &Pose, nock: Option<Vec3>) {
+        const COLOR: Vec3 = v(0.26, 0.22, 0.16);
+        const THICK: f32 = 0.0030;
+        let [low, high] = [-0.655, 0.655].map(|y| bow.origin + bow.turn * v(0.0, y, 0.155));
+        let middle = nock.unwrap_or((low + high) / 2.0);
+        let world = Pose {
+            origin: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+        };
+        for end in [low, high] {
+            self.marks.push(world.bar(end, middle, THICK, COLOR));
+        }
+    }
+
+    /// Both arms in a cutscene.
+    pub(super) fn perform(&mut self, camera: &Camera, hands: Hands, time: f32) {
+        // Like the head without its pitch where the ground matters.
+        let level = Pose {
+            origin: camera.position,
+            turn: Quat::from_rotation_y(-camera.yaw),
+        };
+        let head = level.joint(
+            Vec3::ZERO,
+            Quat::from_rotation_x(camera.pitch) * Quat::from_rotation_z(-camera.roll),
+        );
+        let (view, right, left) = match hands {
+            Hands::Brace => {
+                let jolt = 0.012 * (time * 3.1).sin();
+                let mut right = arm(v(0.27, -0.34 + jolt, -0.60), wrist_turn(0.30, 1.35));
+                right.elbow = v(0.46, -0.58, -0.12);
+                right.does(HandClip::Grip, None);
+                (head, right, mirrored_arm(right))
+            }
+            Hands::Push { share, ground } => {
+                // Flat on the sand, and then off it.
+                let low = (0.05 - ground).max(-0.80);
+                let mut right = arm(v(0.26, low - 0.5 * (1.0 - share), -0.42), {
+                    Quat::from_rotation_y(0.25)
+                        * Quat::from_rotation_x(0.12)
+                        * Quat::from_rotation_z(1.50)
+                });
+                right.elbow = v(0.50, low + 0.34, -0.16);
+                right.does(HandClip::Take, Some(0.34));
+                (level, right, mirrored_arm(right))
+            }
+            Hands::Look { share } => {
+                let up = hump([0.0, 0.22, 0.80, 1.0], share);
+                // The palms first, and then the backs.
+                let over = smooth(0.42, 0.62, share);
+                let at = v(0.16, -0.16 - 0.50 * (1.0 - up), -0.46);
+                let elbow = v(0.34, -0.60, -0.14);
+                let mut right = arm(at, straight(at, elbow, -1.25 + 2.55 * over));
+                right.elbow = elbow;
+                right.does(HandClip::Take, Some(0.10 + 0.14 * (time * 1.6).sin().abs()));
+                (head, right, mirrored_arm(right))
+            }
+        };
+        self.arm(&view, &right, Vec3::ZERO, Model::RightHand);
+        self.arm(&view, &left, Vec3::ZERO, Model::LeftHand);
     }
 
     /// Cloth around the forearm, more and more of it.
@@ -493,8 +609,25 @@ impl Shapes {
     fn arm(&mut self, view: &Pose, arm: &Arm, sway: Vec3, model: Model) -> Pose {
         let pose = view.joint(arm.at + sway, arm.turn);
         let elbow = view.origin + view.turn * (arm.elbow + sway * 0.5);
+        let hand = match arm.clip {
+            // A handle may lie aslant in the palm, which spares the wrist.
+            HandClip::Grip | HandClip::Swing => {
+                let way = pose.turn.inverse() * (elbow - pose.origin);
+                let aslant = (-way.y).atan2(way.z).clamp(-SLANT, SLANT);
+                pose.turn * Quat::from_rotation_x(aslant)
+            }
+            HandClip::Idle
+            | HandClip::Punch
+            | HandClip::Aim
+            | HandClip::Shoot
+            | HandClip::Cradle
+            | HandClip::Hold
+            | HandClip::Take
+            | HandClip::Pinch
+            | HandClip::Throw => pose.turn,
+        };
         self.figures
-            .hand(model, pose.origin, pose.turn, elbow, arm.clip, arm.phase);
+            .hand(model, pose.origin, hand, elbow, arm.clip, arm.phase);
         pose
     }
 }
@@ -551,6 +684,12 @@ fn swapped(t: f32) -> (bool, f32) {
     ((0.115..0.875).contains(&t), down.min(1.0))
 }
 
+/// Goes on in the direction of the forearm, rolled with the palm down.
+fn straight(at: Vec3, elbow: Vec3, roll: f32) -> Quat {
+    Quat::from_rotation_arc(Vec3::NEG_Z, (at - elbow).normalize_or(Vec3::NEG_Z))
+        * Quat::from_rotation_z(roll)
+}
+
 fn arm(at: Vec3, turn: Quat) -> Arm {
     Arm {
         at,
@@ -569,7 +708,7 @@ fn wrist_turn(inwards: f32, roll: f32) -> Quat {
 /// Where the right hand grips, and how the handle leans away from upright.
 fn right_arm(held: Option<ToolKind>, swing: f32, blow: Option<f32>) -> Arm {
     let (at, turn) = match held {
-        Some(ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer) => (
+        Some(ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer | ToolKind::Club) => (
             v(
                 0.33 - 0.10 * swing,
                 -0.30 + 0.08 * swing,
@@ -591,6 +730,40 @@ fn right_arm(held: Option<ToolKind>, swing: f32, blow: Option<f32>) -> Arm {
             v(0.20, -0.25, -0.52 + 0.08 * swing),
             Quat::from_rotation_x(-0.25 + 0.10 * swing),
         ),
+        // From the right shoulder across the view.
+        Some(ToolKind::Machete | ToolKind::Cutlass) => (
+            v(
+                0.34 - 0.40 * swing,
+                -0.29 + 0.07 * (1.0 - swing.abs()) * swing.abs() * 4.0,
+                -0.60 - 0.14 * swing,
+            ),
+            Quat::from_rotation_y(0.15 + 0.35 * swing)
+                * Quat::from_rotation_z(0.05 + 1.15 * swing)
+                * Quat::from_rotation_x(-0.30 - 0.75 * swing.max(0.0)),
+        ),
+        // Low and straight ahead.
+        Some(ToolKind::Knife) => (
+            v(
+                0.27 - 0.14 * swing,
+                -0.27 + 0.05 * swing,
+                -0.52 - 0.34 * swing,
+            ),
+            Quat::from_rotation_y(0.25 - 0.15 * swing)
+                * Quat::from_rotation_z(0.35)
+                * Quat::from_rotation_x(-0.75 - 0.60 * swing),
+        ),
+        // At the string; see [`bow_arm`].
+        Some(ToolKind::Bow) => {
+            let draw = (-swing).max(0.0) / 0.42;
+            (
+                v(
+                    0.055 + 0.055 * draw,
+                    -0.175 + 0.015 * draw,
+                    -0.47 + 0.21 * draw,
+                ),
+                Quat::from_rotation_y(0.25) * Quat::from_rotation_z(0.9),
+            )
+        }
         Some(ToolKind::Torch | ToolKind::PhosphorTorch) => (
             v(
                 0.34 - 0.12 * swing,
@@ -599,23 +772,31 @@ fn right_arm(held: Option<ToolKind>, swing: f32, blow: Option<f32>) -> Arm {
             ),
             Quat::from_rotation_x(-0.35 - 0.5 * swing),
         ),
-        None => (
-            v(
-                0.29 - 0.19 * swing.max(0.0),
-                -0.31 + 0.11 * swing.max(0.0),
-                -0.56 - 0.24 * swing,
-            ),
-            Quat::from_euler(EulerRot::YXZ, 0.35, -0.30, 0.55 - 0.45 * swing.abs()),
-        ),
+        None => {
+            let at = v(
+                0.27 - 0.19 * swing.max(0.0),
+                -0.285 + 0.115 * swing.max(0.0),
+                -0.50 - 0.28 * swing,
+            );
+            (at, straight(at, BARE_ELBOW, 0.35 + 0.95 * swing.max(0.0)))
+        }
     };
     let mut right = arm(at, turn);
+    if held.is_none() {
+        right.elbow = BARE_ELBOW;
+    }
     match held {
         Some(ToolKind::Crossbow) => {
             let shot = blow.map(|_| HandClip::Shoot);
             right.does(shot.unwrap_or(HandClip::Aim), blow);
         }
+        Some(ToolKind::Bow) => {
+            right.elbow = v(0.44, -0.34, -0.02);
+            right.does(HandClip::Pinch, Some(0.0));
+        }
         Some(_) => right.does(blow.map_or(HandClip::Grip, |_| HandClip::Swing), blow),
-        None => right.does(blow.map_or(HandClip::Idle, |_| HandClip::Punch), blow),
+        // Half closed, as hands are that hang loosely.
+        None => right.does(HandClip::Punch, blow.or(Some(0.23))),
     }
     right
 }
@@ -634,10 +815,22 @@ fn left_arm(light: Option<ToolKind>, held: Option<ToolKind>) -> Arm {
         left.does(HandClip::Hold, None);
         return left;
     }
+    if light.is_none() && held == Some(ToolKind::Bow) {
+        // Leans to the right, so that it does not hide what is ahead.
+        let mut left = arm(v(-0.02, -0.19, -0.74), Quat::from_rotation_z(-0.42));
+        left.elbow = v(-0.38, -0.46, -0.16);
+        left.does(HandClip::Grip, None);
+        return left;
+    }
     let turn = Quat::from_rotation_z(-0.12) * Quat::from_rotation_x(-0.10);
     let mut left = arm(v(-0.36, -0.30, -0.70), turn);
     left.does(HandClip::Grip, None);
     left
+}
+
+/// Whether it leaves no hand free while there is no light in the left one.
+fn both_hands(held: Option<ToolKind>) -> bool {
+    held.is_some_and(ToolKind::shoots)
 }
 
 fn held_up(prop: Prop) -> Held {
@@ -656,16 +849,29 @@ fn light_color(light: ToolKind) -> Vec3 {
         | ToolKind::Pickaxe
         | ToolKind::Spear
         | ToolKind::Hammer
-        | ToolKind::Crossbow => FIRE_LIGHT,
+        | ToolKind::Crossbow
+        | ToolKind::Knife
+        | ToolKind::Club
+        | ToolKind::Machete
+        | ToolKind::Cutlass
+        | ToolKind::Bow => FIRE_LIGHT,
     }
 }
 
 /// Tools that are a [`Prop`]. Their handle runs along +Y, gripped at the origin, and they look
 /// along -Z.
-fn tool_prop(tool: ToolKind) -> Option<Prop> {
+pub(super) fn tool_prop(tool: ToolKind) -> Option<Prop> {
     match tool {
         // These are figures; see [`Model::of_tool`].
-        ToolKind::Axe | ToolKind::Pickaxe | ToolKind::Hammer | ToolKind::Spear => None,
+        ToolKind::Axe
+        | ToolKind::Pickaxe
+        | ToolKind::Hammer
+        | ToolKind::Spear
+        | ToolKind::Knife
+        | ToolKind::Club
+        | ToolKind::Machete
+        | ToolKind::Cutlass
+        | ToolKind::Bow => None,
         ToolKind::Crossbow => Some(Prop::Crossbow),
         ToolKind::Torch => Some(Prop::Torch),
         ToolKind::PhosphorTorch => Some(Prop::PhosphorTorch),

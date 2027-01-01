@@ -71,7 +71,27 @@ impl Recipe {
                 (ToolKind::Crossbow, ToolTier::Metal) => {
                     at(Forge, 1, &[(Plank, 3), (Iron, 2), (Rope, 2), (Pulley, 1)])
                 }
-                (ToolKind::Crossbow, ToolTier::Wood | ToolTier::Stone)
+                (ToolKind::Club, ToolTier::Wood) => {
+                    at(Campfire, 1, &[(Wood, 6), (Stone, 2), (Fiber, 2)])
+                }
+                (ToolKind::Knife, ToolTier::Stone) => {
+                    at(Campfire, 1, &[(Wood, 1), (Stone, 2), (Fiber, 2)])
+                }
+                (ToolKind::Bow, ToolTier::Wood) => {
+                    at(Bench, 1, &[(Wood, 4), (Rope, 2), (Resin, 1)])
+                }
+                (ToolKind::Machete, ToolTier::Metal) => {
+                    at(Forge, 1, &[(Wood, 1), (Iron, 2), (Rope, 1)])
+                }
+                (ToolKind::Cutlass, ToolTier::Metal) => {
+                    at(Forge, 1, &[(Plank, 1), (Iron, 4), (Canvas, 1)])
+                }
+                (
+                    ToolKind::Crossbow | ToolKind::Machete | ToolKind::Cutlass,
+                    ToolTier::Wood | ToolTier::Stone,
+                )
+                | (ToolKind::Club | ToolKind::Bow, ToolTier::Stone | ToolTier::Metal)
+                | (ToolKind::Knife, ToolTier::Wood | ToolTier::Metal)
                 | (ToolKind::Torch | ToolKind::PhosphorTorch, ToolTier::Stone | ToolTier::Metal) => {
                     None
                 }
@@ -99,6 +119,7 @@ impl Recipe {
                 SupplyKind::Flare => secret(NoteId::LastWatch, 2, &[(Wood, 1), (Resin, 2)]),
                 SupplyKind::Tonic => secret(NoteId::Surgeon, 1, &[(Herb, 1), (Coconut, 1)]),
                 SupplyKind::Marker => at(Campfire, 2, &[(Wood, 2), (Fiber, 2)]),
+                SupplyKind::Arrow => at(Bench, 6, &[(Wood, 2), (Stone, 1), (Fiber, 1)]),
                 SupplyKind::Bolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1)]),
                 SupplyKind::VenomBolt => at(Forge, 6, &[(Wood, 2), (Scrap, 1), (VenomGland, 1)]),
             },

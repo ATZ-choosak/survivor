@@ -9,7 +9,7 @@ mod options;
 mod pen;
 mod pictures;
 mod skin;
-mod story;
+pub mod story;
 mod text;
 
 use std::sync::LazyLock;
@@ -21,6 +21,8 @@ use crate::{
     aim,
     book::{Chapter, Entry},
     camera::Camera,
+    cutscene::Shot,
+    language,
     render::UiFrame,
     screens::{Action, Origin, Screen},
     session::{Ghost, Session},
@@ -95,6 +97,8 @@ pub struct Model<'a> {
     pub seed: &'a mut String,
     pub problems: &'a [Problem],
     pub game: Option<GameView<'a>>,
+    /// What the cutscene shows, while there is one.
+    pub shot: Option<Shot>,
     pub frame_times: Option<Summary>,
     pub commands: &'a mut Vec<Command>,
 }
@@ -204,6 +208,7 @@ fn zoom(height: f32) -> f32 {
 }
 
 fn show(ui: &mut egui::Ui, model: &mut Model) {
+    language::speak(model.settings.language);
     if let Some(game) = &model.game {
         match model.screen {
             Screen::Playing => {

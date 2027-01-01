@@ -11,7 +11,7 @@ use super::*;
 use crate::burrows;
 
 const OLD_STONE: Vec3 = v(0.235, 0.235, 0.195);
-const MOSS: Vec3 = v(0.075, 0.130, 0.035);
+const MOSS: Vec3 = v(0.050, 0.072, 0.020);
 /// Drops or flakes in the air around the camera, and the side of the cube that they are in.
 const DROPS: usize = 2200;
 const AROUND: f32 = 16.0;
@@ -577,9 +577,9 @@ fn moss(casters: &mut Vec<Block>, spot: &Spot, count: i32, reach: f32) {
     for i in 0..count {
         let way = Vec2::from_angle(spot.own(i, 21) * TAU) * reach * spot.own(i, 22).sqrt();
         let part = spot.stand(way.x, 1.0 + way.y, spot.own(i, 23) * PI);
-        let size = v(0.7, 0.14, 0.5) * (0.5 + 0.9 * spot.own(i, 24));
+        let size = v(0.46, 0.13, 0.36) * (0.5 + 0.9 * spot.own(i, 24));
         let shade = MOSS * (0.7 + 0.6 * spot.own(i, 25));
-        let part = part.block(Vec3::Y * 0.02, size, shade);
+        let part = part.block(Vec3::NEG_Y * 0.015, size, shade);
         casters.push(part.shaped(Shape::Rock).hide());
     }
 }

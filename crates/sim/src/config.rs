@@ -155,6 +155,7 @@ pub const GATHER_REACH: f32 = 2.6;
 pub const HERB_DAYS: u32 = 2;
 
 pub const CROSSBOW_RANGE: f32 = 32.0;
+pub const BOW_RANGE: f32 = 24.0;
 /// Bolts hit within this distance of their line.
 pub const BOLT_RADIUS: f32 = 0.7;
 pub const VENOM_TICKS: u32 = seconds(6);
@@ -213,6 +214,38 @@ pub const FORAGE: [(ResourceKind, usize, u32); 9] = [
     (ResourceKind::Coconut, 8, 1),
     (ResourceKind::Herb, 8, 1),
 ];
+/// What the storm threw out of the ship: lies around it when a game begins.
+pub const WRECKAGE: [(Loot, usize); 17] = {
+    use ResourceKind::*;
+    const fn some(kind: ResourceKind, amount: u32) -> Loot {
+        Loot::Resource { kind, amount }
+    }
+    const fn supply(kind: SupplyKind, amount: u32) -> Loot {
+        Loot::Supply { kind, amount }
+    }
+    // From the nearest to the farthest.
+    [
+        (Loot::Tool(ToolKind::Knife, ToolTier::Stone), 1),
+        (supply(SupplyKind::Water, 2), 1),
+        (some(Canvas, 1), 3),
+        (some(Wood, 3), 4),
+        (Loot::Tool(ToolKind::Torch, ToolTier::Wood), 1),
+        (supply(SupplyKind::Bandage, 2), 1),
+        (some(Scrap, 2), 4),
+        (some(Rope, 1), 3),
+        (some(Plank, 2), 4),
+        (supply(SupplyKind::SmokedMeat, 2), 1),
+        (Loot::Tool(ToolKind::Axe, ToolTier::Wood), 1),
+        (some(Coconut, 1), 3),
+        (some(Fiber, 3), 3),
+        (supply(SupplyKind::Flare, 1), 1),
+        (some(Nails, 6), 1),
+        (some(Wood, 3), 4),
+        (some(Scrap, 2), 3),
+    ]
+};
+/// It lies between these distances from the ship.
+pub const WRECKAGE_DISTANCE: (f32, f32) = (6.5, 25.0);
 /// They appear between these distances from the ship.
 pub const FORAGE_MIN_DISTANCE: f32 = 10.0;
 pub const FORAGE_MAX_DISTANCE: f32 = 160.0;
@@ -838,7 +871,16 @@ impl ToolKind {
         match self {
             Self::Torch => seconds(5 * 60),
             Self::PhosphorTorch => seconds(8 * 60),
-            Self::Axe | Self::Pickaxe | Self::Spear | Self::Hammer | Self::Crossbow => match tier {
+            Self::Axe
+            | Self::Pickaxe
+            | Self::Spear
+            | Self::Hammer
+            | Self::Crossbow
+            | Self::Knife
+            | Self::Club
+            | Self::Machete
+            | Self::Cutlass
+            | Self::Bow => match tier {
                 ToolTier::Wood => 80,
                 ToolTier::Stone => 140,
                 ToolTier::Metal => 260,
@@ -853,7 +895,61 @@ impl ToolKind {
             Self::Axe => tier.spear_damage() * 0.7,
             Self::Pickaxe | Self::Hammer => tier.spear_damage() * 0.5,
             Self::Crossbow => 45.0,
+            Self::Bow => 30.0,
+            Self::Knife => tier.spear_damage() * 0.6,
+            Self::Club => tier.spear_damage() * 1.5,
+            Self::Machete => tier.spear_damage() * 0.85,
+            Self::Cutlass => tier.spear_damage(),
             Self::Torch | Self::PhosphorTorch => BARE_HANDS_DAMAGE,
+        }
+    }
+
+    /// How one attack with it goes.
+    pub const fn attack(self) -> Attack {
+        let usual = Attack::USUAL;
+        match self {
+            Self::Axe
+            | Self::Pickaxe
+            | Self::Spear
+            | Self::Hammer
+            | Self::Torch
+            | Self::PhosphorTorch => usual,
+            Self::Crossbow => Attack {
+                range: CROSSBOW_RANGE,
+                ..usual
+            },
+            Self::Knife => Attack {
+                ticks: 18,
+                hits_at: 12,
+                stamina: 4.0,
+                range: 2.0,
+                ..usual
+            },
+            Self::Club => Attack {
+                ticks: 46,
+                hits_at: 28,
+                stamina: 14.0,
+                staggers: true,
+                ..usual
+            },
+            Self::Machete => Attack {
+                arc_cos: 0.2,
+                stamina: 7.0,
+                ..usual
+            },
+            Self::Cutlass => Attack {
+                ticks: 26,
+                hits_at: 17,
+                range: 2.5,
+                arc_cos: 0.25,
+                ..usual
+            },
+            Self::Bow => Attack {
+                ticks: 40,
+                hits_at: 20,
+                range: BOW_RANGE,
+                ..usual
+            },
         }
     }
 
@@ -872,9 +968,14 @@ impl ToolKind {
                 ToolTier::Wood => 3.0,
                 ToolTier::Stone | ToolTier::Metal => power,
             },
-            (Self::Crossbow, _) => 0.0,
+            (Self::Crossbow | Self::Bow, _) => 0.0,
+            (Self::Machete, NodeKind::Palm | NodeKind::Tree) => power * 0.7,
             (
-                Self::Axe
+                Self::Knife
+                | Self::Club
+                | Self::Machete
+                | Self::Cutlass
+                | Self::Axe
                 | Self::Pickaxe
                 | Self::Spear
                 | Self::Hammer
@@ -890,6 +991,37 @@ impl ToolKind {
         }
     }
 }
+
+/// The time and the reach of one blow or shot.
+#[derive(Debug, Clone, Copy)]
+pub struct Attack {
+    pub ticks: u32,
+    /// It lands when this many ticks are left.
+    pub hits_at: u32,
+    pub stamina: f32,
+    pub range: f32,
+    /// Cosine of the half angle.
+    pub arc_cos: f32,
+    /// Whether smaller creatures lose their balance.
+    pub staggers: bool,
+}
+
+impl Attack {
+    /// With most tools, and with bare hands.
+    pub const USUAL: Self = Self {
+        ticks: ATTACK_TICKS,
+        hits_at: ATTACK_HIT_TICKS_LEFT,
+        stamina: ATTACK_STAMINA,
+        range: ATTACK_RANGE,
+        arc_cos: ATTACK_ARC_COS,
+        staggers: false,
+    };
+}
+
+/// The longest attack of all.
+pub const ATTACK_MAX_TICKS: u32 = ToolKind::Club.attack().ticks;
+/// Time without balance after a heavy blow.
+pub const STAGGER_TICKS: u32 = 30;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CreatureSpec {
@@ -1359,7 +1491,7 @@ impl SupplyKind {
                 warmth: 20.0,
                 ..NOTHING
             }),
-            Self::Bolt | Self::VenomBolt | Self::Flare | Self::Marker => None,
+            Self::Arrow | Self::Bolt | Self::VenomBolt | Self::Flare | Self::Marker => None,
         }
     }
 }

@@ -72,10 +72,20 @@ pub enum ToolKind {
     Torch,
     /// Its cold light slows the creatures of the night.
     PhosphorTorch,
+    /// Quick, but only for what is very near.
+    Knife,
+    /// Slow and heavy. Whoever it hits staggers.
+    Club,
+    /// Cuts in a wide arc, and cuts wood as well.
+    Machete,
+    /// The best blade.
+    Cutlass,
+    /// Shoots arrows. Weaker than the crossbow, and made without iron.
+    Bow,
 }
 
 impl ToolKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 12] = [
         Self::Axe,
         Self::Pickaxe,
         Self::Spear,
@@ -83,13 +93,59 @@ impl ToolKind {
         Self::Crossbow,
         Self::Torch,
         Self::PhosphorTorch,
+        Self::Knife,
+        Self::Club,
+        Self::Machete,
+        Self::Cutlass,
+        Self::Bow,
     ];
 
     /// Whether it is carried in the left hand, next to a weapon.
     pub const fn is_light(self) -> bool {
         match self {
             Self::Torch | Self::PhosphorTorch => true,
-            Self::Axe | Self::Pickaxe | Self::Spear | Self::Hammer | Self::Crossbow => false,
+            Self::Axe
+            | Self::Pickaxe
+            | Self::Spear
+            | Self::Hammer
+            | Self::Crossbow
+            | Self::Knife
+            | Self::Club
+            | Self::Machete
+            | Self::Cutlass
+            | Self::Bow => false,
+        }
+    }
+
+    /// What it shoots, the best first, or nothing if it is swung.
+    pub const fn ammunition(self) -> &'static [SupplyKind] {
+        match self {
+            Self::Crossbow => &[SupplyKind::VenomBolt, SupplyKind::Bolt],
+            Self::Bow => &[SupplyKind::Arrow],
+            Self::Axe
+            | Self::Pickaxe
+            | Self::Spear
+            | Self::Hammer
+            | Self::Torch
+            | Self::PhosphorTorch
+            | Self::Knife
+            | Self::Club
+            | Self::Machete
+            | Self::Cutlass => &[],
+        }
+    }
+
+    pub const fn shoots(self) -> bool {
+        !self.ammunition().is_empty()
+    }
+
+    /// The only tier that it is made in, for tools without others.
+    pub const fn only_tier(self) -> Option<ToolTier> {
+        match self {
+            Self::Axe | Self::Pickaxe | Self::Spear | Self::Hammer => None,
+            Self::Torch | Self::PhosphorTorch | Self::Club | Self::Bow => Some(ToolTier::Wood),
+            Self::Knife => Some(ToolTier::Stone),
+            Self::Crossbow | Self::Machete | Self::Cutlass => Some(ToolTier::Metal),
         }
     }
 }
@@ -124,6 +180,8 @@ impl ShipPart {
 pub enum Loot {
     Resource { kind: ResourceKind, amount: u32 },
     ShipPart(ShipPart),
+    Supply { kind: SupplyKind, amount: u32 },
+    Tool(ToolKind, ToolTier),
 }
 
 /// One owned tool per kind: crafting a higher tier replaces the lower one.
@@ -171,6 +229,14 @@ impl Inventory {
         if let Some(tier) = self.tools.get(&tool) {
             let worn = self.wear.entry(tool).or_default();
             *worn = worn.saturating_add(uses).min(tool.max_uses(*tier));
+        }
+    }
+
+    /// Keeps the better one of two, and the less worn one of two equals.
+    pub(crate) fn add_tool(&mut self, tool: ToolKind, tier: ToolTier) {
+        if self.tools.get(&tool).is_none_or(|owned| *owned <= tier) {
+            self.tools.insert(tool, tier);
+            self.wear.remove(&tool);
         }
     }
 

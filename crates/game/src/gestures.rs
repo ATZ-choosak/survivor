@@ -48,6 +48,7 @@ impl Gesture {
                 SupplyKind::Bandage => Some(Self::Wrap),
                 SupplyKind::Bolt
                 | SupplyKind::VenomBolt
+                | SupplyKind::Arrow
                 | SupplyKind::Flare
                 | SupplyKind::Marker => None,
             },

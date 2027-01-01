@@ -12,6 +12,7 @@ use super::{ACCENT, BAD, EDGE, FAINT, GOOD, GameView, TEXT, icons::Icon, pen::Pe
 use crate::{
     aim::{Action, Aimed, Interaction},
     camera::Camera,
+    language::{say, tr},
     session::Ghost,
     shapes::buildings::foot,
 };
@@ -61,17 +62,17 @@ fn signpost(camera: &Camera, screen: Rect, at: Vec3) -> (Pos2, f32) {
 /// What a marker stands for, judged by what is beside it.
 fn marker_name(state: &GameState, marker: &Marker) -> String {
     let away = |place: Vec3| place.xz().distance(marker.position.xz());
-    let ship = (state.shipyard.position, "Ship");
+    let ship = (state.shipyard.position, tr("Ship"));
     let lairs = (state.lairs.iter()).map(|lair| {
         let name = match lair.zone {
-            Zone::Beach | Zone::Forest => "Wreck",
-            Zone::TidalCave => "Tidal cave",
-            Zone::Ruins => "Temple",
-            Zone::Caverns => "Ore cave",
+            Zone::Beach | Zone::Forest => tr("Wreck"),
+            Zone::TidalCave => tr("Tidal cave"),
+            Zone::Ruins => tr("Temple"),
+            Zone::Caverns => tr("Ore cave"),
         };
         (lair.entrance, name)
     });
-    let caves = state.caverns.iter().map(|at| (*at, "Ore cave"));
+    let caves = state.caverns.iter().map(|at| (*at, tr("Ore cave")));
     let old = (state.landmarks.iter()).map(|mark| (mark.position, text::landmark(mark.kind)));
     std::iter::once(ship)
         .chain(lairs)
@@ -79,7 +80,7 @@ fn marker_name(state: &GameState, marker: &Marker) -> String {
         .chain(old)
         .filter(|(place, _)| away(*place) <= NAMED_WITHIN)
         .min_by(|a, b| away(a.0).total_cmp(&away(b.0)))
-        .map_or_else(|| "Marker".into(), |(_, name)| name.to_string())
+        .map_or_else(|| tr("Marker").into(), |(_, name)| name.to_string())
 }
 
 /// The way to every marker that the player has planted.
@@ -110,7 +111,7 @@ pub fn navigator(pen: &Pen, game: &GameView, calm: bool) {
         let fade = if calm { 1.0 } else { 0.45 };
         sign(pen, at, edge, marker.number, fade);
         let name = marker_name(state, marker);
-        let distance = format!("{away:.0} m");
+        let distance = say!("{} m", away.round());
         let name_color = TEXT.gamma_multiply(fade);
         let color = ACCENT.gamma_multiply(fade);
         if edge == 0.0 {
@@ -236,40 +237,40 @@ pub fn mechanism(pen: &Pen, game: &GameView) -> bool {
     // What each of the three shows, and whether it is as it should be.
     let (heading, name, parts, action) = match lair.puzzle {
         Puzzle::Dials { set } => (
-            "WRECK MECHANISM:",
-            "HOLD LOCK",
+            tr("WRECK MECHANISM:"),
+            tr("HOLD LOCK"),
             set.map(|number| (number.to_string(), false)),
-            "TURN DIAL".to_string(),
+            tr("TURN DIAL").to_string(),
         ),
         Puzzle::Valves { turned } => {
             let done = &order[..usize::from(turned).min(3)];
             let part = |i| (String::new(), done.contains(&i));
-            let action = format!("TURN VALVE ({turned}/3 ALIGNED)");
+            let action = say!("TURN VALVE ({}/3 ALIGNED)", turned);
             (
-                "CAVE MECHANISM:",
-                "WATER GATE PUZZLE",
+                tr("CAVE MECHANISM:"),
+                tr("WATER GATE PUZZLE"),
                 [part(0), part(1), part(2)],
                 action,
             )
         }
         Puzzle::Switches { on } => {
             let count = on.iter().filter(|on| **on).count();
-            let action = format!("THROW LEVER ({count}/3 SET)");
+            let action = say!("THROW LEVER ({}/3 SET)", count);
             let parts = on.map(|on| (String::new(), on));
-            ("TEMPLE MECHANISM:", "THE SEAL", parts, action)
+            (tr("TEMPLE MECHANISM:"), tr("THE SEAL"), parts, action)
         }
         Puzzle::Hoist => {
             let owned = config::HOIST_COST
                 .iter()
                 .all(|(kind, amount)| state.player.inventory.count(*kind) >= *amount);
             let rect = board(pen, vec2(330.0, 150.0));
-            heading_of(pen, rect, "WRECK MECHANISM:", "CARGO HOIST");
+            heading_of(pen, rect, tr("WRECK MECHANISM:"), tr("CARGO HOIST"));
             let from = pos2(rect.left() + 24.0, rect.top() + 82.0);
             costs(pen, state, config::HOIST_COST, from, 150.0);
             let key = if owned {
-                "RIG THE HOIST (LOUD)"
+                tr("RIG THE HOIST (LOUD)")
             } else {
-                "PARTS MISSING"
+                tr("PARTS MISSING")
             };
             let at = pos2(rect.center().x, rect.bottom() - 26.0);
             pen.legend(at, &[("E", key)], 16.0);
@@ -365,20 +366,20 @@ pub fn shipyard(pen: &Pen, game: &GameView) {
             ShipPart::Rudder => (
                 bow * -3.4 + Vec3::Y * 1.3,
                 vec2(90.0, -110.0),
-                "RUDDER & COMPASS",
-                "In the wreck in the forest",
+                tr("RUDDER & COMPASS"),
+                tr("In the wreck in the forest"),
             ),
             ShipPart::Sail => (
                 Vec3::Y * 3.7,
                 vec2(90.0, -70.0),
-                "SAIL & MAST",
-                "In the tidal cave",
+                tr("SAIL & MAST"),
+                tr("In the tidal cave"),
             ),
             ShipPart::Engine => (
                 bow * 0.6 + Vec3::Y * 1.1,
                 vec2(80.0, 95.0),
-                "ENGINE CORE",
-                "In the buried temple",
+                tr("ENGINE CORE"),
+                tr("In the buried temple"),
             ),
         };
         let Some(from) = on_screen(game.camera, pen.screen, ship.position + at) else {
@@ -388,11 +389,11 @@ pub fn shipyard(pen: &Pen, game: &GameView) {
             continue;
         }
         let (status, color) = if ship.installed.contains(&part) {
-            ("INSTALLED", GOOD)
+            (tr("INSTALLED"), GOOD)
         } else if state.player.inventory.ship_parts.contains(&part) {
-            ("CARRIED", ACCENT)
+            (tr("CARRIED"), ACCENT)
         } else {
-            ("MISSING", BAD)
+            (tr("MISSING"), BAD)
         };
         // Away from the rest of the ship.
         let middle = game.camera.see(1.0, ship.position).x;
@@ -440,15 +441,17 @@ fn hull(pen: &Pen, state: &GameState) {
     let work = state.ship_work();
     let (heading, cost, key): (&str, Cost, &str) = match work {
         Some(ShipWork::Repair) => (
-            "REPAIR HULL:",
+            tr("REPAIR HULL:"),
             config::SHIP_REPAIR_COST,
-            "DEPOSIT RESOURCES",
+            tr("DEPOSIT RESOURCES"),
         ),
-        Some(ShipWork::BuildSlipway) => {
-            ("BUILD SLIPWAY:", config::SLIPWAY_COST, "DEPOSIT RESOURCES")
-        }
-        Some(ShipWork::InstallParts) => ("PART READY", &[], "INSTALL PART"),
-        Some(ShipWork::Depart) => ("READY TO SAIL", &[], "SET OFF"),
+        Some(ShipWork::BuildSlipway) => (
+            tr("BUILD SLIPWAY:"),
+            config::SLIPWAY_COST,
+            tr("DEPOSIT RESOURCES"),
+        ),
+        Some(ShipWork::InstallParts) => (tr("PART READY"), &[], tr("INSTALL PART")),
+        Some(ShipWork::Depart) => (tr("READY TO SAIL"), &[], tr("SET OFF")),
         None => ("", &[], ""),
     };
     let rows = cost.len() as f32;
@@ -463,7 +466,7 @@ fn hull(pen: &Pen, state: &GameState) {
     pen.board(rect, EDGE);
     let share = state.shipyard.hp / config::SHIP_MAX_HP;
     let left = rect.left() + 18.0;
-    let title = format!("HULL INTEGRITY: {:.0}%", share * 100.0);
+    let title = say!("HULL INTEGRITY: {}%", format_args!("{:.0}", share * 100.0));
     let at = pos2(left, rect.top() + 23.0);
     pen.heading(at, Align2::LEFT_CENTER, &title, 20.0, TEXT);
     let bar = Rect::from_min_size(pos2(left, rect.top() + 40.0), vec2(264.0, 11.0));
@@ -487,7 +490,7 @@ fn hull(pen: &Pen, state: &GameState) {
         pen.text(
             at,
             Align2::CENTER_CENTER,
-            "Get closer to work on it",
+            tr("Get closer to work on it"),
             16.0,
             FAINT,
         );
@@ -502,11 +505,11 @@ pub fn dread(pen: &Pen, state: &GameState, time: f32) -> bool {
     let hunter = (state.bosses.iter())
         .filter(|boss| zone.boss() == Some(boss.kind))
         .find_map(|boss| match boss.state {
-            BossState::Stalk { .. } | BossState::Search { .. } => Some(("STALKER NEARBY", 1.0)),
+            BossState::Stalk { .. } | BossState::Search { .. } => Some((tr("STALKER NEARBY"), 1.0)),
             BossState::Chase
             | BossState::Telegraph { .. }
             | BossState::Attack { .. }
-            | BossState::Stagger { .. } => Some(("IT SEES YOU", 1.7)),
+            | BossState::Stagger { .. } => Some((tr("IT SEES YOU"), 1.7)),
             BossState::Patrol { .. } | BossState::Flee { .. } | BossState::Defeated => None,
         });
     let Some((what, pace)) = hunter else {
@@ -517,7 +520,7 @@ pub fn dread(pen: &Pen, state: &GameState, time: f32) -> bool {
     let rect = Rect::from_min_size(corner, size);
     pen.alarm(rect);
     let at = rect.min + vec2(20.0, 23.0);
-    let text = format!("DREAD: {what}");
+    let text = say!("DREAD: {}", what);
     pen.heading(at, Align2::LEFT_CENTER, &text, 20.0, Color32::WHITE);
     let line = (0..=80)
         .map(|i| {

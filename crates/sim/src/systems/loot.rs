@@ -1,7 +1,7 @@
 use super::{departure, puzzles};
 use crate::{
     config,
-    model::{GameEvent, GameState, Loot},
+    model::{GameEvent, GameState, Loot, PlayerAction},
 };
 
 /// Takes the nearest pickup in reach; else uses what is there, or works on the ship. See
@@ -26,6 +26,20 @@ pub fn interact(state: &mut GameState, events: &mut Vec<GameEvent>) {
             Loot::ShipPart(part) => {
                 inventory.ship_parts.insert(part);
                 puzzles::taken(state, part, events);
+            }
+            Loot::Supply { kind, amount } => {
+                let owned = inventory.supplies.entry(kind).or_default();
+                *owned = owned.saturating_add(amount);
+            }
+            Loot::Tool(tool, tier) => {
+                inventory.add_tool(tool, tier);
+                // Somebody with empty hands keeps it in them.
+                if !tool.is_light()
+                    && state.player.weapon().is_none_or(|held| held == tool)
+                    && !matches!(state.player.action, PlayerAction::Attack { .. })
+                {
+                    state.player.held = Some(tool);
+                }
             }
         }
         events.push(GameEvent::LootPickedUp(loot));

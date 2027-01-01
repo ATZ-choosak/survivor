@@ -47,10 +47,18 @@ pub enum Model {
     Alligator,
     Fox,
     Rabbit,
+    Knife,
+    Club,
+    Machete,
+    Cutlass,
+    Bow,
+    Arrow,
+    Barrel,
+    Chest,
 }
 
 impl Model {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 37] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -80,12 +88,24 @@ impl Model {
         Self::Alligator,
         Self::Fox,
         Self::Rabbit,
+        Self::Knife,
+        Self::Club,
+        Self::Machete,
+        Self::Cutlass,
+        Self::Bow,
+        Self::Arrow,
+        Self::Barrel,
+        Self::Chest,
     ];
     /// The first of the tools, which are ordered by kind and then by tier.
     const TOOLS: usize = Self::WoodenAxe as usize;
 
     fn is_tool(self) -> bool {
         (Self::TOOLS..=Self::IronHammer as usize).contains(&(self as usize))
+            || matches!(
+                self,
+                Self::Knife | Self::Club | Self::Machete | Self::Cutlass
+            )
     }
 
     /// Layer of the texture. The order of `WHOLE` and `QUARTERS` in tools/blender/art.py.
@@ -107,6 +127,8 @@ impl Model {
             Self::Wolf => 10,
             Self::Alligator => 11,
             Self::Shark | Self::Turtle | Self::Fox | Self::Rabbit => 15,
+            Self::Knife | Self::Club | Self::Machete | Self::Cutlass => 16,
+            Self::Bow | Self::Arrow | Self::Barrel | Self::Chest => 17,
         }
     }
 
@@ -153,6 +175,14 @@ impl Model {
             Self::Alligator => include_bytes!("../assets/alligator.model"),
             Self::Fox => include_bytes!("../assets/fox.model"),
             Self::Rabbit => include_bytes!("../assets/rabbit.model"),
+            Self::Knife => include_bytes!("../assets/knife.model"),
+            Self::Club => include_bytes!("../assets/club.model"),
+            Self::Machete => include_bytes!("../assets/machete.model"),
+            Self::Cutlass => include_bytes!("../assets/cutlass.model"),
+            Self::Bow => include_bytes!("../assets/bow.model"),
+            Self::Arrow => include_bytes!("../assets/arrow.model"),
+            Self::Barrel => include_bytes!("../assets/barrel.model"),
+            Self::Chest => include_bytes!("../assets/chest.model"),
         }
     }
 
@@ -164,6 +194,11 @@ impl Model {
             ToolKind::Spear => 2,
             ToolKind::Hammer => 3,
             ToolKind::Crossbow | ToolKind::Torch | ToolKind::PhosphorTorch => return None,
+            ToolKind::Knife => return Some(Self::Knife),
+            ToolKind::Club => return Some(Self::Club),
+            ToolKind::Machete => return Some(Self::Machete),
+            ToolKind::Cutlass => return Some(Self::Cutlass),
+            ToolKind::Bow => return Some(Self::Bow),
         };
         let tier = match tier {
             ToolTier::Wood => 0,
@@ -202,7 +237,15 @@ impl Model {
             | Self::IronSpear
             | Self::WoodenHammer
             | Self::StoneHammer
-            | Self::IronHammer => f32::INFINITY,
+            | Self::IronHammer
+            | Self::Knife
+            | Self::Club
+            | Self::Machete
+            | Self::Cutlass
+            | Self::Bow
+            | Self::Arrow
+            | Self::Barrel
+            | Self::Chest => f32::INFINITY,
         }
     }
 
@@ -228,6 +271,14 @@ impl Model {
             | Self::WoodenHammer
             | Self::StoneHammer
             | Self::IronHammer
+            | Self::Knife
+            | Self::Club
+            | Self::Machete
+            | Self::Cutlass
+            | Self::Bow
+            | Self::Arrow
+            | Self::Barrel
+            | Self::Chest
             | Self::Deer
             | Self::Boar
             | Self::Shark
@@ -300,7 +351,7 @@ impl HandClip {
 /// Bones of a hand: the arm up to the wrist, the palm, and three for each finger.
 const HAND_BONES: usize = 17;
 /// How far the wrist bends at most, in radians.
-const WRIST: f32 = 0.95;
+const WRIST: f32 = 0.75;
 
 /// Bone of the head, in the order of tools/blender/motion.py.
 const HEAD: usize = 4;
@@ -553,6 +604,8 @@ pub enum Who {
     Boss(usize),
     Phantom,
     Animal(EntityId),
+    /// Somebody in a cutscene.
+    Actor(usize),
 }
 
 /// What a creature does right now.

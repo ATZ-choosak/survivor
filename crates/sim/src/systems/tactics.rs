@@ -181,9 +181,9 @@ pub fn hunt(
 
 /// Whether the player has just begun a swing at somebody who could still do something about it.
 fn sees_a_blow_coming(state: &GameState, enemy: &Enemy, scene: &Scene) -> bool {
-    const NOTICED: u32 = config::ATTACK_TICKS - 3;
+    let noticed = state.player.attack().ticks - 3;
     let swings = matches!(state.player.action, PlayerAction::Attack { ticks_left }
-        if ticks_left == NOTICED);
+        if ticks_left == noticed);
     let free = match enemy.stance {
         Stance::Rush | Stance::Flank { .. } | Stance::Circle { .. } => true,
         Stance::Lurk { .. }
