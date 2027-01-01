@@ -745,11 +745,15 @@ fn hotbar(pen: &Pen, state: &GameState) {
     // What the crossbow or the bow has left.
     if let Some(weapon) = state.player.weapon() {
         for (i, &kind) in weapon.ammunition().iter().enumerate() {
-            let at = rect.right_center() + vec2(30.0, -20.0 + 40.0 * i as f32);
-            pen.icon(at, 30.0, Icon::Supply(kind), 1.0);
+            let size = vec2(92.0, 42.0);
+            let middle = rect.right_center() + vec2(58.0, -24.0 + 48.0 * i as f32);
+            let plate = Rect::from_center_size(middle, size);
+            pen.board(plate, EDGE);
+            let at = plate.left_center() + vec2(25.0, 0.0);
+            pen.icon(at, 34.0, Icon::Supply(kind), 1.0);
             let text = format!("×{}", inventory.supply(kind));
-            let at = at + vec2(20.0, 0.0);
-            pen.text(at, Align2::LEFT_CENTER, &text, 18.0, TEXT);
+            let at = plate.right_center() - vec2(10.0, 0.0);
+            pen.heading(at, Align2::RIGHT_CENTER, &text, 20.0, TEXT);
         }
     }
 }

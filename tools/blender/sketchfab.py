@@ -53,8 +53,8 @@ MODELS = {
     "club": dict(turn=np.array([X, Y, Z]), grip=(-7.2, -1.0, 33.0), length=0.74, metal=1.0, tint=(0.62, 0.50, 0.38)),
     "machete": dict(turn=frame(tilted(4, Y, Z), -Z), grip=(0, -0.653, 0.103), length=0.54, metal=1.4),
     "cutlass": dict(turn=frame((0.469, 0, -0.883), (-0.883, 0, -0.469)), grip=(-0.198, 0, 0.283), length=0.80, metal=1.3),
-    "bow": dict(turn=np.array([Y, -X, Z]), grip=(-0.074, 0, 0), length=1.40, metal=1.0),
-    "arrow": dict(turn=None, grip=None, length=0.78, metal=1.3),
+    "bow": dict(turn=np.array([Y, -X, Z]), grip=(-0.074, 0, 0), length=1.40, metal=1.0, tint=(2.3, 2.0, 1.6)),
+    "arrow": dict(turn=None, grip=None, length=0.78, metal=1.3, tint=(1.9, 1.7, 1.45)),
     "barrel": dict(turn=np.array([X, Y, Z]), grip=None, length=0.62, metal=1.0, skin=0.005),
     "chest": dict(turn=np.array([X, Y, Z]), grip=None, length=0.66, metal=1.0),
 }
@@ -255,7 +255,7 @@ def convert(name, path):
     if name == "club":
         # Made for a giant: the head would hide half of the screen.
         for v in mesh.vertices:
-            v.co.xy *= 1 - 0.42 * min(max((v.co.z - 0.05) / 0.20, 0), 1)
+            v.co.xy *= 1 - 0.56 * min(max((v.co.z - 0.05) / 0.20, 0), 1)
     kit.activate(ob)
     count = sum(len(p.vertices) - 2 for p in mesh.polygons)
     color = art.from_srgb(color).astype(np.float32)

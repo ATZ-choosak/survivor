@@ -12,12 +12,19 @@ use crate::collision::Terrain;
 
 /// Ticks of walking without getting anywhere before it tries a jump.
 const STUCK_TICKS: u32 = TICK_HZ / 2;
+/// Ticks of giving way to animals before it stops doing so: one that grazes on the way would hold
+/// it up forever.
+const PATIENCE_TICKS: u32 = 6 * TICK_HZ;
+/// Ticks of walking on past animals that only warn, once the patience is gone.
+const BOLD_TICKS: u32 = 15 * TICK_HZ;
 
 #[derive(Default)]
 pub struct Pilot {
     route: Route,
     stuck_ticks: u32,
     last_position: Vec3,
+    /// Ticks of giving way to animals, and after [`PATIENCE_TICKS`] of walking on past them.
+    yielded_ticks: u32,
 }
 
 impl Pilot {
@@ -91,7 +98,12 @@ impl Pilot {
                 ..strike_at(state, enemy)
             };
         }
-        if let Some(input) = face_beast(state) {
+        let patient = self.yielded_ticks < PATIENCE_TICKS;
+        if !patient {
+            self.yielded_ticks = (self.yielded_ticks + 1) % (PATIENCE_TICKS + BOLD_TICKS);
+        }
+        if let Some((input, yields)) = face_beast(state, patient) {
+            self.yielded_ticks += u32::from(yields);
             return PlayerInput {
                 command: hold(state, ToolKind::Spear),
                 ..input
@@ -553,8 +565,9 @@ fn evade(state: &GameState) -> Option<PlayerInput> {
     }
 }
 
-/// Stands up to an animal that attacks, and leaves the big ones alone as long as they only warn.
-fn face_beast(state: &GameState) -> Option<PlayerInput> {
+/// Stands up to an animal that attacks. As long as it only warns, a patient player leaves a big one
+/// alone and any other walks on. Also tells whether this gives way.
+fn face_beast(state: &GameState, patient: bool) -> Option<(PlayerInput, bool)> {
     let player = &state.player;
     let away = |animal: &Animal| animal.position.distance(player.position);
     let (animal, charges) = (state.animals.iter())
@@ -568,20 +581,22 @@ fn face_beast(state: &GameState) -> Option<PlayerInput> {
     let spec = animal.kind.spec();
     let input = facing(state, animal.position);
     if !charges && spec.max_hp > 50.0 {
-        return Some(PlayerInput {
+        let back = PlayerInput {
             movement: Vec2::NEG_Y,
             ..input
-        });
+        };
+        return patient.then_some((back, true));
     }
     let can_dodge = player.stamina >= DODGE_STAMINA && player.action == PlayerAction::Free;
     if charges && can_dodge && away(animal) < animal.kind.reach() + 0.9 {
-        return Some(PlayerInput {
+        let aside = PlayerInput {
             movement: Vec2::X,
             dodge: true,
             ..input
-        });
+        };
+        return Some((aside, false));
     }
-    Some(swing_at(state, animal.position, spec.speed))
+    Some((swing_at(state, animal.position, spec.speed), false))
 }
 
 /// Goes for whoever has just missed and is open now.
@@ -665,6 +680,10 @@ fn duel(state: &GameState, boss: &Boss) -> PlayerInput {
                     (Vec2::NEG_Y, false, last_moment && caught && can_dodge)
                 }
                 BossAttack::Charge => (Vec2::X, false, false),
+                // Nobody can jump on steep ground, so whoever is hurt walks out of reach as well.
+                BossAttack::Slam if state.player.hp < 0.7 * PLAYER_MAX_HP => {
+                    (Vec2::NEG_Y, last_moment, false)
+                }
                 BossAttack::Slam => (Vec2::ZERO, last_moment, false),
             };
             PlayerInput {
@@ -927,6 +946,7 @@ mod tests {
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
         state.settle(&sites.places);
         state.scatter_resources(&ground);
+        state.scatter_wreckage(&ground);
         state.open_lairs();
         let mut pilot = Pilot::default();
         let mut events = Vec::new();
@@ -987,6 +1007,7 @@ mod tests {
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
         state.settle(&sites.places);
         state.scatter_resources(&ground);
+        state.scatter_wreckage(&ground);
         state.open_lairs();
         let mut pilot = Pilot::default();
         let mut events = Vec::new();

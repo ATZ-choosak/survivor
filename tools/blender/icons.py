@@ -1012,6 +1012,30 @@ def building(kind, turn=0, fire=None):
     return make
 
 
+def thicker(by, light):
+    """For things so thin that they vanish at the size of a slot: every side moves out, and the color
+    gets lighter."""
+    for ob in [o for o in bpy.context.scene.objects if o.type == "MESH" and o.data.uv_layers]:
+        size = ob.matrix_world.median_scale
+        normals = [v.normal.copy() for v in ob.data.vertices]
+        for v, n in zip(ob.data.vertices, normals):
+            v.co += n * by / size
+        for m in ob.data.materials:
+            nodes, links = m.node_tree.nodes, m.node_tree.links
+            color = nodes["Principled BSDF"].inputs["Base Color"]
+            if color.links:
+                source, gain = color.links[0].from_socket, nodes.new("ShaderNodeVectorMath")
+                gain.operation, gain.inputs[1].default_value = "SCALE", (1, 1, 1)
+                gain.inputs["Scale"].default_value = light
+                links.new(source, gain.inputs[0])
+                links.new(gain.outputs[0], color)
+
+
+def arrow():
+    import_tool("arrow", (50, 0, 0))
+    thicker(0.007, 2.2)
+
+
 def held(name, turn=(0, 38, 0)):
     return lambda: import_tool(name, turn)
 
@@ -1049,13 +1073,14 @@ for name in ("knife", "club", "machete", "cutlass"):
 # These lie in the plane that the others are thin in.
 def bow():
     import_tool("bow", (32, 0, 0))
+    thicker(0.014, 2.4)
     m = mat((0.62, 0.58, 0.50), 0.8)
     a = math.radians(32)
     ends = [(0, math.cos(a) * -0.181 - math.sin(a) * z, math.sin(a) * -0.181 + math.cos(a) * z) for z in (-0.603, 0.603)]
-    rod(ends[0], ends[1], 0.0045, m)
+    rod(ends[0], ends[1], 0.009, m)
 
 
-ALL["bow"], ALL["arrow"] = (bow, (90, 6)), (held("arrow", (50, 0, 0)), (90, 6))
+ALL["bow"], ALL["arrow"] = (bow, (90, 6)), (arrow, (90, 6))
 ALL["crossbow"] = (crossbow, (0, 10))
 ALL["torch"] = (torch((1.0, 0.20, 0.02), (1.0, 0.50, 0.04)), (0, 6))
 ALL["phosphor_torch"] = (torch((0.02, 0.75, 0.50), (0.25, 1.0, 0.75)), (0, 6))
