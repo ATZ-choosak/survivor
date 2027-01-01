@@ -1,16 +1,24 @@
 //! How a new game begins: the storm, the beach, whoever takes the ship apart, and getting up. It
-//! is played by copies of the game that is about to begin, which itself does not move on.
+//! is played by copies of the game that is about to begin, which itself does not move on. How it
+//! ends is in `ending`.
 
 use glam::{EulerRot, Quat, Vec2, Vec3, Vec3Swizzles};
 use sim::{DayPhase, GameState, ShipPart, Shower, Weather, config};
 use worldgen::{Heightmap, SEA_LEVEL};
+
+use ending::Ending;
 
 use crate::{
     audio::{Cue, Sound},
     camera::Camera,
     figures::Model,
     session::{EYE_HEIGHT, Session},
+    ui::story,
 };
+
+mod ending;
+
+pub use ending::HELM;
 
 /// When each part begins, in seconds.
 const ON_DECK: f32 = 9.0;
@@ -29,14 +37,17 @@ const CAPTIONS: [(f32, f32); 6] = [
     (44.5, 49.6),
 ];
 
-/// Where somebody is who carries a part of the ship away.
+/// Most creatures at a time.
+pub const CAST: usize = 7;
+
+/// Where a creature is, and what it carries.
 #[derive(Debug, Clone, Copy)]
-pub struct Thief {
+pub struct Actor {
     pub model: Model,
     pub at: Vec3,
     pub facing: Vec2,
-    /// What it carries, and how high.
-    pub loot: ShipPart,
+    /// A part of the ship, and how high it is carried.
+    pub loot: Option<ShipPart>,
     pub height: f32,
     pub speed: f32,
 }
@@ -50,14 +61,27 @@ pub enum Hands {
     Push { share: f32, ground: f32 },
     /// Are looked at from both sides, from 0 to 1.
     Look { share: f32 },
+    /// Hold the wheel, which is there before the eyes, tilted and turned this far.
+    Helm { wheel: Vec3, tilt: f32, turn: f32 },
+}
+
+/// A ship in the waves.
+#[derive(Debug, Clone, Copy)]
+pub struct Sailing {
+    /// On the surface of the sea.
+    pub at: Vec3,
+    pub facing: Vec2,
+    pub lean: Quat,
 }
 
 /// What is different from a usual game in one frame.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Staging {
-    /// How far up the ship is in the waves and how it leans, or nothing if it lies on the beach.
-    pub afloat: Option<(f32, Quat)>,
-    pub thieves: [Option<Thief>; 3],
+    /// Where the ship sails, or nothing if it lies on the beach.
+    pub afloat: Option<Sailing>,
+    /// Whether the sky is black with clouds.
+    pub storm: bool,
+    pub cast: [Option<Actor>; CAST],
     pub hands: Option<Hands>,
     /// What stands in the fog: where its feet are, and how far it has come out, from 0 to 1.
     pub giant: Option<(Vec3, Vec2, f32)>,
@@ -75,10 +99,57 @@ pub struct Shot {
     /// How black everything is, from 0 to 1.
     pub dark: f32,
     /// Which words are shown, and how clearly.
-    pub caption: Option<(usize, f32)>,
+    pub caption: Option<(&'static str, f32)>,
 }
 
-pub struct Cutscene {
+/// A film that is played instead of the game.
+pub enum Cutscene {
+    Opening(Box<Opening>),
+    Ending(Box<Ending>),
+}
+
+impl Cutscene {
+    pub fn opening(game: &Session, map: &Heightmap) -> Self {
+        Self::Opening(Box::new(Opening::new(game, map)))
+    }
+
+    pub fn ending(game: &Session, map: &Heightmap) -> Self {
+        Self::Ending(Box::new(Ending::new(game, map)))
+    }
+
+    /// For still pictures.
+    pub fn skip_to(&mut self, seconds: f32) {
+        match self {
+            Self::Opening(film) => film.skip_to(seconds),
+            Self::Ending(film) => film.skip_to(seconds),
+        }
+    }
+
+    /// Goes on, and adds what is to be heard since the last frame. Returns whether it is over.
+    pub fn advance(&mut self, seconds: f32, cues: &mut Vec<Cue>) -> bool {
+        match self {
+            Self::Opening(film) => film.advance(seconds, cues),
+            Self::Ending(film) => film.advance(seconds, cues),
+        }
+    }
+
+    /// What is seen at the moment.
+    pub fn stage<'a>(&'a self, game: &'a Session) -> &'a Session {
+        match self {
+            Self::Opening(film) => film.stage(game),
+            Self::Ending(film) => film.stage(),
+        }
+    }
+
+    pub fn shot(&self, map: &Heightmap) -> Shot {
+        match self {
+            Self::Opening(film) => film.shot(map),
+            Self::Ending(film) => film.shot(map),
+        }
+    }
+}
+
+pub struct Opening {
     seconds: f32,
     /// The night of the storm, with the whole ship out at sea.
     storm: Session,
@@ -114,11 +185,25 @@ fn turn(from: f32, to: f32, share: f32) -> f32 {
     from + way * share
 }
 
+/// How a ship moves in waves of this strength: up and down, and the way it leans.
+fn swell(t: f32, strength: f32) -> (f32, Quat) {
+    let up = 0.30 * (t * 0.95).sin() + 0.12 * (t * 1.73 + 1.0).sin();
+    let pitch = 0.17 * (t * 0.95 + 1.2).sin() + 0.05 * (t * 2.1).sin();
+    let roll = 0.20 * (t * 0.71).sin() + 0.06 * (t * 1.9 + 0.5).sin();
+    let lean = Quat::from_euler(EulerRot::XZY, pitch * strength, roll * strength, 0.0);
+    (up * strength, lean)
+}
+
+/// How far the wheel is turned.
+pub fn helm(t: f32) -> f32 {
+    0.35 * (t * 0.8).sin()
+}
+
 fn heading(from: Vec3, to: Vec3) -> f32 {
     Camera::facing(from, to).yaw
 }
 
-impl Cutscene {
+impl Opening {
     /// Copies the game, so make it when a game begins and not during one.
     pub fn new(game: &Session, map: &Heightmap) -> Self {
         let state = game.state();
@@ -173,8 +258,7 @@ impl Cutscene {
         self.seconds
     }
 
-    /// Goes on, and adds what is to be heard since the last frame. Returns whether it is over.
-    pub fn advance(&mut self, seconds: f32, cues: &mut Vec<Cue>) -> bool {
+    fn advance(&mut self, seconds: f32, cues: &mut Vec<Cue>) -> bool {
         let before = self.seconds;
         self.seconds += seconds;
         let now = self.seconds;
@@ -231,15 +315,11 @@ impl Cutscene {
 
     /// How the ship moves in the waves: up and down, and the way it leans.
     fn waves(&self) -> (f32, Quat) {
-        let t = self.seconds;
-        let up = 0.30 * (t * 0.95).sin() + 0.12 * (t * 1.73 + 1.0).sin();
-        let pitch = 0.17 * (t * 0.95 + 1.2).sin() + 0.05 * (t * 2.1).sin();
-        let roll = 0.20 * (t * 0.71).sin() + 0.06 * (t * 1.9 + 0.5).sin();
-        (up, Quat::from_euler(EulerRot::XZY, pitch, roll, 0.0))
+        swell(self.seconds, 1.0)
     }
 
     /// Where the thief with this number is: from the ship to the forest, past the player.
-    fn thief(&self, number: usize, seconds: f32) -> Thief {
+    fn thief(&self, number: usize, seconds: f32) -> Actor {
         // Across the view of the player, towards the middle of the island.
         let view = (self.ship - self.spawn).xz().normalize_or(Vec2::X);
         let across = view.perp();
@@ -252,11 +332,11 @@ impl Cutscene {
         let gone = (seconds - begins).max(0.0) * speed;
         // Starts beside the hull, on the side that is seen.
         let at = self.ship.xz() - view * (lane + gone * 0.12) + inland * (gone - 4.0);
-        Thief {
+        Actor {
             model,
             at: Vec3::new(at.x, 0.0, at.y),
             facing: inland,
-            loot,
+            loot: Some(loot),
             height,
             speed: if gone > 0.0 { speed } else { 0.0 },
         }
@@ -265,16 +345,16 @@ impl Cutscene {
     pub fn shot(&self, map: &Heightmap) -> Shot {
         let t = self.seconds;
         let ground = |at: Vec3| at.with_y(map.height_at(at.x, at.z));
-        let caption = (CAPTIONS.iter().enumerate()).find_map(|(index, &(from, to))| {
+        let caption = (CAPTIONS.iter().zip(story::intro())).find_map(|(&(from, to), words)| {
             let clear = hump(from, from + 0.8, to - 0.8, to, t);
-            (clear > 0.0).then_some((index, clear))
+            (clear > 0.0).then_some((words, clear))
         });
         let mut staging = Staging::default();
         let mut lids = 1.0;
         let dark;
         let camera = if t < ASHORE - 1.0 {
             let (up, lean) = self.waves();
-            staging.afloat = Some((up, lean));
+            staging.storm = true;
             // The flash, and the one that follows it.
             for at in [2.5, 5.9, 11.3, 14.6, STRUCK - 0.2] {
                 let since = t - at;
@@ -291,6 +371,11 @@ impl Cutscene {
                 .max(hump(ON_DECK - 0.5, ON_DECK, ON_DECK, ON_DECK + 0.6, t))
                 .max(smooth(STRUCK + 0.35, STRUCK + 0.75, t));
             let middle = self.sea + Vec3::Y * up;
+            staging.afloat = Some(Sailing {
+                at: middle,
+                facing: config::SHIP_FACING,
+                lean,
+            });
             if t < ON_DECK {
                 // From the crest of another wave.
                 let way = Vec2::from_angle(0.9 + t * 0.035).rotate(-self.towards);
@@ -343,9 +428,9 @@ impl Cutscene {
             };
             dark = 1.0 - smooth(ASHORE + 0.2, ASHORE + 1.0, t);
             if t < ASLEEP {
-                for (number, place) in staging.thieves.iter_mut().enumerate() {
+                for (number, place) in staging.cast[..3].iter_mut().enumerate() {
                     let thief = self.thief(number, t);
-                    *place = Some(Thief {
+                    *place = Some(Actor {
                         at: ground(thief.at),
                         ..thief
                     });
@@ -431,7 +516,7 @@ mod tests {
     fn it_ends_where_the_game_begins() {
         let world = Generated::new(2).expect("the island is fine").world;
         let game = Session::new(&world.map, &world.sites, None);
-        let mut scene = Cutscene::new(&game, &world.map);
+        let mut scene = Opening::new(&game, &world.map);
         let mut cues = Vec::new();
         let mut before: Option<Camera> = None;
         let mut frames = 0;

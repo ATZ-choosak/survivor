@@ -17,7 +17,7 @@ use worldgen::Heightmap;
 use crate::{
     camera::Camera,
     collision,
-    cutscene::Staging,
+    cutscene::{Hands, Staging},
     felling::{Chip, Flying},
     figures::{Act, Figures, Look, Model, Who},
     models::Shape,
@@ -410,7 +410,13 @@ impl Shapes {
             Some(plan) => self.lair(plan, state, time),
             None => {
                 match staging.and_then(|staging| staging.afloat) {
-                    Some(waves) => self.ship_at_sea(state.shipyard.position, waves, time),
+                    Some(sailing) => {
+                        let helm = match staging.and_then(|staging| staging.hands) {
+                            Some(Hands::Helm { turn, .. }) => turn,
+                            _ => crate::cutscene::helm(time),
+                        };
+                        self.ship_at_sea(&sailing, helm, time);
+                    }
                     None => self.ship(state, map, time),
                 }
                 self.entrances(state, map, time);
@@ -497,7 +503,7 @@ impl Shapes {
 
     /// What only a cutscene shows.
     fn staging(&mut self, staging: &Staging, camera: &Camera, time: f32) {
-        for (index, thief) in staging.thieves.iter().enumerate() {
+        for (index, thief) in staging.cast.iter().enumerate() {
             let Some(thief) = thief else {
                 continue;
             };
@@ -505,20 +511,23 @@ impl Shapes {
             let who = Who::Actor(index);
             let look = Look::default();
             (self.figures).show(who, thief.model, thief.at, thief.facing, act, look);
+            let Some(loot) = thief.loot else {
+                continue;
+            };
             // Across the back.
             let back = Pose::new(thief.at, thief.facing).joint(
                 v(0.0, thief.height + 0.04 * (time * 7.0).sin(), 0.15),
                 Quat::from_euler(glam::EulerRot::YXZ, 1.2, 0.25, 0.1),
             );
-            self.props.push(back.prop(Prop::of_part(thief.loot)));
+            self.props.push(back.prop(Prop::of_part(loot)));
         }
-        self.storm = staging.afloat.is_some();
+        self.storm = staging.storm;
         if let Some((at, facing, out)) = staging.giant {
             let look = Look {
                 scale: GIANT,
                 ..Look::default()
             };
-            let (who, act) = (Who::Actor(staging.thieves.len()), Act::Go { speed: 0.0 });
+            let (who, act) = (Who::Actor(staging.cast.len()), Act::Go { speed: 0.0 });
             (self.figures).show(who, Model::Lord, at, facing, act, look);
             let pose = Pose::new(at, facing);
             for side in [-0.11, 0.11] {

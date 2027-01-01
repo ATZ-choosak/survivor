@@ -272,6 +272,7 @@ fn capture(
         Some(StillScreen::Dead) => Some(Screen::Dead),
         Some(StillScreen::Escaped) => Some(Screen::Escaped),
         Some(StillScreen::Intro) => Some(Screen::Intro),
+        Some(StillScreen::Outro) => Some(Screen::Outro),
         Some(StillScreen::Note) => {
             session.arrange(|state, _| state.notes.extend(sim::NoteId::ALL.into_iter().take(4)));
             session.key(KeyCode::KeyJ, true, true);
@@ -301,11 +302,14 @@ fn capture(
     let mut shapes = Shapes::default();
     let hands = screen.is_none_or(Screen::has_unfinished_game);
     let map = &world.map;
-    let cutscene = (screen == Some(Screen::Intro)).then(|| {
-        let mut cutscene = Cutscene::new(&session, map);
+    let mut cutscene = match screen {
+        Some(Screen::Intro) => Some(Cutscene::opening(&session, map)),
+        Some(Screen::Outro | Screen::Escaped) => Some(Cutscene::ending(&session, map)),
+        _ => None,
+    };
+    if let Some(cutscene) = &mut cutscene {
         cutscene.skip_to(options.moment);
-        cutscene
-    });
+    }
     let shot = cutscene.as_ref().map(|cutscene| cutscene.shot(map));
     let (stage, camera, seconds) = match (&cutscene, &shot) {
         (Some(cutscene), Some(shot)) => {
@@ -430,7 +434,9 @@ impl Running {
         let ui = Ui::new(Some(&window), renderer.max_texture_side());
 
         let (start, purpose) = if options.is_test() {
-            (Start::Test, Purpose::Play)
+            let story = options.film() == Some(StillScreen::Intro);
+            let purpose = if story { Purpose::Story } else { Purpose::Play };
+            (Start::Test, purpose)
         } else {
             (Start::Backdrop, Purpose::Backdrop)
         };
@@ -527,7 +533,7 @@ impl Running {
         let grab = self.mouse_is_for_game() && self.start != Start::Test && self.window.has_focus();
         self.set_mouse_look(grab);
         self.screen_since = Instant::now();
-        if before == Screen::Intro {
+        if before == Screen::Intro || before == Screen::Escaped {
             self.cutscene = None;
             // What happened in there is no news for the game.
             self.audio.forget();
@@ -662,7 +668,14 @@ impl Running {
             }
         };
         self.audio.forget();
-        self.cutscene = (self.start == Start::New).then(|| Cutscene::new(&session, &world.map));
+        let film = match self.start {
+            Start::New => Some(StillScreen::Intro),
+            Start::Test => self.options.film(),
+            Start::Saved | Start::Backdrop => None,
+        };
+        self.cutscene =
+            (film == Some(StillScreen::Intro)).then(|| Cutscene::opening(&session, &world.map));
+        let ends = film == Some(StillScreen::Outro);
         self.session = Some(session);
         self.feed = Feed::default();
         self.act(if refused {
@@ -672,6 +685,9 @@ impl Running {
         });
         if self.start == Start::New {
             self.save_game();
+        }
+        if ends {
+            self.end_game();
         }
         // The player may have gone elsewhere while the island was made.
         if !self.window.has_focus() {
@@ -715,7 +731,11 @@ impl Running {
         if !self.screen.is_playing() {
             let step = elapsed.min(Duration::from_millis(250));
             let mut over = false;
-            let plays = self.screen == Screen::Intro && self.window.has_focus();
+            let watched = self.window.has_focus() || self.options.demo.is_some();
+            let plays = match self.screen {
+                Screen::Intro | Screen::Outro | Screen::Escaped => watched,
+                _ => false,
+            };
             if plays && let Some(cutscene) = &mut self.cutscene {
                 let before = std::ptr::from_ref(cutscene.stage(session));
                 over = cutscene.advance(step.as_secs_f32(), &mut self.cues);
@@ -728,7 +748,7 @@ impl Running {
             if plays || !self.screen.has_unfinished_game() {
                 self.idle_seconds += step.as_secs_f64();
             }
-            if over {
+            if over && matches!(self.screen, Screen::Intro | Screen::Outro) {
                 self.act(Action::Back);
             }
             return;
@@ -756,16 +776,26 @@ impl Running {
             if self.start != Start::Test {
                 self.retire_save("finished");
             }
-            self.act(Action::Escaped);
+            self.end_game();
         } else if morning && self.start != Start::Test {
             self.save_game();
         }
     }
 
+    /// Shows how the ship gets away.
+    fn end_game(&mut self) {
+        if let (Some(session), Some(world)) = (&self.session, &self.world) {
+            self.cutscene = Some(Cutscene::ending(session, &world.map));
+            self.audio.forget();
+        }
+        self.act(Action::Escaped);
+    }
+
     /// What the cutscene shows, while there is one.
     fn shot(&self) -> Option<Shot> {
         let (cutscene, world) = (self.cutscene.as_ref()?, self.world.as_ref()?);
-        (self.screen == Screen::Intro).then(|| cutscene.shot(&world.map))
+        matches!(self.screen, Screen::Intro | Screen::Outro | Screen::Escaped)
+            .then(|| cutscene.shot(&world.map))
     }
 
     fn camera(&self, shot: Option<&Shot>) -> Camera {
@@ -779,6 +809,7 @@ impl Running {
             | Screen::Settings(Origin::MainMenu) => backdrop_camera(world, self.idle_seconds),
             Screen::Loading(_)
             | Screen::Intro
+            | Screen::Outro
             | Screen::Playing
             | Screen::Paused
             | Screen::Settings(Origin::Paused)
@@ -824,6 +855,7 @@ impl Running {
             | Screen::Loading(_) => self.audio.leave(),
             Screen::Settings(Origin::Paused)
             | Screen::Intro
+            | Screen::Outro
             | Screen::Playing
             | Screen::Paused
             | Screen::Dead
@@ -832,7 +864,7 @@ impl Running {
         let unseen =
             matches!(self.screen, Screen::Dead | Screen::Escaped) && !self.window.has_focus();
         let heard = match self.screen {
-            Screen::Intro => self.window.has_focus(),
+            Screen::Intro | Screen::Outro => self.window.has_focus() || self.options.demo.is_some(),
             screen => screen.is_playing() || !screen.has_unfinished_game(),
         };
         self.audio.pause(unseen || !heard);
@@ -1126,7 +1158,7 @@ impl Running {
             (&mut self.session, &self.world, self.screen.is_playing())
         else {
             let skips = matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter);
-            if self.screen == Screen::Intro && skips && pressed && fresh {
+            if matches!(self.screen, Screen::Intro | Screen::Outro) && skips && pressed && fresh {
                 self.act(Action::Back);
             }
             return;

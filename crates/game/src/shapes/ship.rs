@@ -5,7 +5,10 @@ use sim::{GameState, Node, RunState, ShipPart, ShipUpgrade, config};
 use worldgen::Heightmap;
 
 use super::*;
-use crate::models::hull_point;
+use crate::{
+    cutscene::{HELM, Sailing},
+    models::hull_point,
+};
 
 /// The keel lies on blocks this high.
 const LIFT: f32 = 0.55;
@@ -194,14 +197,11 @@ impl Shapes {
 }
 
 impl Shapes {
-    /// The ship before it was wrecked, in the waves: how far up it is, and how it leans.
-    pub(super) fn ship_at_sea(&mut self, place: Vec3, (up, lean): (f32, Quat), time: f32) {
-        let pose = Pose::new(place, config::SHIP_FACING).joint(Vec3::Y * (up - DRAUGHT), lean);
+    /// The ship before it was wrecked, or repaired.
+    pub(super) fn ship_at_sea(&mut self, sailing: &Sailing, helm: f32, time: f32) {
+        let pose = Pose::new(sailing.at, sailing.facing).joint(Vec3::NEG_Y * DRAUGHT, sailing.lean);
         self.props.push(pose.prop(Prop::WholeShip));
-        let helm = pose.joint(
-            v(0.0, 2.26, 2.85),
-            Quat::from_rotation_z(0.5 * (time * 0.8).sin()),
-        );
+        let helm = pose.joint(HELM + Vec3::Y * DRAUGHT, Quat::from_rotation_z(helm));
         self.props.push(helm.prop(Prop::Rudder));
         // At the lanterns of the model, see tools/blender/ship.py.
         for (at, brightness) in [(v(0.0, 2.86, 4.42), 1.5), (v(0.24, 2.66, -0.42), 1.1)] {

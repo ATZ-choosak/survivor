@@ -22,12 +22,15 @@ pub fn intro() -> [&'static str; 6] {
     ]
 }
 
-pub fn ending() -> &'static str {
-    tr(
-        "The engine drowns out the screaming on the beach. The hull scrapes over the reef one last time.\n\
-         The fog opens, and the stars are back where they belong.\n\
-         Behind you there is no island. Only water, and the pages in your pocket.",
-    )
+/// What is said while the ship gets away.
+pub fn outro() -> [&'static str; 5] {
+    [
+        tr("The lines are off. The whole beach comes running."),
+        tr("The hull scrapes over the reef one last time.\nAfter that there is only deep water."),
+        tr("It stands there and watches me go. It does not follow."),
+        tr("At sunrise the compass stops spinning."),
+        tr("I look back once. There is no island.\nOnly water, and the pages in my pocket."),
+    ]
 }
 
 pub fn epitaph() -> &'static str {

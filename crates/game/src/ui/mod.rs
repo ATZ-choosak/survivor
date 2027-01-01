@@ -238,6 +238,7 @@ fn show(ui: &mut egui::Ui, model: &mut Model) {
             | Screen::Settings(Origin::MainMenu)
             | Screen::Loading(_)
             | Screen::Intro
+            | Screen::Outro
             | Screen::Dead
             | Screen::Escaped => {}
         }
@@ -248,7 +249,7 @@ fn show(ui: &mut egui::Ui, model: &mut Model) {
         Screen::Credits => menus::credits(ui, model),
         Screen::Settings(_) => options::show(ui, model),
         Screen::Loading(_) => menus::loading(ui),
-        Screen::Intro => menus::intro(ui, model),
+        Screen::Intro | Screen::Outro => menus::film(ui, model),
         Screen::Playing => {}
         Screen::Paused => menus::paused(ui, model),
         Screen::Dead => menus::dead(ui, model),

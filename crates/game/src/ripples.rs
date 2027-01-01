@@ -56,6 +56,16 @@ impl Ripples {
         }
     }
 
+    /// Moves on without a player, with a new ring at a place in the water.
+    pub fn stir(&mut self, seconds: f32, ring: Option<(Vec2, f32)>) {
+        for ring in &mut self.rings {
+            ring.age += seconds;
+        }
+        if let Some((at, strength)) = ring {
+            self.add(at, strength);
+        }
+    }
+
     pub fn notice(&mut self, event: &GameEvent, state: &GameState) {
         if let GameEvent::Splashed { speed } = event {
             self.add(state.player.position.xz(), (0.45 + 0.12 * speed).min(1.6));

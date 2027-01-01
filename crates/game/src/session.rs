@@ -243,6 +243,11 @@ impl Session {
         &self.ripples
     }
 
+    /// Moves the water on in a cutscene, in which nothing else does.
+    pub fn stir(&mut self, seconds: f32, ring: Option<(glam::Vec2, f32)>) {
+        self.ripples.stir(seconds, ring);
+    }
+
     /// What the hands do besides holding something.
     pub fn gestures(&self) -> &Gestures {
         &self.gestures

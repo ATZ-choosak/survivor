@@ -31,11 +31,13 @@ files:
                           shrine, tower, old-camp, stone-circle, animals, shower, snowfall,
                           reef, sunken-ship, shark, markers, house, blueprints, swim, wade,
                           fishing, prowlers, pounce, book-pack, book-house or book-food
-  --demo SPEED          the game plays itself, this many times as fast, from 1 to 16
+  --demo SPEED          the game plays itself, this many times as fast, from 1 to 16; begins with
+                          the intro unless there is a scene, pose or time
   --capture FILE.bmp    save one 1920x1080 frame and exit
   --screen NAME         draw this screen over the capture: loading, menu, new, credits, settings, hud,
-                          craft, pause, dead, escaped, intro or note
-  --moment SECONDS      how far the intro is in the capture, from 0 to 60
+                          craft, pause, dead, escaped, intro, outro or note. Without a capture only
+                          intro and outro, which are played
+  --moment SECONDS      how far the intro or outro is in the capture, from 0 to 60
   --thai                in Thai";
 
 /// The UI to draw over a capture.
@@ -52,6 +54,7 @@ pub enum StillScreen {
     Dead,
     Escaped,
     Intro,
+    Outro,
     /// A page of the journal.
     Note,
 }
@@ -70,6 +73,7 @@ impl StillScreen {
             "dead" => Self::Dead,
             "escaped" => Self::Escaped,
             "intro" => Self::Intro,
+            "outro" => Self::Outro,
             "note" => Self::Note,
             _ => return None,
         })
@@ -163,10 +167,20 @@ impl Options {
                 _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
             }
         }
-        if options.screen.is_some() && options.capture.is_none() {
-            return Err(format!("--screen only works with --capture\n{USAGE}"));
+        let film = matches!(
+            options.screen,
+            None | Some(StillScreen::Intro | StillScreen::Outro)
+        );
+        if !film && options.capture.is_none() {
+            return Err(format!("this --screen only works with --capture\n{USAGE}"));
         }
         Ok(options)
+    }
+
+    /// The film that a test run begins with.
+    pub fn film(&self) -> Option<StillScreen> {
+        let plain = self.scene.is_none() && self.pose.is_none() && self.time.is_none();
+        (self.screen).or((self.demo.is_some() && plain).then_some(StillScreen::Intro))
     }
 
     /// Whether this run is a test, which must not touch the files of the player.
@@ -177,6 +191,7 @@ impl Options {
             || self.quality.is_some()
             || self.scene.is_some()
             || self.demo.is_some()
+            || self.screen.is_some()
             || self.capture.is_some()
     }
 }

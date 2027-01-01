@@ -221,8 +221,8 @@ pub fn loading(ui: &mut egui::Ui) {
 }
 
 /// The story, over black. Any key goes on.
-/// What lies over the cutscene of a new game: eyelids, words and how to skip it.
-pub fn intro(ui: &mut egui::Ui, model: &mut Model) {
+/// What lies over a cutscene: eyelids, words and how to skip it.
+pub fn film(ui: &mut egui::Ui, model: &mut Model) {
     let Some(shot) = model.shot else {
         return;
     };
@@ -273,15 +273,18 @@ pub fn intro(ui: &mut egui::Ui, model: &mut Model) {
         painter.rect_filled(rect, 0.0, Color32::BLACK);
     }
     let pen = Pen { painter, screen };
-    if let Some((index, clear)) = shot.caption {
+    if let Some((words, clear)) = shot.caption {
         let color = Color32::from_white_alpha((clear * 255.0) as u8);
         let bottom = screen.bottom() - bar - 30.0;
-        let lines = story::intro()[index].lines();
+        let lines = words.lines();
         let count = lines.clone().count();
         for (i, line) in lines.enumerate() {
             let at = egui::pos2(center.x, bottom - 36.0 * (count - 1 - i) as f32);
             pen.text(at, egui::Align2::CENTER_BOTTOM, line, 25.0, color);
         }
+    }
+    if model.screen == crate::screens::Screen::Escaped {
+        return;
     }
     let at = screen.right_bottom() - egui::vec2(26.0, bar / 2.0);
     let skip = tr("[Space] Skip");
@@ -355,16 +358,15 @@ pub fn dead(ui: &mut egui::Ui, model: &mut Model) {
 }
 
 pub fn escaped(ui: &mut egui::Ui, model: &mut Model) {
+    film(ui, model);
     let day = model
         .game
         .map(|game| game.session.state().day_night.day)
         .unwrap_or(1);
     let commands = &mut model.commands;
-    centered(ui, "escaped", 760.0, |ui| {
+    centered(ui, "escaped", 520.0, |ui| {
         ui.vertical_centered(|ui| {
             title(ui, tr("You escaped the island!"));
-            ui.label(RichText::new(story::ending()).line_height(Some(34.0)));
-            ui.add_space(8.0);
             ui.label(say!("It took you {} days", day));
         });
         ui.add_space(8.0);

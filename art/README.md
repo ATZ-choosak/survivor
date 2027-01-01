@@ -120,6 +120,8 @@
 
 `knife`, `club`, `machete`, `cutlass`, `bow`, `arrow`, `barrel` และ `chest` ใน `art/models/tools` มาจาก [Sketchfab](https://sketchfab.com) แปลงด้วย `tools/blender/sketchfab.py -- โฟลเดอร์ ชื่อ` (วางไฟล์ไว้ที่ `โฟลเดอร์/ชื่อ/*.glb`) ซึ่ง**เขียนทับไฟล์นั้น** ชุดที่ปั้นเองก่อนหน้านี้ยังสร้างกลับได้ด้วย `tools/blender/arms.py -- ชื่อ` ทั้งสองทางตามด้วย `cook.py -- skins ชื่อ` ด้ามชี้ขึ้นตาม +Z มือจับที่จุดกำเนิด คมหันไป -X สายธนูไม่อยู่ในโมเดล เพราะเกมวาดเองให้ตามมือ ถ้าเปลี่ยนรูปธนูต้องแก้ตำแหน่งปลายสายใน `Shapes::string` และใน `bow()` ของ `icons.py`
 
+`whole_ship`, `rudder`, `sail` และ `engine` ใน `art/models/ship_parts` ปั้นด้วย `tools/blender/ship.py -- ชื่อ` ซึ่ง**เขียนทับไฟล์นั้น** ตามด้วย `cook.py -- props` ตำแหน่งตะเกียงและพวงมาลัยต้องตรงกับ `shapes/ship.rs` และ `HELM` ใน `cutscene/ending.rs`
+
 | ชื่อในเกม | โมเดลต้นฉบับ | ผู้สร้าง | สัญญา |
 |---|---|---|---|
 | `knife` | [Old Survival Knife](https://sketchfab.com/3d-models/42496f36f25841ecae7814713cfd4db6) | Vishal_R | CC BY 4.0 |

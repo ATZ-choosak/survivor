@@ -16,6 +16,8 @@ pub enum Screen {
     Playing,
     Paused,
     Dead,
+    /// The ship gets away.
+    Outro,
     Escaped,
 }
 
@@ -82,7 +84,8 @@ impl Screen {
             (Self::Playing, A::Back | A::LostFocus) => Self::Paused,
             (Self::Paused, A::Back) => Self::Playing,
             (Self::Playing, A::Died) => Self::Dead,
-            (Self::Playing, A::Escaped) => Self::Escaped,
+            (Self::Playing, A::Escaped) => Self::Outro,
+            (Self::Outro, A::Back) => Self::Escaped,
             (Self::Paused | Self::Dead | Self::Escaped, A::ToMainMenu) => Self::MainMenu,
             (screen, _) => screen,
         }
@@ -102,6 +105,7 @@ impl Screen {
             | Self::Settings(Origin::MainMenu)
             | Self::Loading(_)
             | Self::Dead
+            | Self::Outro
             | Self::Escaped => false,
         }
     }
@@ -111,7 +115,7 @@ impl Screen {
 mod tests {
     use super::*;
 
-    const SCREENS: [Screen; 13] = [
+    const SCREENS: [Screen; 14] = [
         Screen::MainMenu,
         Screen::NewGame,
         Screen::Credits,
@@ -124,6 +128,7 @@ mod tests {
         Screen::Playing,
         Screen::Paused,
         Screen::Dead,
+        Screen::Outro,
         Screen::Escaped,
     ];
 
@@ -155,7 +160,10 @@ mod tests {
             run(playing, &[A::Died, A::StartGame, A::WorldReady]),
             Screen::Playing
         );
-        assert_eq!(run(playing, &[A::Escaped, A::ToMainMenu]), Screen::MainMenu);
+        assert_eq!(
+            run(playing, &[A::Escaped, A::Back, A::ToMainMenu]),
+            Screen::MainMenu
+        );
     }
 
     #[test]

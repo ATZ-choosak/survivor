@@ -566,6 +566,22 @@ impl Shapes {
                 }
                 (head, right, mirrored_arm(right))
             }
+            Hands::Helm { wheel, tilt, turn } => {
+                // On the rim, at ten and two, and a little along with it.
+                let rim = |angle: f32| {
+                    let (sin, cos) = (angle - turn * 0.5).sin_cos();
+                    wheel + Quat::from_rotation_x(tilt) * v(sin * 0.40, cos * 0.40, 0.05)
+                };
+                let hold = |angle: f32| {
+                    let at = rim(angle);
+                    let at = at.with_x(at.x.abs());
+                    let mut hand = arm(at, wrist_turn(0.15, 0.95));
+                    hand.elbow = v(0.44, -0.66, -0.16);
+                    hand.does(HandClip::Grip, None);
+                    hand
+                };
+                (head, hold(0.85), mirrored_arm(hold(-0.85)))
+            }
             Hands::Push { share, ground } => {
                 // Flat on the sand, and then off it.
                 let low = (0.05 - ground).max(-0.80);
