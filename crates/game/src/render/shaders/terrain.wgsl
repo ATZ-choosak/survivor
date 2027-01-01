@@ -61,7 +61,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             bend += (small.normal + large.normal - 2.0 * up) * (1.0 - green);
         }
         if green > 0.0 {
-            let small = detail(GRASS_LAYER, in.world / 1.7, up, dx / 1.7, dy / 1.7, 0.8);
+            var small = detail(GRASS_LAYER, in.world / 1.7, up, dx / 1.7, dy / 1.7, 0.8);
+            if ground.moss > 0.0 {
+                let moss = detail(MOSS_LAYER, in.world / 2.1, up, dx / 2.1, dy / 2.1, 0.9);
+                small.tint = mix(small.tint, moss.tint, ground.moss);
+                small.normal = mix(small.normal, moss.normal, ground.moss);
+            }
             // Its pattern would show from afar.
             let shown = textured * (1.0 - smoothstep(15.0, 45.0, distance));
             let earth = detail(SOIL_LAYER, in.world / 2.3, up, dx / 2.3, dy / 2.3, 0.9);
@@ -150,6 +155,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let drifts = 0.92 + 0.16 * value_noise(at * 0.6);
         albedo = mix(albedo, SNOW * drifts, snow);
         normal = normalize(mix(normal, flat_normal, 0.75 * snow));
+        if textured > 0.0 {
+            let up = vec3<f32>(0.0, 1.0, 0.0);
+            let crust = detail(SNOW_LAYER, in.world / 4.3, up, dx / 4.3, dy / 4.3, 2.6);
+            albedo *= mix(vec3<f32>(1.0), crust.tint, snow * textured);
+            normal = normalize(normal + (crust.normal - up) * snow * textured);
+        }
     }
 
     // Slopes that face away from the light need no shadow, and lookups there are unreliable.

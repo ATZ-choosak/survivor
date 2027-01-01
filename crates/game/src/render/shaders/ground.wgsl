@@ -18,6 +18,8 @@ struct Ground {
     steep: f32,
     // Share of the green part where earth shows.
     bare: f32,
+    // Share of the green part where moss grows between the trees.
+    moss: f32,
     snow: f32,
     grass: vec3<f32>,
     // Noise that others build on.
@@ -38,6 +40,7 @@ fn ground_at(at: vec2<f32>, height: f32, up: f32) -> Ground {
     let patches = value_noise(at * 0.16 + 7.0);
     let dry = 0.7 * smoothstep(0.50, 0.88, out.wide * 0.55 + patches * 0.45 - 0.18 * thicket);
     out.grass = mix(mix(GRASS, DRY_GRASS, dry), DEEP_GRASS, 0.75 * smoothstep(0.0, 1.0, thicket + patches * 0.5));
+    out.moss = smoothstep(0.0, 1.0, thicket + patches * 0.5) * smoothstep(5.0, 10.0, height) * (1.0 - smoothstep(TREE_LINE - 22.0, TREE_LINE, height));
     // Beaten paths and hollows without grass.
     let open = value_noise(at * 0.22 + 91.0) * 0.7 + out.rough * 0.3;
     out.bare = smoothstep(0.50, 0.74, open + 0.17 * thicket);

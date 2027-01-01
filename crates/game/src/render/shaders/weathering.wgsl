@@ -12,7 +12,7 @@ struct Surface {
 fn weathered(layer: i32, base: vec3<f32>, texture: Detail, wear: f32, own: f32, d: vec3<f32>) -> Surface {
     let shade = 0.82 + 0.36 * own;
     switch layer {
-        case PLANK_LAYER, BARK_LAYER: {
+        case PLANK_LAYER, BARK_LAYER, THATCH_LAYER: {
             // Weathered or charred.
             let char = smoothstep(1.05 - wear, 1.25 - wear, noise3(d * 7.0) + 0.25);
             let color = mix(base * texture.tint * shade, vec3<f32>(0.018, 0.015, 0.013), char * 0.9);

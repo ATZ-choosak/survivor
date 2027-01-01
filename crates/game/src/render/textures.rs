@@ -112,7 +112,7 @@ mod tests {
     fn the_files_have_a_layer_for_everything() {
         let layers = |bytes| header(bytes).unwrap().0[1];
         let materials = include_bytes!("../../assets/materials.tex");
-        assert_eq!(layers(materials), Texture::Rope as u32 + 1);
+        assert_eq!(layers(materials), Texture::Thatch as u32 + 1);
         assert_eq!(layers(include_bytes!("../../assets/foliage.tex")), 14);
         let skins = layers(include_bytes!("../../assets/skins.tex"));
         assert!(Model::ALL.iter().all(|model| model.skin() < skins));

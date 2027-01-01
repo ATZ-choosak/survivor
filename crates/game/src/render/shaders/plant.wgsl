@@ -82,14 +82,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         var normal = flat_normal;
         if globals.lamps_used.w > 0.0 {
             let turn = f32(bark);
-            let size = select(1.3, 0.9, bark);
+            let size = select(1.3, 1.9, bark);
             let p = mix(in.local, in.local.yxz, turn) / size;
             let rest = normalize(in.rest_normal);
             let n = mix(rest, rest.yxz, turn);
             let px = mix(lx, lx.yxz, turn) / size;
             let py = mix(ly, ly.yxz, turn) / size;
             // Ore is smoother than the rock around it.
-            let look = detail(select(ROCK_LAYER, BARK_LAYER, bark), p, n, px, py, 1.1 - 0.6 * in.color.a);
+            let look = detail(select(ROCK_LAYER, BARK_LAYER, bark), p, n, px, py, select(1.1 - 0.6 * in.color.a, 2.0, bark));
             color *= mix(look.tint, vec3<f32>(1.0), max(0.6 * in.color.a, 0.35 * f32(!bark)));
             rough = look.rough;
             normal = normalize(flat_normal + mix(look.normal, look.normal.yxz, turn) - rest);

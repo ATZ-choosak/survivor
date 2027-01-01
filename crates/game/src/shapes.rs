@@ -51,6 +51,9 @@ pub enum Texture {
     Hide,
     Chipped,
     Rope,
+    Moss,
+    Snow,
+    Thatch,
 }
 
 /// How a surface looks. Must match `surface` in shaders/entity.wgsl.

@@ -324,7 +324,7 @@ mod tests {
                 );
                 let layer = vertex.look[0];
                 assert!(
-                    layer == 255 || layer <= Texture::Rope as u8,
+                    layer == 255 || layer <= Texture::Thatch as u8,
                     "{path}: {layer}"
                 );
                 assert!(vertex.uv.iter().all(|x| x.is_finite()), "{path}");

@@ -32,6 +32,8 @@ QUARTERS = TOOLS + SMALL
 FIGURES = WHOLE + QUARTERS
 # In the order of `Texture` in shapes.rs.
 MATERIALS = ["sand", "grass", "soil", "rock", "plank", "bark", "metal", "cloth", "masonry", "hide", "chipped", "rope"]
+# From scans.py.
+MATERIALS += ["moss", "snow", "thatch"]
 # In the order of the layers in shaders/plant.wgsl.
 FOLIAGE = ["broad", "narrow", "palm", "fern", "big", "rings", "grass", "reed", "flowers"]
 # From forest.py.

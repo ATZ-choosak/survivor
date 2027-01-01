@@ -330,7 +330,7 @@ def roof(m):
                     v.co.y += m.rng.uniform(-0.05, 0.05)
                     v.co.z += m.rng.uniform(-0.012, 0.012)
             place = Matrix.Translation(foot + way * (low + length / 2) + V((x, 0, 0))) @ turn
-            m.add(part, place, tuple(c * shade for c in STRAW), "bark", metres=0.55)
+            m.add(part, place, tuple(c * shade for c in STRAW), "thatch", metres=0.9)
     for t in (0.18, 0.50, 0.82):
         at = foot + way * (long * t) + out * 0.185
         m.log(at + V((-HALF, 0, 0)), at + V((HALF, 0, 0)), 0.020, BARK, "bark", sides=5)

@@ -69,6 +69,9 @@ const MASONRY_LAYER = 8;
 const HIDE_LAYER = 9;
 const CHIPPED_LAYER = 10;
 const ROPE_LAYER = 11;
+const MOSS_LAYER = 12;
+const SNOW_LAYER = 13;
+const THATCH_LAYER = 14;
 
 // How fast water takes the colors out of what is seen through it, per metre.
 const THROUGH_WATER = vec3<f32>(0.115, 0.034, 0.030);
