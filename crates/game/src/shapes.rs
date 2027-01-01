@@ -409,8 +409,10 @@ impl Shapes {
         match sim::plan_at(camera.position) {
             Some(plan) => self.lair(plan, state, time),
             None => {
-                let afloat = staging.and_then(|staging| staging.afloat);
-                self.ship(state, map, time, afloat);
+                match staging.and_then(|staging| staging.afloat) {
+                    Some(waves) => self.ship_at_sea(state.shipyard.position, waves, time),
+                    None => self.ship(state, map, time),
+                }
                 self.entrances(state, map, time);
                 self.places(state, map, camera.position, time);
                 if camera.position.y > sea {

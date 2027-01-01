@@ -73,7 +73,7 @@ PROPS = (
         "crossbow", "torch", "phosphor_torch", "marker",
         "cup", "bowl", "soup", "stew", "roast", "grilled_fish", "smoked_meat", "bandage", "antidote", "tonic",
     )]
-    + ["ship_parts/" + n for n in ("rudder", "sail", "engine")]
+    + ["ship_parts/" + n for n in ("rudder", "sail", "engine", "whole_ship")]
 )
 
 

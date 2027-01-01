@@ -10,24 +10,13 @@ use crate::models::hull_point;
 /// The keel lies on blocks this high.
 const LIFT: f32 = 0.55;
 /// How deep it lies in the water.
-const DRAUGHT: f32 = 0.60;
+const DRAUGHT: f32 = 0.72;
 
 impl Shapes {
-    /// `afloat` is how it leans in the waves while it is at sea.
-    pub(super) fn ship(
-        &mut self,
-        state: &GameState,
-        map: &Heightmap,
-        time: f32,
-        afloat: Option<Quat>,
-    ) {
+    pub(super) fn ship(&mut self, state: &GameState, map: &Heightmap, time: f32) {
         let ship = &state.shipyard;
         let ground = Pose::new(ship.position, config::SHIP_FACING);
-        let pose = match afloat {
-            None => ground.joint(Vec3::Y * LIFT, Quat::IDENTITY),
-            // Deep enough for the water to reach the middle of the hull.
-            Some(lean) => ground.joint(Vec3::NEG_Y * DRAUGHT, lean),
-        };
+        let pose = ground.joint(Vec3::Y * LIFT, Quat::IDENTITY);
         let has = |part| ship.installed.contains(&part);
         let whole = ship.hp / config::SHIP_MAX_HP;
         // A battered hull is darker.
@@ -102,16 +91,6 @@ impl Shapes {
             casters.push(pose.board(from, end - Vec3::X * 0.1, 0.05, 0.34, shade));
         }
 
-        if afloat.is_some() {
-            // A deck, which the sea must not show through.
-            for i in 2..30 {
-                let end = point(i as f32 / 31.0, 0.72, 1.0);
-                let end = v(end.x - 0.06, end.y.min(1.75), end.z);
-                let shade = PALE_WOOD * (0.42 + 0.10 * chance_of(i));
-                casters.push(pose.board(end.with_x(-end.x), end, 0.07, 0.29, shade));
-            }
-        }
-
         // The mast stands from the start; the parts appear as they are installed.
         let mast = v(0.0, 0.5, -0.5);
         let top = if has(ShipPart::Sail) { 7.0 } else { 3.4 };
@@ -177,9 +156,6 @@ impl Shapes {
             );
         }
 
-        if afloat.is_some() {
-            return;
-        }
         // Blocks under the keel and props against the sides.
         for z in [-2.4, -0.8, 0.8, 2.4] {
             let y = floor(0.0, z);
@@ -213,6 +189,23 @@ impl Shapes {
             self.marks
                 .push(lamp.shaped(Shape::Ball).glowing(3.0 + (time * 4.0).sin()));
             self.lamp(at, 1.6, 16.0, GOLD, time);
+        }
+    }
+}
+
+impl Shapes {
+    /// The ship before it was wrecked, in the waves: how far up it is, and how it leans.
+    pub(super) fn ship_at_sea(&mut self, place: Vec3, (up, lean): (f32, Quat), time: f32) {
+        let pose = Pose::new(place, config::SHIP_FACING).joint(Vec3::Y * (up - DRAUGHT), lean);
+        self.props.push(pose.prop(Prop::WholeShip));
+        let helm = pose.joint(
+            v(0.0, 2.26, 2.85),
+            Quat::from_rotation_z(0.5 * (time * 0.8).sin()),
+        );
+        self.props.push(helm.prop(Prop::Rudder));
+        // At the lanterns of the model, see tools/blender/ship.py.
+        for (at, brightness) in [(v(0.0, 2.86, 4.42), 1.5), (v(0.24, 2.66, -0.42), 1.1)] {
+            self.lamp(pose.origin + pose.turn * at, brightness, 13.0, GOLD, time);
         }
     }
 }

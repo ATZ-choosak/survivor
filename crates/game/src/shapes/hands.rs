@@ -554,9 +554,16 @@ impl Shapes {
         let (view, right, left) = match hands {
             Hands::Brace => {
                 let jolt = 0.012 * (time * 3.1).sin();
-                let mut right = arm(v(0.27, -0.34 + jolt, -0.60), wrist_turn(0.30, 1.35));
+                let mut right = arm(v(0.23, -0.235 + jolt, -0.60), wrist_turn(0.30, 1.35));
                 right.elbow = v(0.46, -0.58, -0.12);
                 right.does(HandClip::Grip, None);
+                // The line that is stretched over the deck in bad weather.
+                let middle = right.at.with_x(0.0);
+                for (from, to) in [(-1.4, 0.0), (1.4, 0.0)] {
+                    let (from, to) = (v(from, -0.10, -0.12), v(to, 0.0, 0.0));
+                    let line = head.bar(middle + from, middle + to, 0.022, ROPE);
+                    self.marks.push(line.rope());
+                }
                 (head, right, mirrored_arm(right))
             }
             Hands::Push { share, ground } => {

@@ -55,8 +55,8 @@ pub enum Hands {
 /// What is different from a usual game in one frame.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Staging {
-    /// How the ship lies in the waves, or nothing if it lies on the beach.
-    pub afloat: Option<Quat>,
+    /// How far up the ship is in the waves and how it leans, or nothing if it lies on the beach.
+    pub afloat: Option<(f32, Quat)>,
     pub thieves: [Option<Thief>; 3],
     pub hands: Option<Hands>,
     /// What stands in the fog: where its feet are, and how far it has come out, from 0 to 1.
@@ -232,7 +232,7 @@ impl Cutscene {
     /// How the ship moves in the waves: up and down, and the way it leans.
     fn waves(&self) -> (f32, Quat) {
         let t = self.seconds;
-        let up = 0.95 * (t * 0.95).sin() + 0.35 * (t * 1.73 + 1.0).sin();
+        let up = 0.30 * (t * 0.95).sin() + 0.12 * (t * 1.73 + 1.0).sin();
         let pitch = 0.17 * (t * 0.95 + 1.2).sin() + 0.05 * (t * 2.1).sin();
         let roll = 0.20 * (t * 0.71).sin() + 0.06 * (t * 1.9 + 0.5).sin();
         (up, Quat::from_euler(EulerRot::XZY, pitch, roll, 0.0))
@@ -274,7 +274,7 @@ impl Cutscene {
         let dark;
         let camera = if t < ASHORE - 1.0 {
             let (up, lean) = self.waves();
-            staging.afloat = Some(lean);
+            staging.afloat = Some((up, lean));
             // The flash, and the one that follows it.
             for at in [2.5, 5.9, 11.3, 14.6, STRUCK - 0.2] {
                 let since = t - at;
@@ -309,7 +309,7 @@ impl Cutscene {
                     (out > 0.0).then_some((at + Vec3::Y * (-26.0 + 14.5 * out), -way, out));
                 let facing = config::SHIP_FACING;
                 let pose = lean_of(facing) * lean;
-                let eye = middle + pose * Vec3::new(0.85, 2.95, 1.1);
+                let eye = middle + pose * Vec3::new(0.88, 2.55, -0.85);
                 let bow = pose * Vec3::NEG_Z;
                 // Looks up at what is coming out of the fog.
                 let seen = smooth(14.0, 15.6, t);

@@ -100,6 +100,7 @@ props! {
     Rudder "ship_parts/rudder",
     Sail "ship_parts/sail",
     Engine "ship_parts/engine",
+    WholeShip "ship_parts/whole_ship",
 }
 
 impl Prop {
@@ -333,9 +334,14 @@ mod tests {
             assert!(mesh.indices.iter().all(|i| (*i as usize) < count), "{path}");
             for vertex in &mesh.vertices {
                 // Larger ones would reach into the next cells, or be in other units.
+                let limit = if *path == "ship_parts/whole_ship" {
+                    9.0
+                } else {
+                    4.0
+                };
                 let at = Vec3::from_array(vertex.position);
                 assert!(
-                    at.is_finite() && at.abs().max_element() < 4.0,
+                    at.is_finite() && at.abs().max_element() < limit,
                     "{path}: {at}"
                 );
                 let [x, y, z, _] = vertex.normal.map(f32::from);
