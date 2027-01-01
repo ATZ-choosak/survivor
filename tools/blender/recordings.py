@@ -1,7 +1,8 @@
 """Makes sounds of the game from recordings that others gave away:
 `blender --background --python-exit-code 1 --python tools/blender/recordings.py -- FOLDER [name ...]`.
 
-FOLDER holds the unpacked packs of OpenGameArt.org named in art/README.md, all CC0 1.0. Writes
+FOLDER holds the unpacked packs of OpenGameArt.org named in art/README.md, all CC0 1.0; only those
+that the named sounds are made of have to be there. Writes
 crates/game/assets/sounds/<name>_<take>.ogg and removes other takes of the same name. What is not
 listed here is still made up by sounds.py.
 """
@@ -20,9 +21,10 @@ import sounds
 from sounds import OUT, RATE, band, hall, mix
 
 
-def part(file, speed=1.0, loud=1.0, at=0.0, low=24, high=16000):
-    """One recording: played faster or slower, as loud as told, from `at` seconds on."""
-    return file, speed, loud, at, low, high
+def part(file, speed=1.0, loud=1.0, at=0.0, low=24, high=16000, since=0.0, until=None):
+    """One recording: played faster or slower, as loud as told, from `at` seconds on. Only what lies
+    between `since` and `until` seconds of it."""
+    return file, speed, loud, at, low, high, since, until
 
 
 def one(*files, **how):
@@ -42,7 +44,7 @@ RECORDED = {
     + one("footstep_wet_01", "footstep_wet_03", speed=0.72),
     "land": [[part("SandL1", 0.7), part("footstep_wood_02", 0.7, 0.9)], [part("SandR1", 0.7), part("footstep_wood_04", 0.8, 0.9)]],
     "splash": one("splash1", "splash2"),
-    "stroke": one("footstep_wet_02", "footstep_wet_03", speed=0.55, high=3500),
+    "stroke": [[part("swim", since=1.15)], [part("swim", 0.9, until=0.95)], [part("swim", 1.1, since=1.15)], [part("swim", 1.05, until=0.95)]],
     "hurt": one("human_02", "human_03", "human_06", "human_07", speed=0.9),
     "pant": one("breath", "breath_02", speed=0.8),
     "swing": [[part(f"swish-{n}", 0.8), part("air_03", 1.1, 0.25)] for n in (1, 4, 7, 9)],
@@ -99,9 +101,23 @@ RECORDED = {
     "boss_flee": [[part("monster-6", 0.5), part("monster-4", 0.45, 0.5, 0.2)]],
     "boss_die": [[part("monster_20", 0.45), part("roar_05", 0.45, 0.8, 0.8), part("stomp_01", 0.35, 0.9, 2.6)]],
     "storm_begin": [[part("thunder_01")]],
+    "step_snow": one(*(f"Corsica_S-Walking_on_snow_covered_gravel_{n:02}" for n in (2, 3, 6, 7, 11, 13, 14, 15)), low=120),
+    # The trunk reaches the ground after 1.7 seconds, see FALL in felling.rs.
+    "tree_fall": [
+        [part("tree_creak_0", 1.0, 0.5, until=1.7), part("chop-tree-fall", 0.8, 1.0, 1.7, since=1.55)],
+        [part("tree_creak_0", 0.9, 0.5, since=2.1, until=3.6), part("chop-tree-fall", 0.7, 1.0, 1.7, since=1.55)],
+    ],
+    "wave_horn": [[part("theircoming_0", until=7.0)], [part("theircoming3_0")]],
+    "eat": one("crunch.1", "crunch.2", "crunch.4", "crunch.5", "crunch.7"),
+    "page": one("book_flip.1", "book_flip.4", "book_flip.5", "book_flip.6", "book_flip.7", "book_flip.8"),
+    "smith": [[part("blacksmithhammer", s), part("blacksmithhammer", s * 1.02, 0.8, 0.55)] for s in (0.95, 1.05)],
+    "click": [[part("ui click 14 [2018-10-13 162315]")]],
+    "bear_growl": one("bear_01", "bear_02") + one("bear_01", speed=0.88),
+    "wolf_growl": one("dog-growl", "dog-grumble", "dog-snarl", speed=0.85),
+    "gull": one("Seagull_Ambient_1", "Seagull_Ambient_2", "Seagull_Ambient_3", low=500),
 }
 # Voices that carry over the land: seconds of echo, and how loud it is.
-ECHO = {"warden_roar": (1.8, 0.35), "golem_roar": (1.8, 0.35), "lord_roar": (2.4, 0.4), "boss_die": (2.4, 0.4), "boss_slam": (1.2, 0.25), "boss_flee": (1.4, 0.3)}
+ECHO = {"warden_roar": (1.8, 0.35), "golem_roar": (1.8, 0.35), "lord_roar": (2.4, 0.4), "wave_horn": (2.0, 0.3), "gull": (0.9, 0.15), "boss_die": (2.4, 0.4), "boss_slam": (1.2, 0.25), "boss_flee": (1.4, 0.3)}
 # Deep voices keep their bass, but small speakers play only what is above it, so that is raised:
 # how many times.
 CLEAR = {
@@ -126,6 +142,9 @@ LOUD = {
     **dict.fromkeys(["land"], -20),
     **dict.fromkeys(["hit_wood", "boss_step"], -22),
     **dict.fromkeys(["brute_step"], -23),
+    **dict.fromkeys(["step_snow", "bear_growl", "wolf_growl"], -12),
+    **dict.fromkeys(["eat", "smith", "gull"], -15),
+    **dict.fromkeys(["tree_fall", "wave_horn", "page", "click"], -16),
 }
 # No sound may be pressed harder than this, in plain dB.
 MOST = -7.0
@@ -151,11 +170,16 @@ def find(folder):
     return found
 
 
-def recording(path, speed):
+def recording(path, speed, since=0.0, until=None):
     """One channel at the rate of the game, without the silence before it."""
     sound = aud.Sound.file(path)
     rate = sound.specs[0]
     x = sound.data().mean(1).astype(np.float64)
+    x = x[int(since * rate) : None if until is None else int(until * rate)]
+    if until is not None:
+        # Ends softly where it is cut off.
+        fade = min(int(0.25 * rate), len(x) // 2)
+        x[-fade:] *= np.linspace(1, 0, fade)
     if speed * rate > RATE:
         # Nothing may be left above what the new rate can hold.
         f = np.fft.rfftfreq(len(x), 1 / rate)
@@ -202,14 +226,15 @@ def main():
     if set(names) - set(RECORDED):
         sys.exit(f"unknown sounds: {sorted(set(names) - set(RECORDED))}")
     files = find(folder)
-    missing = {f for takes in RECORDED.values() for take in takes for f, *_ in take} - set(files)
+    names = names or list(RECORDED)
+    missing = {f for name in names for take in RECORDED[name] for f, *_ in take} - set(files)
     if missing:
         sys.exit(f"not in {folder}: {sorted(missing)}")
-    for name in names or RECORDED:
+    for name in names:
         for old in glob.glob(os.path.join(OUT, name + "_[0-9]*.*")):
             os.remove(old)
         for take, parts in enumerate(RECORDED[name], 1):
-            x = mix(*((at, loud, band(recording(files[f], speed), low, high)) for f, speed, loud, at, low, high in parts))
+            x = mix(*((at, loud, band(recording(files[f], speed, *cut), low, high)) for f, speed, loud, at, low, high, *cut in parts))
             if name in ECHO:
                 x = hall(np.random.default_rng(zlib.crc32(name.encode())), x, *ECHO[name])
             if name in CLEAR:

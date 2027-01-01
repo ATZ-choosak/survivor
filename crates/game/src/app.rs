@@ -761,6 +761,18 @@ impl Running {
         let camera = self.camera();
         self.audio
             .pause(self.screen.has_unfinished_game() && !self.screen.is_playing());
+        match self.screen {
+            Screen::MainMenu
+            | Screen::NewGame
+            | Screen::Settings(Origin::MainMenu)
+            | Screen::Loading(_) => self.audio.leave(),
+            Screen::Settings(Origin::Paused)
+            | Screen::Intro
+            | Screen::Playing
+            | Screen::Paused
+            | Screen::Dead
+            | Screen::Escaped => {}
+        }
         // The last thing to hear is how the player dies.
         if went_on && let (Some(session), Some(world)) = (&self.session, &self.world) {
             self.audio.hear(session, &camera, &world.map, elapsed);
@@ -941,6 +953,20 @@ impl Running {
             commands.clear();
         }
         for command in commands.drain(..) {
+            match &command {
+                // These turn a page, or are heard by what they make.
+                Command::Turn(_) | Command::Craft(_) | Command::Mend(_) => {}
+                Command::Screen(_)
+                | Command::Continue
+                | Command::StartNew(_)
+                | Command::RandomSeed
+                | Command::SaveAndLeave
+                | Command::Quit
+                | Command::ClosePanels
+                | Command::Choose(_)
+                | Command::Place(_)
+                | Command::Read(_) => self.audio.click(),
+            }
             match command {
                 Command::Screen(action) => self.act(action),
                 Command::Continue => {

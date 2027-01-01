@@ -1,5 +1,6 @@
 //! Plays what `ears` hears. Without a device for sound the game simply stays silent.
 
+mod ambience;
 mod ears;
 mod sound;
 
@@ -9,13 +10,14 @@ use glam::Vec3;
 use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, ResourceLimitReached, Tween,
     effect::filter::{FilterBuilder, FilterHandle},
-    sound::static_sound::StaticSoundData,
+    sound::static_sound::{StaticSoundData, StaticSoundHandle},
     track::{TrackBuilder, TrackHandle},
 };
 use sim::GameState;
 use worldgen::Heightmap;
 
-use crate::{camera::Camera, session::Session};
+use crate::{book::Chapter, camera::Camera, session::Session};
+use ambience::{Ambience, Level, Loop};
 use ears::{Cue, Ears};
 use sound::Sound;
 
@@ -26,14 +28,26 @@ const VOICES: usize = 48;
 /// What the filter lets through in the air, and with the ears under water.
 const OPEN: f64 = 20_000.0;
 const MUFFLED: f64 = 520.0;
+/// The surroundings are silent below this.
+const SILENT: f32 = 0.004;
 
 /// All takes of each sound, in the order of [`Sound::ALL`].
 type Bank = Vec<Vec<StaticSoundData>>;
+
+/// A sound of the surroundings, and what its device was last told.
+struct Playing {
+    data: StaticSoundData,
+    handle: Option<StaticSoundHandle>,
+    told: Level,
+}
 
 pub struct Audio {
     loading: Option<mpsc::Receiver<Player>>,
     player: Option<Player>,
     ears: Ears,
+    ambience: Ambience,
+    /// The part of the book that was open a frame ago.
+    book: Option<Chapter>,
     /// Reused between frames.
     cues: Vec<Cue>,
     volume: f32,
@@ -48,6 +62,10 @@ struct Player {
     effects: TrackHandle,
     filter: FilterHandle,
     bank: Bank,
+    /// In the order of [`Loop::ALL`].
+    surroundings: Vec<Playing>,
+    /// For the menus, which are also heard while the game is paused.
+    interface: TrackHandle,
     muffled: bool,
 }
 
@@ -75,6 +93,8 @@ impl Audio {
             loading: None,
             player: None,
             ears: Ears::default(),
+            ambience: Ambience::default(),
+            book: None,
             cues: Vec::with_capacity(VOICES),
             volume: 1.0,
             chance: Chance(0x9e37_79b9),
@@ -88,6 +108,9 @@ impl Audio {
         if let Some(player) = &mut self.player {
             player
                 .effects
+                .set_volume(decibels(self.volume), glide(0.05));
+            player
+                .interface
                 .set_volume(decibels(self.volume), glide(0.05));
         }
     }
@@ -110,12 +133,32 @@ impl Audio {
     /// Another game begins, so nothing in it has been heard before.
     pub fn forget(&mut self) {
         self.ears = Ears::default();
+        self.ambience = Ambience::default();
+        self.book = None;
         self.paused = false;
         if let Some(player) = &mut self.player
             && let Err(error) = player.renew(self.volume)
         {
             log::warn!("no sound any more: {error}");
             self.player = None;
+        }
+    }
+
+    /// Nobody is on the island any more, so its surroundings end.
+    pub fn leave(&mut self) {
+        self.ambience = Ambience::default();
+        if let Some(player) = &mut self.player {
+            player.surround(self.ambience.levels());
+        }
+    }
+
+    /// A button of the menus was pressed.
+    pub fn click(&mut self) {
+        if let Some(player) = &mut self.player {
+            let sound = &player.bank[Sound::Click as usize][0];
+            let volume = decibels(Sound::Click.manner().loudness);
+            // One click less is no loss.
+            let _ = player.interface.play(sound.volume(volume));
         }
     }
 
@@ -133,9 +176,24 @@ impl Audio {
             &mut self.chance,
             &mut self.cues,
         );
+        self.ambience.listen(
+            state,
+            map,
+            camera,
+            seconds,
+            &mut self.chance,
+            &mut self.cues,
+        );
+        let book = session.book();
+        // Closing it is silent.
+        if book != self.book && book.is_some() {
+            self.cues.push(Cue::inside(Sound::Page));
+        }
+        self.book = book;
         let Some(player) = &mut self.player else {
             return;
         };
+        player.surround(self.ambience.levels());
         player.muffle(is_under_water(state, camera));
         for cue in &self.cues {
             player.play(cue, camera, &mut self.chance);
@@ -149,6 +207,9 @@ impl Audio {
         match loading.try_recv() {
             Ok(mut player) => {
                 player.effects.set_volume(decibels(self.volume), glide(0.0));
+                player
+                    .interface
+                    .set_volume(decibels(self.volume), glide(0.0));
                 self.player = Some(player);
                 self.loading = None;
             }
@@ -161,14 +222,18 @@ impl Audio {
 impl Player {
     fn open() -> Result<Self, Box<dyn std::error::Error>> {
         let bank = read_bank()?;
+        let surroundings = read_loops()?;
         let mut manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())?;
         let (effects, filter) = track(&mut manager)?;
-        log::info!("sound ready, {} files", FILES.len());
+        let interface = manager.add_sub_track(TrackBuilder::new().sound_capacity(8))?;
+        log::info!("sound ready, {} files", FILES.len() + LOOPS.len());
         Ok(Self {
             manager,
             effects,
             filter,
             bank,
+            surroundings,
+            interface,
             muffled: false,
         })
     }
@@ -177,6 +242,9 @@ impl Player {
     fn renew(&mut self, volume: f32) -> Result<(), ResourceLimitReached> {
         (self.effects, self.filter) = track(&mut self.manager)?;
         self.effects.set_volume(decibels(volume), glide(0.0));
+        for playing in &mut self.surroundings {
+            playing.handle = None;
+        }
         self.muffled = false;
         Ok(())
     }
@@ -186,6 +254,42 @@ impl Player {
             self.muffled = muffled;
             let cutoff = if muffled { MUFFLED } else { OPEN };
             self.filter.set_cutoff(cutoff, glide(0.12));
+        }
+    }
+
+    /// Starts, moves and stops the sounds of the surroundings. Only what is heard is played.
+    fn surround(&mut self, levels: &ambience::Levels) {
+        for ((playing, level), which) in self.surroundings.iter_mut().zip(levels).zip(Loop::ALL) {
+            let Some(handle) = &mut playing.handle else {
+                if level.volume > 2.0 * SILENT {
+                    let sound = (playing.data)
+                        .loop_region(..)
+                        .volume(decibels(level.volume))
+                        .panning(level.side)
+                        .fade_in_tween(glide(0.5));
+                    // With no room for it, the next frame tries again.
+                    playing.handle = self.effects.play(sound).ok();
+                    playing.told = *level;
+                    log::debug!("{which:?} begins");
+                }
+                continue;
+            };
+            if level.volume < SILENT {
+                handle.stop(glide(0.3));
+                log::debug!("{which:?} ends");
+                playing.handle = None;
+                continue;
+            }
+            // Smaller changes are not heard.
+            let told = &mut playing.told;
+            if (level.volume - told.volume).abs() > 0.02 * told.volume.max(0.05) {
+                handle.set_volume(decibels(level.volume), glide(0.08));
+                told.volume = level.volume;
+            }
+            if (level.side - told.side).abs() > 0.01 {
+                handle.set_panning(level.side, glide(0.08));
+                told.side = level.side;
+            }
         }
     }
 
@@ -215,7 +319,7 @@ impl Player {
 type Track = (TrackHandle, FilterHandle);
 
 fn track(manager: &mut AudioManager) -> Result<Track, ResourceLimitReached> {
-    let mut track = TrackBuilder::new().sound_capacity(VOICES);
+    let mut track = TrackBuilder::new().sound_capacity(VOICES + 2 * Loop::ALL.len());
     let filter = track.add_effect(FilterBuilder::new().cutoff(OPEN));
     Ok((manager.add_sub_track(track)?, filter))
 }
@@ -275,6 +379,23 @@ fn read_bank() -> Result<Bank, String> {
     }
 }
 
+fn read_loops() -> Result<Vec<Playing>, String> {
+    (Loop::ALL.iter())
+        .map(|which| {
+            let name = which.manner().0;
+            let (_, bytes) = (LOOPS.iter().find(|(file, _)| *file == name))
+                .ok_or(format!("there is no file {name}.ogg"))?;
+            let data = StaticSoundData::from_cursor(Cursor::new(*bytes))
+                .map_err(|error| format!("cannot read the file {name}: {error}"))?;
+            Ok(Playing {
+                data,
+                handle: None,
+                told: Level::default(),
+            })
+        })
+        .collect()
+}
+
 /// Small numbers by chance, only for what is heard. Never touches the chance of the rules.
 #[derive(Debug)]
 pub struct Chance(u32);
@@ -307,6 +428,38 @@ mod tests {
                 assert!((0.1..=1.05).contains(&peak), "{sound:?} {peak}");
             }
         }
+    }
+
+    #[test]
+    fn the_surroundings_repeat_without_a_gap() {
+        let loops = read_loops().unwrap();
+        assert_eq!(loops.len(), LOOPS.len(), "a file that nobody plays");
+        let mut bytes = 0;
+        for (which, playing) in Loop::ALL.iter().zip(&loops) {
+            assert_eq!(Loop::ALL[*which as usize], *which);
+            let frames = &playing.data.frames;
+            bytes += std::mem::size_of_val(&**frames);
+            let value = |i: usize| (frames[i].left + frames[i].right) / 2.0;
+            let steps = (1..frames.len()).map(|i| (value(i) - value(i - 1)).powi(2));
+            let usual = (steps.sum::<f32>() / frames.len() as f32).sqrt();
+            let joint = (value(0) - value(frames.len() - 1)).abs();
+            assert!(
+                joint < 6.0 * usual,
+                "{which:?} jumps by {joint}, usually {usual}"
+            );
+            // Nor may there be silence at the joint, which the coding sometimes leaves.
+            let loud = |range: std::ops::Range<usize>| {
+                let n = range.len() as f32;
+                (range.map(|i| value(i).powi(2)).sum::<f32>() / n).sqrt()
+            };
+            let all = loud(0..frames.len());
+            if *which != Loop::Birds {
+                assert!(loud(0..400) > 0.03 * all, "{which:?} begins in silence");
+                let end = frames.len() - 400..frames.len();
+                assert!(loud(end) > 0.03 * all, "{which:?} ends in silence");
+            }
+        }
+        assert!(bytes < 70_000_000, "{bytes} bytes");
     }
 
     #[test]

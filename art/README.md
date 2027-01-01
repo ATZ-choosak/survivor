@@ -10,6 +10,7 @@
 | ต้นไม้ หิน แร่ พุ่มไม้ | `art/models/plants/*.fbx` | `cook.py -- plants` แล้ว build |
 | ลาย | `art/textures/{skins,materials,foliage}/*.png` | `cook.py -- skins` (หรือ `materials`, `foliage`) แล้ว build |
 | เสียง | `crates/game/assets/sounds/*.ogg` หรือ `.wav` | build |
+| เสียงบรรยากาศ | `crates/game/assets/ambience/*.ogg` | build |
 | สิ่งก่อสร้าง ของบนพื้น ชิ้นส่วนเรือ | `art/models/{buildings,items,ship_parts}/*.fbx` | `cook.py -- props` แล้ว build |
 
 ```powershell
@@ -55,12 +56,23 @@
 - เปลี่ยนเสียง: วางไฟล์ใหม่ทับชื่อเดิม แล้ว build เปลี่ยนจาก `.ogg` เป็น `.wav` ต้องลบไฟล์เดิมออกด้วย ไม่อย่างนั้นเกมจะสุ่มทั้งสองไฟล์
 - ยาว 0.03–12 วินาที ตัดช่วงเงียบหน้าเสียงออก ยอดคลื่นราว 0.8 mono ดีที่สุด เพราะเกมจัดซ้ายขวาและระยะเอง ใช้ MP3 ไม่ได้
 - รายชื่อ ความดัง และระยะที่ได้ยินอยู่ใน `crates/game/src/audio/sound.rs` ไฟล์ที่ชื่อไม่อยู่ในรายการทำให้เกมไม่มีเสียงและ test ไม่ผ่าน
-- เสียง 37 ชื่อมาจากไฟล์อัดบน OpenGameArt สัญญา CC0 1.0 ทั้งหมด ตัดและผสมด้วย `tools/blender/recordings.py -- โฟลเดอร์ที่แตกไฟล์แล้ว [ชื่อ ...]` ในสคริปต์มีตารางว่าเสียงไหนใช้ไฟล์ใด (ชุดต้นฉบับไม่ได้เก็บใน repo)
+- เสียง 47 ชื่อมาจากไฟล์อัดบน OpenGameArt สัญญา CC0 1.0 ทั้งหมด ตัดและผสมด้วย `tools/blender/recordings.py -- โฟลเดอร์ที่แตกไฟล์แล้ว [ชื่อ ...]` ในสคริปต์มีตารางว่าเสียงไหนใช้ไฟล์ใด (ชุดต้นฉบับไม่ได้เก็บใน repo)
   - [Fantozzi's footsteps](https://opengameart.org/content/fantozzis-footsteps-grasssand-stone), [splash1 และ splash2](https://opengameart.org/content/water-splash-and-sand-footsteps), [Swishes](https://opengameart.org/content/swishes-sound-pack)
   - [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2), [80 CC0 RPG SFX](https://opengameart.org/content/80-cc0-rpg-sfx), [80 CC0 creature SFX](https://opengameart.org/content/80-cc0-creature-sfx) และ [#2](https://opengameart.org/content/80-cc0-creture-sfx-2) ของ rubberduck
   - [Monster sound effects pack](https://opengameart.org/content/monster-sound-effects-pack)
-- เสียงที่เหลือ เช่น เดินบนหิมะ ไม้ล้ม บอสง้างโจมตี แตร ระฆัง และเสียงเปลี่ยนเวลา ยังสังเคราะห์ด้วย `tools/blender/sounds.py`
+  - ชุดที่เพิ่ม 1 ม.ค. 2027: [42 snow and gravel footsteps](https://opengameart.org/content/42-snow-and-gravel-footsteps), [Tree chop/fall](https://opengameart.org/content/tree-chop-fall-thud), [Tree creaking](https://opengameart.org/content/tree-creaking), [Generic horn](https://opengameart.org/content/their-coming-generic-horn-sound), [Skippy Fish water sounds](https://opengameart.org/content/skippy-fish-water-sound-collection) (`swim.wav`), [7 eating crunches](https://opengameart.org/content/7-eating-crunches), [10 book page flips](https://opengameart.org/content/10-book-page-flips), [Blacksmith's hammer](https://opengameart.org/content/blacksmiths-hammer), [Bear growls](https://opengameart.org/content/bear-growls), [Dog snarl, grunt, grumble](https://opengameart.org/content/dog-snarl-grunt-grumble), [UI soundpack by m1chiboi](https://opengameart.org/content/ui-soundpack-by-m1chiboi-bleeps-and-clicks), [Seagulls](https://opengameart.org/content/solo-seagull-sound-effects)
+- อีก 13 ชื่อ เช่น หัวใจเต้น บอสง้างโจมตี ระฆัง และเสียงเปลี่ยนเวลา ยังสังเคราะห์ด้วย `tools/blender/sounds.py`
 - **ทั้งสองคำสั่งเขียนทับไฟล์** และ `sounds.py` ที่ไม่ใส่ชื่อจะทับเสียงอัดด้วย ให้ใส่เฉพาะชื่อที่อยากทำใหม่
+
+## เสียงบรรยากาศ (`crates/game/assets/ambience`)
+
+เสียง 14 ไฟล์ที่เล่นวนไม่จบ ชื่อไฟล์ต้องคงเดิม ความดังสูงสุดและเงื่อนไขว่าดังเมื่อไรอยู่ใน `crates/game/src/audio/ambience.rs`
+
+- **ปลายไฟล์ต้องต่อกับต้นไฟล์ได้** และห้ามมีช่วงเงียบที่ปลาย มี test ตรวจ เกมเก็บเสียงที่คลายแล้วไว้ในหน่วยความจำ รวมกันต้องไม่เกิน 70 MB
+- `surf`, `fire`, `stream`, `falls` เป็น mono เพราะเกมจัดทิศเอง ที่เหลือเป็น stereo
+- ทำจากไฟล์ CC0 1.0 ด้วย `tools/blender/ambience.py -- โฟลเดอร์ที่แตกไฟล์แล้ว [ชื่อ ...]` ซึ่ง**เขียนทับไฟล์เดิม**
+  - [Forest ambience](https://opengameart.org/content/forest-ambience), [Ambient bird sounds](https://opengameart.org/content/ambient-bird-sounds), [Crickets](https://opengameart.org/content/crickets-ambient-noise-loopable), [Beach ocean waves](https://opengameart.org/content/beach-ocean-waves), [Wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop), [Rain loopable](https://opengameart.org/content/rain-loopable) (`rain` และ `falls`), [Rain, long thunder](https://opengameart.org/content/rain-long-thunder)
+  - [Fire crackling](https://opengameart.org/content/fire-crackling), [Loopable dungeon ambience](https://opengameart.org/content/loopable-dungeon-ambience), [Dripping water loop](https://opengameart.org/content/dripping-water-loop), [Underwater or space engine rumble](https://opengameart.org/content/underwater-or-space-engine-rumble), [40 CC0 water, splash, slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (`stream`), [4 atmospheric ghostly loops](https://opengameart.org/content/4-atmospheric-ghostly-loops)
 
 ## โมเดล
 
@@ -77,7 +89,7 @@
 - `skins` ใช้ normal แบบ OpenGL ส่วน `materials` แบบ DirectX
 - `foliage/*_color` มีรูปร่างใบอยู่ในช่องโปร่งใส
 - `materials` ขนาด 512×512 ต้องต่อขอบได้ และ `_color` ต้องมีค่าเฉลี่ยเป็นสีเทากลาง (0.5 แบบ linear) เพราะเกมคูณลายกับสีของพื้นแต่ละแบบ
-- `sand`, `grass`, `soil`, `rock` มาจากภาพสแกนของ [ambientCG](https://ambientcg.com) สัญญา CC0 1.0: Ground080, Grass004, Ground023, Rock030 แปลงด้วย `tools/blender/scans.py -- โฟลเดอร์ที่มีไฟล์ zip` (ไฟล์ zip ไม่ได้เก็บใน repo)
+- ทุกลายใน `materials` ยกเว้น `chipped` มาจากภาพสแกนของ [ambientCG](https://ambientcg.com) สัญญา CC0 1.0: Ground080 `sand`, Grass004 `grass`, Ground023 `soil`, Rock030 `rock`, Planks039 `plank`, Bark014 `bark`, Metal064 `metal`, Fabric030 `cloth`, Bricks112B `masonry`, Leather014 `hide`, Rope001 `rope`, Ground037 `moss`, Snow005 `snow`, ThatchedRoof001A `thatch` แปลงด้วย `tools/blender/scans.py -- โฟลเดอร์ที่มีไฟล์ zip` (ไฟล์ zip ไม่ได้เก็บใน repo)
 - ลายที่เหลือถอดจากไฟล์ที่บีบอัดแล้วในเกม จึงมีรอยบีบอัดเล็กน้อย
 
 ## มือ

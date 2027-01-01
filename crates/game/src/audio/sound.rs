@@ -67,6 +67,19 @@ pub enum Sound {
     ShipBell,
     StormBegin,
     StormEnd,
+    /// Food.
+    Eat,
+    /// Of the book.
+    Page,
+    /// Hammer on iron.
+    Smith,
+    /// A button of the menus.
+    Click,
+    /// Warnings of animals.
+    BearGrowl,
+    WolfGrowl,
+    /// Somewhere over the sea.
+    Gull,
 }
 
 /// How a sound is played.
@@ -81,7 +94,7 @@ pub struct Manner {
 }
 
 impl Sound {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 60] = [
         Self::StepSand,
         Self::StepGrass,
         Self::StepStone,
@@ -135,6 +148,13 @@ impl Sound {
         Self::ShipBell,
         Self::StormBegin,
         Self::StormEnd,
+        Self::Eat,
+        Self::Page,
+        Self::Smith,
+        Self::Click,
+        Self::BearGrowl,
+        Self::WolfGrowl,
+        Self::Gull,
     ];
 
     pub const fn manner(self) -> Manner {
@@ -192,6 +212,13 @@ impl Sound {
             Self::ShipBell => ("ship_bell", 0.0, 0.55),
             Self::StormBegin => ("storm_begin", 0.0, 0.80),
             Self::StormEnd => ("storm_end", 0.0, 0.50),
+            Self::Eat => ("eat", 0.0, 0.55),
+            Self::Page => ("page", 0.0, 0.50),
+            Self::Smith => ("smith", 30.0, 0.70),
+            Self::Click => ("click", 0.0, 0.45),
+            Self::BearGrowl => ("bear_growl", 60.0, 0.95),
+            Self::WolfGrowl => ("wolf_growl", 55.0, 0.90),
+            Self::Gull => ("gull", 110.0, 0.55),
         };
         Manner {
             name,

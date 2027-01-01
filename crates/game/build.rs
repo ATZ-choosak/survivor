@@ -1,14 +1,22 @@
-//! Lists the sound files, so that one more take of a sound only needs one more file.
+//! Lists the sound files, so that one more take of a sound only needs one more file, and those of
+//! the surroundings.
 
 use std::{env, fs, path::Path};
 
 fn main() {
     let root = env::var("CARGO_MANIFEST_DIR").expect("cargo sets it");
-    let folder = Path::new(&root).join("assets/sounds");
-    println!("cargo::rerun-if-changed={}", folder.display());
     println!("cargo::rerun-if-changed=build.rs");
-    let mut files: Vec<_> = fs::read_dir(&folder)
-        .expect("crates/game/assets/sounds exists")
+    let assets = Path::new(&root).join("assets");
+    let code = list("FILES", &assets.join("sounds")) + &list("LOOPS", &assets.join("ambience"));
+    let out = env::var("OUT_DIR").expect("cargo sets it");
+    fs::write(Path::new(&out).join("sounds.rs"), code).expect("OUT_DIR can be written to");
+}
+
+/// Code for a list of the sound files in a folder, by name.
+fn list(name: &str, folder: &Path) -> String {
+    println!("cargo::rerun-if-changed={}", folder.display());
+    let mut files: Vec<_> = fs::read_dir(folder)
+        .expect("the folders with sounds exist")
         .map(|entry| entry.expect("the folder can be read").path())
         .filter(|path| {
             let extension = path.extension().and_then(|e| e.to_str());
@@ -16,12 +24,10 @@ fn main() {
         })
         .collect();
     files.sort();
-    let mut code = String::from("pub static FILES: &[(&str, &[u8])] = &[\n");
+    let mut code = format!("pub static {name}: &[(&str, &[u8])] = &[\n");
     for path in &files {
         let name = path.file_stem().expect("a file has a name");
         code += &format!("    ({name:?}, include_bytes!({path:?})),\n");
     }
-    code += "];\n";
-    let out = env::var("OUT_DIR").expect("cargo sets it");
-    fs::write(Path::new(&out).join("sounds.rs"), code).expect("OUT_DIR can be written to");
+    code + "];\n"
 }

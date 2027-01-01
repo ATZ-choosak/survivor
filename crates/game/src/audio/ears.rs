@@ -3,8 +3,9 @@
 
 use glam::{Vec3, Vec3Swizzles};
 use sim::{
-    BossAttack, BossKind, BossState, DayPhase, EnemyKind, EntityId, GameEvent, GameState, NodeKind,
-    PlayerAction, ResourceKind, Stance, Strike, SupplyKind, Target, ToolKind, config,
+    AnimalKind, BossAttack, BossKind, BossState, DayPhase, EnemyKind, EntityId, GameEvent,
+    GameState, Mood, NodeKind, PlayerAction, Recipe, ResourceKind, Stance, Strike, SupplyKind,
+    Target, ToolKind, ToolTier, config,
 };
 use worldgen::Heightmap;
 
@@ -43,6 +44,15 @@ struct Known {
     seen: bool,
 }
 
+/// An animal that has shown its teeth.
+#[derive(Debug, Clone, Copy)]
+struct Beast {
+    id: EntityId,
+    /// Seconds until it growls again.
+    quiet: f32,
+    seen: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct KnownBoss {
     at: Vec3,
@@ -70,6 +80,7 @@ pub struct Ears {
     body: Option<Body>,
     enemies: Vec<Known>,
     bosses: Vec<KnownBoss>,
+    beasts: Vec<Beast>,
     /// Where the last tree or rock was struck.
     struck: Vec3,
     /// Seconds until these may be heard again.
@@ -104,6 +115,7 @@ impl Ears {
         self.player(state, map, cues);
         self.creatures(state, seconds, chance, cues);
         self.lords(state, seconds, cues);
+        self.beasts(state, seconds, chance, cues);
     }
 
     fn react(
@@ -248,12 +260,42 @@ impl Ears {
             }
             GameEvent::BuildingPlaced { .. } => cues.push(at(Sound::HitWood, me)),
             GameEvent::Dismantled { .. } => cues.push(at(Sound::WoodBreak, me)),
+            GameEvent::SupplyUsed(kind) => match kind {
+                SupplyKind::Meal
+                | SupplyKind::Roast
+                | SupplyKind::GrilledFish
+                | SupplyKind::SmokedMeat
+                | SupplyKind::Stew => cues.push(inside(Sound::Eat)),
+                SupplyKind::Bandage
+                | SupplyKind::Bolt
+                | SupplyKind::VenomBolt
+                | SupplyKind::Water
+                | SupplyKind::Antidote
+                | SupplyKind::Tonic
+                | SupplyKind::Flare
+                | SupplyKind::FishSoup
+                | SupplyKind::Marker => {}
+            },
+            GameEvent::ToolCrafted { tier, .. } => cues.push(at(
+                match tier {
+                    ToolTier::Wood | ToolTier::Stone => Sound::HitWood,
+                    ToolTier::Metal => Sound::Smith,
+                },
+                me,
+            )),
+            GameEvent::Crafted(recipe) => match recipe {
+                Recipe::Smelt
+                | Recipe::Upgrade(_)
+                | Recipe::Material(ResourceKind::Iron | ResourceKind::Nails) => {
+                    cues.push(at(Sound::Smith, me));
+                }
+                Recipe::Tool(..) | Recipe::Material(_) | Recipe::Supply(_) | Recipe::Gear(_) => {}
+            },
+            GameEvent::ToolMended(_) | GameEvent::ShipPartInstalled(_) => {
+                cues.push(at(Sound::Smith, me));
+            }
             // These have no sound yet.
             GameEvent::LootPickedUp(_)
-            | GameEvent::ToolCrafted { .. }
-            | GameEvent::Crafted(_)
-            | GameEvent::ToolMended(_)
-            | GameEvent::SupplyUsed(_)
             | GameEvent::BuildingRepaired { .. }
             | GameEvent::BuildingTended { .. }
             | GameEvent::TrapSprung { .. }
@@ -263,7 +305,6 @@ impl Ears {
             | GameEvent::Drank
             | GameEvent::SlipwayBuilt
             | GameEvent::CommandRejected(_)
-            | GameEvent::ShipPartInstalled(_)
             | GameEvent::ShipRepaired
             | GameEvent::DepartureFailed
             | GameEvent::Ailing(_)
@@ -543,6 +584,56 @@ impl Ears {
         self.enemies.retain(|known| known.seen);
     }
 
+    /// Bears and wolves growl as long as they are angry.
+    fn beasts(
+        &mut self,
+        state: &GameState,
+        seconds: f32,
+        chance: &mut Chance,
+        cues: &mut Vec<Cue>,
+    ) {
+        for beast in &mut self.beasts {
+            beast.seen = false;
+        }
+        for animal in &state.animals {
+            let growl = match animal.kind {
+                AnimalKind::Bear => Sound::BearGrowl,
+                AnimalKind::Wolf => Sound::WolfGrowl,
+                // There are no recordings of these yet.
+                AnimalKind::Deer
+                | AnimalKind::Boar
+                | AnimalKind::Shark
+                | AnimalKind::Turtle
+                | AnimalKind::Goat
+                | AnimalKind::Alligator
+                | AnimalKind::Fox
+                | AnimalKind::Rabbit
+                | AnimalKind::Fish => continue,
+            };
+            match animal.mood {
+                Mood::Threaten { .. } | Mood::Charge { .. } => {}
+                Mood::Graze { .. } | Mood::Roam { .. } | Mood::Flee { .. } => continue,
+            }
+            let index = (self.beasts.iter().position(|beast| beast.id == animal.id))
+                .unwrap_or_else(|| {
+                    self.beasts.push(Beast {
+                        id: animal.id,
+                        quiet: 0.0,
+                        seen: true,
+                    });
+                    self.beasts.len() - 1
+                });
+            let beast = &mut self.beasts[index];
+            beast.seen = true;
+            beast.quiet -= seconds;
+            if beast.quiet <= 0.0 {
+                beast.quiet = 2.2 + 2.5 * chance.roll();
+                cues.push(at(growl, animal.position + Vec3::Y * 0.8));
+            }
+        }
+        self.beasts.retain(|beast| beast.seen);
+    }
+
     fn lords(&mut self, state: &GameState, seconds: f32, cues: &mut Vec<Cue>) {
         if self.bosses.len() != state.bosses.len() {
             self.bosses.clear();
@@ -621,6 +712,13 @@ impl Ears {
                 | BossState::Defeated => {}
             }
         }
+    }
+}
+
+impl Cue {
+    /// In the head of the player.
+    pub fn inside(sound: Sound) -> Self {
+        inside(sound)
     }
 }
 
@@ -826,6 +924,31 @@ mod tests {
         let heard = listener.hear(&[night, wave, loot, GameEvent::StormStarted]);
         let expected = [Sound::Nightfall, Sound::WaveHorn, Sound::StormBegin];
         assert_eq!(heard, expected);
+    }
+
+    #[test]
+    fn food_iron_and_angry_animals_are_heard() {
+        let mut listener = Listener::new();
+        let used = GameEvent::SupplyUsed(SupplyKind::Roast);
+        assert_eq!(listener.hear(&[used]), [Sound::Eat]);
+        let made = GameEvent::Crafted(Recipe::Smelt);
+        assert_eq!(listener.hear(&[made]), [Sound::Smith]);
+        listener.state.animals.push(sim::Animal {
+            id: EntityId(901),
+            kind: AnimalKind::Wolf,
+            position: listener.state.player.position + Vec3::X * 9.0,
+            facing: glam::Vec2::X,
+            hp: 10.0,
+            mood: Mood::Roam {
+                to: glam::Vec2::ZERO,
+                ticks_left: 9,
+            },
+        });
+        assert_eq!(listener.hear(&[]), []);
+        let animal = listener.state.animals.last_mut().unwrap();
+        animal.mood = Mood::Charge { ticks_left: 9 };
+        assert_eq!(listener.hear(&[]), [Sound::WolfGrowl]);
+        assert_eq!(listener.hear(&[]), [], "it takes a breath");
     }
 
     #[test]
