@@ -228,11 +228,22 @@ pub fn dwell(
             } else {
                 combat::within_melee(animal.position, player, kind.reach())
             };
-            // Two at a time, so that there is always a gap.
+            // Two at a time, until they have caught their breath, so that there is always a gap.
             let busy = (state.animals.iter())
-                .filter(|a| a.id != animal.id && matches!(a.mood, Mood::Strike { .. }))
+                .filter(|a| {
+                    let fights = match a.mood {
+                        Mood::Strike { .. } => true,
+                        Mood::Charge { ticks_left } => ticks_left > 1,
+                        Mood::Graze { .. }
+                        | Mood::Roam { .. }
+                        | Mood::Flee { .. }
+                        | Mood::Threaten { .. } => false,
+                    };
+                    a.id != animal.id && a.kind != AnimalKind::Shaman && fights
+                })
                 .count();
-            if ready && reached && busy < config::FOLK_ATTACKERS {
+            let free = throws || busy < config::FOLK_ATTACKERS;
+            if ready && reached && free {
                 animal.mood = Mood::Strike {
                     ticks_left: config::FOLK_STRIKE_TICKS,
                 };
@@ -245,8 +256,9 @@ pub fn dwell(
             let side = offset.perp() * if animal.id.0 % 2 == 0 { 1.0 } else { -1.0 };
             let (near, far) = if throws {
                 config::SHAMAN_RANGE
-            } else if ready && busy < config::FOLK_ATTACKERS {
-                (0.0, 0.0)
+            } else if ready && free {
+                // Not into the face of the player.
+                (config::FOLK_ROOM, config::FOLK_ROOM)
             } else {
                 (2.2, 3.4)
             };
@@ -293,8 +305,21 @@ pub fn dwell(
     } else {
         1.0
     };
-    turn(animal, goal);
+    // Nor into each other.
+    let apart: Vec2 = (state.animals.iter())
+        .filter(|other| other.id != animal.id && other.home.is_some())
+        .map(|other| animal.position.xz() - other.position.xz())
+        .filter(|away| away.length_squared() < config::FOLK_ROOM * config::FOLK_ROOM)
+        .map(|away| away.normalize_or(Vec2::from_angle(animal.id.0 as f32)))
+        .sum();
+    turn(animal, goal.normalize_or_zero() + apart);
+    let before = animal.position;
     stride(state, animal, spec.speed * pace * dread, ground);
+    // They cannot turn on the spot, but nobody walks through the player.
+    let left = player.xz().distance(animal.position.xz());
+    if left < config::FOLK_ROOM * 0.8 && left < distance {
+        animal.position = before;
+    }
     // Facing whom it fights, also on its way around.
     if matches!(animal.mood, Mood::Charge { .. }) && distance < 3.4 {
         animal.facing = offset.normalize_or(animal.facing);

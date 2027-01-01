@@ -683,6 +683,13 @@ fn whoever_stays_near_the_village_is_warned_then_driven_out() {
     left.player.position = VILLAGE + Vec3::X * 40.0;
     assert_eq!(spend(&mut left, PlayerInput::default(), seconds(20)), 0);
     assert!(spend(&mut state, PlayerInput::default(), seconds(12)) >= 2);
+    for _ in 0..seconds(6) {
+        spend(&mut state, PlayerInput::default(), 1);
+        for folk in &state.animals {
+            let away = folk.position.distance(state.player.position);
+            assert!(away > 0.9, "{away} {folk:?}");
+        }
+    }
     // They do not follow for long, and go home.
     state.player.position = VILLAGE + Vec3::X * 60.0;
     // The venom of the shaman is a matter of its own.

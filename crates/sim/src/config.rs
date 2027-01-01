@@ -789,10 +789,10 @@ impl AnimalKind {
     /// From one blow to the next, for those with a home.
     pub const fn recovery_ticks(self) -> u32 {
         match self {
-            Self::Shaman => seconds(3),
-            Self::Chief | Self::Frozen => seconds(2),
-            Self::Masked
-            | Self::Deer
+            Self::Shaman => seconds(5),
+            Self::Chief | Self::Frozen => seconds(3),
+            Self::Masked => seconds(2),
+            Self::Deer
             | Self::Boar
             | Self::Shark
             | Self::Turtle
@@ -887,6 +887,8 @@ pub const FOLK_NEAR: f32 = 95.0;
 pub const FOLK_LEASH: f32 = 14.0;
 /// How many of a village attack at the same moment.
 pub const FOLK_ATTACKERS: usize = 2;
+/// How close they come to the player and to each other.
+pub const FOLK_ROOM: f32 = 1.45;
 /// How long a blow takes, and how much of that is left when it lands.
 pub const FOLK_STRIKE_TICKS: u32 = seconds(1);
 pub const FOLK_HIT_TICKS: u32 = 25;

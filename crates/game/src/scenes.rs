@@ -728,6 +728,9 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
             }
             Scene::Village => {
                 folk(state, look, map, LandmarkKind::Village, [1.8, -14.5]);
+                for folk in &mut state.animals {
+                    folk.mood = Mood::Graze { ticks_left: 300 };
+                }
             }
             Scene::Ambush => {
                 folk(state, look, map, LandmarkKind::Village, [1.2, -9.0]);
