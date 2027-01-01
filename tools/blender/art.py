@@ -30,7 +30,9 @@ TOOLS = [f"{tier}_{kind}" for kind in ("axe", "pickaxe", "spear", "hammer") for 
 WHOLE = CREATURES + ["hand"] + WILD
 # From arms.py.
 ARMS = ["knife", "club", "machete", "cutlass", "bow", "arrow", "barrel", "chest"]
-QUARTERS = TOOLS + SMALL + ARMS
+# From tribe.py.
+TRIBE = ["masked", "shaman", "chief", "frozen"]
+QUARTERS = TOOLS + SMALL + ARMS + TRIBE
 FIGURES = WHOLE + QUARTERS
 # In the order of `Texture` in shapes.rs.
 MATERIALS = ["sand", "grass", "soil", "rock", "plank", "bark", "metal", "cloth", "masonry", "hide", "chipped", "rope"]
@@ -79,7 +81,7 @@ PROPS = (
 
 def folder(name):
     """Where the FBX file of a figure belongs."""
-    kind = "creatures" if name in CREATURES + ANIMALS else "tools"
+    kind = "creatures" if name in CREATURES + ANIMALS + TRIBE else "tools"
     return os.path.join(MODELS, kind)
 
 

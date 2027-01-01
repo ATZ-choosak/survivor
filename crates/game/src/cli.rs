@@ -29,7 +29,7 @@ files:
                           collapse, wreck-door, cave-door, temple-door, dread, chop, fell, felled, mine, iron-ore,
                           coal-ore, forest, river, waterfall, peak, cavern, cavern-door,
                           shrine, tower, old-camp, stone-circle, animals, shower, snowfall,
-                          reef, sunken-ship, shark, markers, house, blueprints, swim, wade,
+                          village, ambush, beacon, beacon-lit, reef, sunken-ship, shark, markers, house, blueprints, swim, wade,
                           fishing, prowlers, pounce, book-pack, book-house or book-food
   --demo SPEED          the game plays itself, this many times as fast, from 1 to 16; begins with
                           the intro unless there is a scene, pose or time

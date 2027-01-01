@@ -56,6 +56,8 @@ pub enum Rejection {
     /// It would hang in the air.
     NeedsSupport,
     TooManyBlueprints,
+    /// Nobody finds the way out without the fire on the summit.
+    BeaconDark,
 }
 
 /// What happened during a tick. The renderer, audio and HUD react to these;
@@ -131,6 +133,18 @@ pub enum GameEvent {
     },
     /// The chest of an old place is empty now.
     LandmarkSearched(LandmarkKind),
+    /// The fire on the summit burns.
+    BeaconLit,
+    /// Somebody warns the player to go away.
+    FolkWarn {
+        id: EntityId,
+        kind: AnimalKind,
+    },
+    /// One of them raises its weapon.
+    FolkStrike {
+        id: EntityId,
+        kind: AnimalKind,
+    },
     /// From a river.
     Drank,
     StormStarted,

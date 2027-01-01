@@ -2,7 +2,10 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
-use super::cave_env::{self, CAVERNS, Mark};
+use super::{
+    cave_env::{self, CAVERNS, Mark},
+    tribe,
+};
 use crate::{
     config,
     model::{GameEvent, GameState, Landmark, LandmarkKind, Loot, Zone},
@@ -35,6 +38,7 @@ impl GameState {
                 position: place,
                 facing: Vec2::from_angle(turn as f32 * 0.001),
                 searched: false,
+                fallen: 0,
             });
         }
         let taken = |at: Vec2| {
@@ -52,9 +56,9 @@ impl GameState {
 
     /// Where the ground is kept free for caves and old places.
     pub(super) fn is_settled(&self, at: Vec2) -> bool {
-        (self.caverns.iter())
-            .chain(self.landmarks.iter().map(|landmark| &landmark.position))
-            .any(|place| place.xz().distance(at) < config::PLACE_CLEARING)
+        (self.caverns.iter()).any(|place| place.xz().distance(at) < config::PLACE_CLEARING)
+            || (self.landmarks.iter())
+                .any(|place| place.position.xz().distance(at) < place.kind.clearing())
     }
 
     /// The ore cave that the player is in.
@@ -79,6 +83,9 @@ pub fn leave(state: &mut GameState, index: usize, events: &mut Vec<GameEvent>) {
 
 /// Takes everything out of the chest of an old place.
 pub fn search(state: &mut GameState, index: usize, events: &mut Vec<GameEvent>) {
+    if state.landmarks[index].kind == LandmarkKind::Beacon {
+        return tribe::light_beacon(state, index, events);
+    }
     let landmark = &mut state.landmarks[index];
     landmark.searched = true;
     let kind = landmark.kind;

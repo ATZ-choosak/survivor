@@ -232,6 +232,8 @@ pub fn landmark(kind: LandmarkKind) -> &'static str {
         LandmarkKind::Camp => tr("Lost camp"),
         LandmarkKind::StoneCircle => tr("Stone circle"),
         LandmarkKind::SunkenShip => tr("Sunken ship"),
+        LandmarkKind::Village => tr("Village of masks"),
+        LandmarkKind::Beacon => tr("Summit beacon"),
     }
 }
 
@@ -248,6 +250,10 @@ pub fn animal(kind: AnimalKind) -> &'static str {
         AnimalKind::Fox => tr("Fox"),
         AnimalKind::Rabbit => tr("Rabbit"),
         AnimalKind::Fish => tr("Fish"),
+        AnimalKind::Masked => tr("Masked hunter"),
+        AnimalKind::Shaman => tr("Masked shaman"),
+        AnimalKind::Chief => tr("Masked chief"),
+        AnimalKind::Frozen => tr("Frozen watcher"),
     }
 }
 
@@ -453,6 +459,7 @@ pub fn goal(goal: Goal) -> String {
         .into(),
         Goal::Take(part) => say!("Take the {}", self::part(part).to_lowercase()),
         Goal::Leave(_) => tr("Get out alive").into(),
+        Goal::LightBeacon => tr("Climb the highest peak and light the beacon").into(),
         Goal::Depart => tr("Set sail").into(),
         Goal::HoldOut => tr("Defend the ship until it is ready").into(),
     }
@@ -518,6 +525,9 @@ pub fn rejection(reason: Rejection) -> &'static str {
         Rejection::NeedsPickaxe => tr("Bare hands cannot break this. Use a pickaxe"),
         Rejection::NeedsSupport => tr("Needs something to rest on"),
         Rejection::TooManyBlueprints => tr("Too many plans. Finish or remove some first"),
+        Rejection::BeaconDark => {
+            tr("No way out through the fog. Light the beacon on the highest peak")
+        }
         Rejection::NotUsable => tr("Cannot be used now"),
     }
 }
@@ -545,11 +555,15 @@ pub fn event(event: &GameEvent) -> Option<String> {
             | GameEvent::EnemyStrikes { .. }
             | GameEvent::EnemyEvaded { .. }
             | GameEvent::SpitBurst(_)
+            | GameEvent::FolkStrike { .. }
             | GameEvent::Harvested(_) => return None,
             GameEvent::EnemyGuarded { .. } => tr("Its armor turns the blow. Strike from the side").into(),
             GameEvent::Dismantled { kind, .. } => say!("{} taken down", self::building(kind)),
             GameEvent::AnimalKilled { kind, .. } => say!("{} brought down", self::animal(kind)),
             GameEvent::LandmarkSearched(kind) => say!("{} searched", self::landmark(kind)),
+            GameEvent::BeaconLit => tr("The beacon burns! The fog draws back from the sea").into(),
+            GameEvent::FolkWarn { kind: AnimalKind::Frozen, .. } => tr("Something moves under the ice").into(),
+            GameEvent::FolkWarn { .. } => tr("The masked people warn you. Back away").into(),
             GameEvent::MarkerPlanted(number) => say!("Marker {} planted", number),
             GameEvent::MarkerTaken(number) => say!("Marker {} pulled out", number),
             GameEvent::Drank => tr("You drink from the river").into(),
@@ -632,7 +646,11 @@ pub fn handle(handle: Handle, state: &sim::GameState) -> String {
         }
         Handle::Cavern(_) => tr("ENTER THE ORE CAVE").into(),
         Handle::WayOut(_) => tr("GO BACK OUTSIDE").into(),
-        Handle::Chest(_) => tr("OPEN THE CHEST").into(),
+        Handle::Chest(index) => match state.landmarks.get(index).map(|mark| mark.kind) {
+            Some(LandmarkKind::Beacon) => tr("LIGHT THE BEACON"),
+            Some(_) | None => tr("OPEN THE CHEST"),
+        }
+        .into(),
         Handle::Drink => tr("DRINK").into(),
         Handle::Exit(_) => tr("GO BACK OUTSIDE").into(),
         Handle::Crack(_) => tr("BREAK THE CRACKED WALL").into(),

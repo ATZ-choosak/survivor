@@ -52,6 +52,7 @@ pub fn work_on_ship(state: &mut GameState, events: &mut Vec<GameEvent>) {
     let Some(work) = state.ship_work() else {
         return;
     };
+    let dark = state.is_beacon_dark();
     let ship = &mut state.shipyard;
     let inventory = &mut state.player.inventory;
     let paid = match work {
@@ -77,6 +78,10 @@ pub fn work_on_ship(state: &mut GameState, events: &mut Vec<GameEvent>) {
                 events.push(GameEvent::SlipwayBuilt);
             }
             paid
+        }
+        ShipWork::Depart if dark => {
+            events.push(GameEvent::CommandRejected(Rejection::BeaconDark));
+            return;
         }
         ShipWork::Depart => {
             state.run = RunState::Departing {

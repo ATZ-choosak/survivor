@@ -19,6 +19,12 @@ const RUINS_DISTANCE: f32 = 520.0;
 /// Between two of the places that are only there to be explored, and from the sites.
 const PLACE_SEPARATION: f32 = 105.0;
 const PLACE_RADIUS: f32 = 6.0;
+/// Villages need more room, and lie far from the beach and from each other.
+const VILLAGE_RADIUS: f32 = 9.0;
+const VILLAGE_SPAWN_DISTANCE: f32 = 230.0;
+const VILLAGE_SEPARATION: f32 = 350.0;
+const VILLAGE_CLEARANCE: f32 = 80.0;
+const VILLAGE_HEIGHTS: std::ops::Range<f32> = 5.0..70.0;
 const SHIP_DISTANCE: std::ops::RangeInclusive<f32> = 10.0..=30.0;
 
 /// Where the places of the game lie. All can be reached on foot from `spawn`; `y` is the terrain
@@ -124,6 +130,58 @@ impl Heightmap {
         }
         places.sort_by(|&a, &b| distance(a, sites.spawn).total_cmp(&distance(b, sites.spawn)));
         places
+    }
+
+    /// The highest place that can be reached on foot and has room around it.
+    ///
+    /// Scans the whole map, so call it at load time only.
+    pub fn find_summit(&self, sites: &Sites) -> Option<[f32; 3]> {
+        let reachable = self.reachable_from(sites.spawn);
+        self.best_site(&reachable, |at| {
+            self.is_arena(at, PLACE_RADIUS).then_some(-at[1])
+        })
+    }
+
+    /// Up to `count` places for villages, away from the sites and from `places`.
+    ///
+    /// Scans the whole map, so call it at load time only.
+    pub fn find_villages(&self, sites: &Sites, places: &[[f32; 3]], count: usize) -> Vec<[f32; 3]> {
+        let side = self.samples_per_side();
+        let reachable = self.reachable_from(sites.spawn);
+        let taken = [
+            sites.spawn,
+            sites.ship,
+            sites.forest,
+            sites.cave,
+            sites.ruins,
+        ];
+        let mut candidates: Vec<(u32, usize)> = (0..side)
+            .step_by(STRIDE)
+            .flat_map(|iz| (0..side).step_by(STRIDE).map(move |ix| iz * side + ix))
+            .filter(|&i| reachable[i] && VILLAGE_HEIGHTS.contains(&self.samples()[i]))
+            .map(|i| (scrambled(self.config().seed ^ 0x5EED, i as u32), i))
+            .collect();
+        candidates.sort_unstable();
+        let mut villages: Vec<[f32; 3]> = Vec::with_capacity(count);
+        for (_, i) in candidates {
+            if villages.len() >= count {
+                break;
+            }
+            let at = [
+                self.world_coord(i % side),
+                self.samples()[i],
+                self.world_coord(i / side),
+            ];
+            let fits = distance(at, sites.spawn) >= VILLAGE_SPAWN_DISTANCE
+                && (villages.iter()).all(|&other| distance(at, other) >= VILLAGE_SEPARATION)
+                && (places.iter().chain(&taken))
+                    .all(|&other| distance(at, other) >= VILLAGE_CLEARANCE)
+                && self.is_arena(at, VILLAGE_RADIUS);
+            if fits {
+                villages.push(at);
+            }
+        }
+        villages
     }
 
     /// The reachable place with the lowest score; the first one wins a tie.

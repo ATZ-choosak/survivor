@@ -27,24 +27,33 @@ pub struct Sites {
     /// Room for ore caves and old places, the nearest to the beach first, and then places on the
     /// sea floor.
     pub places: Vec<Vec3>,
+    /// For the beacon.
+    pub summit: Option<Vec3>,
+    /// Where the masked people live.
+    pub villages: Vec<Vec3>,
 }
 
 /// How many places there are to explore besides the lairs.
 const PLACES: usize = 24;
 /// How many ships lie on the sea floor, at most.
 const SUNKEN: usize = 6;
+const VILLAGES: usize = 3;
 
 impl Sites {
     /// Scans the whole map, so call it at load time only.
     pub fn find(map: &Heightmap) -> Self {
         if let Some(sites) = map.find_sites() {
+            let places = map.find_places(&sites, PLACES);
+            let villages = map.find_villages(&sites, &places, VILLAGES);
             return Self {
                 spawn: ashore(map, sites.ship.into()).unwrap_or(sites.spawn.into()),
                 ship: sites.ship.into(),
                 forest: sites.forest.into(),
                 cave: sites.cave.into(),
                 ruins: sites.ruins.into(),
-                places: (map.find_places(&sites, PLACES).into_iter())
+                summit: map.find_summit(&sites).map(Vec3::from),
+                villages: villages.into_iter().map(Vec3::from).collect(),
+                places: (places.into_iter())
                     .map(Vec3::from)
                     .chain(sunken(map, sites.ship.into()))
                     .collect(),
@@ -67,6 +76,8 @@ impl Sites {
             cave: on_the_way(0.7),
             ruins: on_the_way(1.0),
             places: Vec::new(),
+            summit: None,
+            villages: Vec::new(),
         }
     }
 

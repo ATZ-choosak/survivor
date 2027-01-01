@@ -122,6 +122,8 @@
 
 `whole_ship`, `rudder`, `sail` และ `engine` ใน `art/models/ship_parts` ปั้นด้วย `tools/blender/ship.py -- ชื่อ` ซึ่ง**เขียนทับไฟล์นั้น** ตามด้วย `cook.py -- props` ตำแหน่งตะเกียงและพวงมาลัยต้องตรงกับ `shapes/ship.rs` และ `HELM` ใน `cutscene/ending.rs`
 
+`masked`, `shaman`, `chief` และ `frozen` (พวกหน้ากากและผู้เฝ้ายามน้ำแข็ง) ปั้นด้วย `tools/blender/tribe.py -- ชื่อ` ซึ่ง**เขียนทับ FBX และ PNG ของตัวนั้น** ตามด้วย `cook.py -- skins ชื่อ`
+
 | ชื่อในเกม | โมเดลต้นฉบับ | ผู้สร้าง | สัญญา |
 |---|---|---|---|
 | `knife` | [Old Survival Knife](https://sketchfab.com/3d-models/42496f36f25841ecae7814713cfd4db6) | Vishal_R | CC BY 4.0 |

@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use crate::{
     config::{self, Cost},
     model::{
-        Ailment, BossKind, BossState, BuildingKind, Condition, GameState, Inventory, Loot, NoteId,
-        Puzzle, Recipe, ResourceKind, RunState, ShipPart, Station, SupplyKind, ToolKind, ToolTier,
-        Zone,
+        Ailment, BossKind, BossState, BuildingKind, Condition, GameState, Gear, Inventory, Loot,
+        NoteId, Puzzle, Recipe, ResourceKind, RunState, ShipPart, Station, SupplyKind, ToolKind,
+        ToolTier, Zone,
     },
 };
 
@@ -30,6 +30,8 @@ pub enum Goal {
     Take(ShipPart),
     /// Get out of there with the part.
     Leave(Zone),
+    /// Light the fire on the summit, which shows the ship the way out.
+    LightBeacon,
     Depart,
     /// Until the ship leaves.
     HoldOut,
@@ -45,6 +47,7 @@ impl Goal {
             Self::RepairShip => config::SHIP_REPAIR_COST,
             Self::BuildSlipway => config::SLIPWAY_COST,
             Self::Solve(Zone::Forest) => config::HOIST_COST,
+            Self::LightBeacon => config::BEACON_COST,
             Self::InstallParts
             | Self::Defeat(_)
             | Self::Read(_)
@@ -142,7 +145,11 @@ impl GameState {
                 let cost = config::SLIPWAY_COST;
                 return first_part(inventory, cost).unwrap_or(Goal::BuildSlipway);
             }
-            return Goal::Depart;
+            if !self.is_beacon_dark() {
+                return Goal::Depart;
+            }
+            let goal = self.goal_of_the_climb();
+            return (missing_fire().filter(|_| goal != Goal::LightBeacon)).unwrap_or(goal);
         }
         if !inventory.ship_parts.is_empty() {
             return Goal::InstallParts;
@@ -169,7 +176,12 @@ impl GameState {
             return Some(Goal::Craft(Recipe::Supply(SupplyKind::Meal)));
         }
         // Never into the dark without something against wounds.
-        if self.day_night.day > 1 && !self.lairs.is_empty() && supply(SupplyKind::Bandage) < 2 {
+        let climbs = self.shipyard.is_complete() && !self.is_at_the_ship();
+        if self.day_night.day > 1
+            && !self.lairs.is_empty()
+            && !climbs
+            && supply(SupplyKind::Bandage) < 2
+        {
             return Some(Goal::Craft(Recipe::Supply(SupplyKind::Bandage)));
         }
         let poisoned = vitals.ailments.contains_key(&Ailment::Poisoned);
@@ -180,6 +192,33 @@ impl GameState {
             .into_iter()
             .find(|note| !self.lairs.is_empty() && !self.notes.contains(note))
             .map(Goal::Read)
+    }
+
+    fn is_at_the_ship(&self) -> bool {
+        let ship = self.shipyard.position;
+        self.player.position.distance(ship) < config::CAMP_RANGE
+    }
+
+    /// Something warm, food and water first: the way to the summit takes half a day.
+    fn goal_of_the_climb(&self) -> Goal {
+        let inventory = &self.player.inventory;
+        if !self.is_at_the_ship() {
+            return Goal::LightBeacon;
+        }
+        if !inventory.gear.contains(&Gear::WarmCoat) {
+            let coat = Goal::Craft(Recipe::Gear(Gear::WarmCoat));
+            return first_part(inventory, coat.cost()).unwrap_or(coat);
+        }
+        let pack = [
+            (SupplyKind::Meal, 2),
+            (SupplyKind::Water, 2),
+            (SupplyKind::Bandage, 3),
+        ];
+        (pack.into_iter())
+            .find(|&(kind, amount)| inventory.supply(kind) < amount)
+            .map(|(kind, _)| Goal::Craft(Recipe::Supply(kind)))
+            .or_else(|| first_part(inventory, config::BEACON_COST))
+            .unwrap_or(Goal::LightBeacon)
     }
 
     fn has_torch(&self) -> bool {

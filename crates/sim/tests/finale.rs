@@ -599,6 +599,7 @@ fn survivor(state: &GameState) -> PlayerInput {
         | Goal::Rekindle
         | Goal::RepairShip
         | Goal::BuildSlipway
+        | Goal::LightBeacon
         | Goal::InstallParts
         | Goal::Depart
         | Goal::HoldOut

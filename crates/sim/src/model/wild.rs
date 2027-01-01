@@ -19,6 +19,10 @@ pub enum LandmarkKind {
     StoneCircle,
     /// On the sea floor, for those who dive.
     SunkenShip,
+    /// Huts of the masked people around a fire.
+    Village,
+    /// The great fire on the summit. It is lit once it has been "searched".
+    Beacon,
 }
 
 impl LandmarkKind {
@@ -70,10 +74,19 @@ impl LandmarkKind {
                 ([-1.6, 1.3], 0.5),
                 ([1.6, 1.3], 0.5),
             ],
+            Self::Village => &[
+                ([0.0, 0.0], 0.8),
+                ([-5.4, 1.6], 1.7),
+                ([5.4, 1.6], 1.7),
+                ([0.0, 6.3], 1.9),
+                ([-2.7, -5.4], 0.3),
+                ([2.7, -5.4], 0.3),
+            ],
+            Self::Beacon => &[([0.0, 0.0], 1.2), ([-4.4, 2.6], 1.0), ([3.8, 3.4], 0.5)],
         }
     }
 
-    /// Where its chest stands, as `(right, back)`.
+    /// Where its chest stands, or whoever lights the fire, as `(right, back)`.
     pub const fn chest(self) -> [f32; 2] {
         match self {
             Self::Shrine => [0.0, 2.9],
@@ -81,6 +94,23 @@ impl LandmarkKind {
             Self::Camp => [1.2, 2.2],
             Self::StoneCircle => [0.0, 0.0],
             Self::SunkenShip => [0.0, -0.6],
+            Self::Village => [0.0, 3.5],
+            Self::Beacon => [0.0, -1.8],
+        }
+    }
+
+    /// Who guards it.
+    pub const fn folk(self) -> &'static [AnimalKind] {
+        match self {
+            Self::Shrine | Self::Tower | Self::Camp | Self::StoneCircle | Self::SunkenShip => &[],
+            Self::Village => &[
+                AnimalKind::Masked,
+                AnimalKind::Masked,
+                AnimalKind::Shaman,
+                AnimalKind::Masked,
+                AnimalKind::Chief,
+            ],
+            Self::Beacon => &[AnimalKind::Frozen, AnimalKind::Frozen, AnimalKind::Frozen],
         }
     }
 }
@@ -93,11 +123,14 @@ pub struct Landmark {
     pub facing: Vec2,
     /// Whether its chest has been emptied.
     pub searched: bool,
+    /// One bit for each of its [`LandmarkKind::folk`] who has been killed.
+    #[serde(default)]
+    pub fallen: u32,
 }
 
 impl Landmark {
     /// Nothing solid is further away from its middle.
-    pub const REACH: f32 = 6.5;
+    pub const REACH: f32 = 8.5;
     /// Whoever swims this high above it passes over it.
     pub const TOP: f32 = 4.0;
 
@@ -138,6 +171,14 @@ pub enum AnimalKind {
     Rabbit,
     /// In rivers and along the shore, for whoever has patience.
     Fish,
+    /// Not animals at all, but they live by the same rules: people in masks who let nobody come
+    /// near their village.
+    Masked,
+    /// Throws venom from behind the others.
+    Shaman,
+    Chief,
+    /// Of an old crew that went up to light the beacon.
+    Frozen,
 }
 
 /// How an animal treats people.
@@ -149,10 +190,19 @@ pub enum Manner {
     Proud,
     /// Attacks whom it notices.
     Hunter,
+    /// Warns whoever comes near its home, attacks whoever stays, and goes no further.
+    Warder,
+}
+
+/// Where somebody belongs: in this landmark, as this one of its people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Home {
+    pub landmark: u32,
+    pub slot: u32,
 }
 
 impl AnimalKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 15] = [
         Self::Deer,
         Self::Boar,
         Self::Shark,
@@ -164,6 +214,10 @@ impl AnimalKind {
         Self::Fox,
         Self::Rabbit,
         Self::Fish,
+        Self::Masked,
+        Self::Shaman,
+        Self::Chief,
+        Self::Frozen,
     ];
 
     pub const fn manner(self) -> Manner {
@@ -173,6 +227,7 @@ impl AnimalKind {
             }
             Self::Boar | Self::Bear => Manner::Proud,
             Self::Shark | Self::Wolf | Self::Alligator => Manner::Hunter,
+            Self::Masked | Self::Shaman | Self::Chief | Self::Frozen => Manner::Warder,
         }
     }
 
@@ -186,7 +241,11 @@ impl AnimalKind {
             | Self::Wolf
             | Self::Alligator
             | Self::Fox
-            | Self::Rabbit => false,
+            | Self::Rabbit
+            | Self::Masked
+            | Self::Shaman
+            | Self::Chief
+            | Self::Frozen => false,
             Self::Shark | Self::Turtle | Self::Fish => true,
         }
     }
@@ -210,7 +269,12 @@ pub enum Mood {
     Threaten {
         ticks_left: u32,
     },
+    /// For those with a home, the time until the next blow.
     Charge {
+        ticks_left: u32,
+    },
+    /// Raises its weapon, which comes down after the middle of it.
+    Strike {
         ticks_left: u32,
     },
 }
@@ -224,6 +288,8 @@ pub struct Animal {
     pub facing: Vec2,
     pub hp: f32,
     pub mood: Mood,
+    #[serde(default)]
+    pub home: Option<Home>,
 }
 
 /// Rain that does no harm. It falls as snow high up in the mountains.

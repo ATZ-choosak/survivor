@@ -88,6 +88,11 @@ pub struct Ears {
     pant: f32,
     heart: f32,
     bell: f32,
+    /// Until the next beat of the drums in a village, and how many there were.
+    drum: f32,
+    beats: u32,
+    /// Until something stirs in a cave again.
+    mutter: f32,
 }
 
 impl Ears {
@@ -105,6 +110,8 @@ impl Ears {
             &mut self.pant,
             &mut self.heart,
             &mut self.bell,
+            &mut self.drum,
+            &mut self.mutter,
         ] {
             *wait -= seconds;
         }
@@ -116,6 +123,60 @@ impl Ears {
         self.creatures(state, seconds, chance, cues);
         self.lords(state, seconds, cues);
         self.beasts(state, seconds, chance, cues);
+        if state.below().is_none() {
+            self.dread(state, chance, cues);
+        }
+    }
+
+    /// Drums in the villages, and what is heard in front of a cave.
+    fn dread(&mut self, state: &GameState, chance: &mut Chance, cues: &mut Vec<Cue>) {
+        let me = state.player.position;
+        if self.drum <= 0.0 {
+            let drummers = (state.animals.iter())
+                .filter(|folk| folk.kind == AnimalKind::Shaman)
+                .filter_map(|folk| state.landmarks.get(folk.home?.landmark as usize));
+            let near = drummers.min_by(|a, b| {
+                let away = |mark: &sim::Landmark| mark.position.distance_squared(me);
+                away(a).total_cmp(&away(b))
+            });
+            self.drum = 1.0;
+            if let Some(village) = near {
+                // Two quick ones, then a pause.
+                self.beats = (self.beats + 1) % 3;
+                let (wait, volume, pitch) = match self.beats {
+                    0 => (1.15, 1.5, 0.62),
+                    1 => (0.24, 1.0, 0.85),
+                    _ => (0.46, 1.2, 0.74),
+                };
+                self.drum = wait;
+                cues.push(Cue {
+                    volume,
+                    pitch,
+                    ..at(Sound::BruteStep, me + (village.position - me) * 0.45)
+                });
+            }
+        }
+        if self.mutter <= 0.0 {
+            let mouths = state.lairs.iter().map(|lair| lair.entrance);
+            let near = (mouths.chain(state.caverns.iter().copied()))
+                .map(|mouth| (mouth, mouth.distance(me)))
+                .filter(|(_, away)| *away < 24.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            self.mutter = 1.0;
+            if let Some((mouth, _)) = near {
+                self.mutter = 6.0 + 7.0 * chance.roll();
+                let (sound, pitch) = if chance.roll() < 0.5 {
+                    (Sound::BruteGrowl, 0.5)
+                } else {
+                    (Sound::CrawlerGrowl, 0.45)
+                };
+                cues.push(Cue {
+                    volume: 0.7,
+                    pitch,
+                    ..at(sound, mouth + Vec3::Y)
+                });
+            }
+        }
     }
 
     fn react(
@@ -182,6 +243,29 @@ impl Ears {
                 cues.push(inside(Sound::WaveHorn));
             }
             GameEvent::StormStarted => cues.push(inside(Sound::StormBegin)),
+            GameEvent::BeaconLit => cues.push(inside(Sound::Dawn)),
+            GameEvent::FolkWarn { id, kind } => {
+                if let Some(folk) = state.animals.iter().find(|folk| folk.id == *id) {
+                    let (sound, pitch) = match kind {
+                        AnimalKind::Chief => (Sound::BruteGrowl, 1.0),
+                        AnimalKind::Shaman => (Sound::CrawlerGrowl, 1.35),
+                        AnimalKind::Frozen => (Sound::CrawlerGrowl, 0.6),
+                        _ => (Sound::BruteGrowl, 1.45),
+                    };
+                    cues.push(Cue {
+                        pitch,
+                        ..at(sound, folk.position + Vec3::Y * 1.5)
+                    });
+                }
+            }
+            GameEvent::FolkStrike { id, .. } => {
+                if let Some(folk) = state.animals.iter().find(|folk| folk.id == *id) {
+                    cues.push(Cue {
+                        pitch: 0.7,
+                        ..at(Sound::CrawlerAttack, folk.position + Vec3::Y * 1.5)
+                    });
+                }
+            }
             GameEvent::StormEnded => cues.push(inside(Sound::StormEnd)),
             GameEvent::PlayerDied => cues.push(inside(Sound::Death)),
             // The state of the boss tells the same.
@@ -616,10 +700,15 @@ impl Ears {
                 | AnimalKind::Alligator
                 | AnimalKind::Fox
                 | AnimalKind::Rabbit
-                | AnimalKind::Fish => continue,
+                | AnimalKind::Fish
+                // These have a voice of their own when they warn.
+                | AnimalKind::Masked
+                | AnimalKind::Shaman
+                | AnimalKind::Chief
+                | AnimalKind::Frozen => continue,
             };
             match animal.mood {
-                Mood::Threaten { .. } | Mood::Charge { .. } => {}
+                Mood::Threaten { .. } | Mood::Charge { .. } | Mood::Strike { .. } => {}
                 Mood::Graze { .. } | Mood::Roam { .. } | Mood::Flee { .. } => continue,
             }
             let index = (self.beasts.iter().position(|beast| beast.id == animal.id))
@@ -955,6 +1044,7 @@ mod tests {
                 to: glam::Vec2::ZERO,
                 ticks_left: 9,
             },
+            home: None,
         });
         assert_eq!(listener.hear(&[]), []);
         let animal = listener.state.animals.last_mut().unwrap();

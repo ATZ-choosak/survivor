@@ -88,6 +88,12 @@ pub enum Scene {
     /// Among corals and fish.
     Reef,
     SunkenShip,
+    /// Where the masked people live, and two of them in a fight.
+    Village,
+    Ambush,
+    /// On the summit, before and after.
+    Beacon,
+    BeaconLit,
     /// It circles.
     Shark,
     /// Planted markers in view, to the side and behind.
@@ -133,7 +139,7 @@ pub enum Scene {
 }
 
 impl Scene {
-    pub const ALL: [Self; 73] = [
+    pub const ALL: [Self; 77] = [
         Self::Enemies,
         Self::Build,
         Self::BuildBlocked,
@@ -176,6 +182,10 @@ impl Scene {
         Self::Snowfall,
         Self::Reef,
         Self::SunkenShip,
+        Self::Village,
+        Self::Ambush,
+        Self::Beacon,
+        Self::BeaconLit,
         Self::Shark,
         Self::Markers,
         Self::Meal,
@@ -253,6 +263,10 @@ impl Scene {
             Self::Snowfall => "snowfall",
             Self::Reef => "reef",
             Self::SunkenShip => "sunken-ship",
+            Self::Village => "village",
+            Self::Ambush => "ambush",
+            Self::Beacon => "beacon",
+            Self::BeaconLit => "beacon-lit",
             Self::Shark => "shark",
             Self::Markers => "markers",
             Self::Meal => "meal",
@@ -426,6 +440,7 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                         facing: Vec2::from_angle(across * 2.0).rotate(ahead.perp()),
                         hp: 1.0,
                         mood: Mood::Flee { ticks_left: 300 },
+                        home: None,
                     });
                 }
             }
@@ -670,6 +685,7 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                         facing: Vec2::from_angle(0.5 + across * 0.4).rotate(-forward.perp()),
                         hp: 1.0,
                         mood,
+                        home: None,
                     });
                 }
                 look.pitch = -0.18;
@@ -705,9 +721,39 @@ pub fn arrange(session: &mut Session, map: &Heightmap, scene: Scene) {
                         facing: Vec2::from_angle(0.7).rotate(-ahead.perp()),
                         hp: 1.0,
                         mood,
+                        home: None,
                     });
                 }
                 look.pitch = 0.0;
+            }
+            Scene::Village => {
+                folk(state, look, map, LandmarkKind::Village, [1.8, -14.5]);
+            }
+            Scene::Ambush => {
+                folk(state, look, map, LandmarkKind::Village, [1.2, -9.0]);
+                let (at, ahead) = (state.player.position.xz(), look.forward().xz().normalize());
+                state.animals.truncate(5);
+                for (folk, (far, across, mood)) in state.animals.iter_mut().zip([
+                    (2.5, -0.7, Mood::Strike { ticks_left: 30 }),
+                    (4.0, 1.5, Mood::Charge { ticks_left: 9 }),
+                    (6.5, -2.4, Mood::Strike { ticks_left: 27 }),
+                    (7.2, 3.1, Mood::Charge { ticks_left: 9 }),
+                    (4.6, 0.3, Mood::Strike { ticks_left: 45 }),
+                ]) {
+                    folk.position = ground(map, at + ahead * far + ahead.perp() * across);
+                    folk.facing = (at - folk.position.xz()).normalize();
+                    folk.mood = mood;
+                }
+                state.player.held = Some(ToolKind::Spear);
+            }
+            Scene::Beacon | Scene::BeaconLit => {
+                folk(state, look, map, LandmarkKind::Beacon, [2.0, -9.5]);
+                if scene == Scene::BeaconLit {
+                    state.animals.clear();
+                    for landmark in &mut state.landmarks {
+                        landmark.searched |= landmark.kind == LandmarkKind::Beacon;
+                    }
+                }
             }
             Scene::SunkenShip => {
                 let kind = LandmarkKind::SunkenShip;
@@ -894,6 +940,40 @@ fn dive(state: &mut GameState, look: &mut Camera, map: &Heightmap, deep: f32) ->
 }
 
 /// In front of an old place.
+/// In front of a place where somebody lives, with all of them at home.
+fn folk(
+    state: &mut GameState,
+    look: &mut Camera,
+    map: &Heightmap,
+    kind: LandmarkKind,
+    from: [f32; 2],
+) {
+    let Some(index) = state.landmarks.iter().position(|l| l.kind == kind) else {
+        return;
+    };
+    let mark = state.landmarks[index];
+    stand(state, look, map, mark.place(from), mark.place([0.0, 1.0]));
+    look.pitch += 0.08;
+    for (slot, &kind) in mark.kind.folk().iter().enumerate() {
+        let id = state.allocate_id();
+        let angle = (slot as f32 + 0.5) * std::f32::consts::TAU / mark.kind.folk().len() as f32;
+        let out = Vec2::from_angle(angle) * mark.kind.ring();
+        let position = ground(map, mark.position.xz() + out);
+        state.animals.push(Animal {
+            id,
+            kind,
+            position,
+            facing: (state.player.position - position).xz().normalize(),
+            hp: kind.spec().max_hp,
+            mood: Mood::Threaten { ticks_left: 90 },
+            home: Some(sim::Home {
+                landmark: index as u32,
+                slot: slot as u32,
+            }),
+        });
+    }
+}
+
 fn landmark(state: &mut GameState, look: &mut Camera, map: &Heightmap, kind: LandmarkKind) {
     let Some(landmark) = state.landmarks.iter().find(|l| l.kind == kind).copied() else {
         return;

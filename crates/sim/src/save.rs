@@ -221,9 +221,14 @@ fn validate(state: &GameState) -> Result<(), SaveError> {
             Mood::Graze { ticks_left }
             | Mood::Flee { ticks_left }
             | Mood::Threaten { ticks_left }
-            | Mood::Charge { ticks_left } => ticks_left <= config::DAY_TICKS,
+            | Mood::Charge { ticks_left }
+            | Mood::Strike { ticks_left } => ticks_left <= config::DAY_TICKS,
         };
-        mood && is_way(a.facing) && a.hp > 0.0 && a.hp <= a.kind.spec().max_hp
+        let at_home = (a.kind.manner() == crate::model::Manner::Warder) == a.home.is_some()
+            && a.home.is_none_or(|home| {
+                (home.landmark as usize) < state.landmarks.len() && home.slot < 32
+            });
+        mood && at_home && is_way(a.facing) && a.hp > 0.0 && a.hp <= a.kind.spec().max_hp
     };
     let inventory = &player.inventory;
     let vitals = &player.vitals;

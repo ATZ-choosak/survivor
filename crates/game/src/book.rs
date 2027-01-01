@@ -162,6 +162,7 @@ impl Entry {
             | Goal::Solve(_)
             | Goal::Take(_)
             | Goal::Leave(_)
+            | Goal::LightBeacon
             | Goal::Depart
             | Goal::HoldOut => None,
         }

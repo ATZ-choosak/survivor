@@ -651,6 +651,7 @@ impl Running {
                 let mut state = state.clone();
                 // Saves from before there were trees get theirs now.
                 state.settle(&world.sites.places);
+                state.inhabit(world.sites.summit, &world.sites.villages);
                 state.grow_nodes(&Terrain(&world.map));
                 state.open_lairs();
                 Session::resume(state)

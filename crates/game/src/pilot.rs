@@ -23,6 +23,9 @@ pub struct Pilot {
     route: Route,
     stuck_ticks: u32,
     last_position: Vec3,
+    /// Where it was when it last got on, and for how many ticks it has walked since.
+    anchor: Vec2,
+    anchored_ticks: u32,
     /// Ticks of giving way to animals, and after [`PATIENCE_TICKS`] of walking on past them.
     yielded_ticks: u32,
 }
@@ -51,6 +54,17 @@ impl Pilot {
         if self.stuck_ticks > 3 * STUCK_TICKS {
             self.stuck_ticks = 0;
             self.route.avoid_next();
+        }
+        // Hopping on the spot is no progress either.
+        if at.xz().distance(self.anchor) > 1.5 {
+            self.anchor = at.xz();
+            self.anchored_ticks = 0;
+        } else if input.movement == Vec2::Y {
+            self.anchored_ticks += 1;
+            if self.anchored_ticks > 8 * STUCK_TICKS {
+                self.anchored_ticks = 0;
+                self.route.avoid_next();
+            }
         }
         input
     }
@@ -86,7 +100,10 @@ impl Pilot {
             };
         }
         let beast = (state.animals.iter())
-            .filter(|animal| matches!(animal.mood, Mood::Charge { .. }) && !animal.kind.swims())
+            .filter(|animal| {
+                matches!(animal.mood, Mood::Charge { .. } | Mood::Strike { .. })
+                    && !animal.kind.swims()
+            })
             .map(|animal| animal.position.distance(at))
             .fold(4.5, f32::min);
         if let Some(enemy) = nearest_enemy(state, at, 6.0).filter(|e| {
@@ -140,7 +157,14 @@ impl Pilot {
 
         let goal = state.goal();
         let shortage = state.shortage(goal);
-        let reachable = |place: Vec3| !self.route.is_hopeless(place);
+        // Nothing is worth a quarrel with the masked people.
+        let taboo = |place: Vec3| {
+            (state.landmarks.iter()).any(|mark| {
+                mark.kind == LandmarkKind::Village
+                    && mark.position.xz().distance(place.xz()) < mark.kind.territory() + 2.0
+            })
+        };
+        let reachable = |place: Vec3| !self.route.is_hopeless(place) && !taboo(place);
         let distance = |place: Vec3| place.distance(at);
         let pickup = (state.pickups.iter())
             .filter(|pickup| match pickup.loot {
@@ -214,8 +238,10 @@ impl Pilot {
                     self.walk(state, map, ship)
                 }
             }
+            Goal::LightBeacon if ready => self.climb(state, map),
             Goal::Build(_)
             | Goal::Craft(_)
+            | Goal::LightBeacon
             | Goal::Rekindle
             | Goal::RepairShip
             | Goal::BuildSlipway
@@ -232,6 +258,36 @@ impl Pilot {
                 None if at.distance(ship) > 14.0 => self.walk(state, map, camp(state)),
                 None => facing(state, ship),
             },
+        }
+    }
+
+    /// Up to the beacon in the morning, and lights it.
+    fn climb(&mut self, state: &GameState, map: &Heightmap) -> PlayerInput {
+        let ship = state.shipyard.position;
+        let at = state.player.position;
+        let day = &state.day_night;
+        let near = |place: Vec3| place.distance(at) < 60.0;
+        let Some((_, beacon)) = state.beacon().filter(|(_, beacon)| {
+            // It takes half a day to get up there, so nobody turns back on the way.
+            let early = day.progress() < 0.3 && state.player.hp > 70.0;
+            let started = at.distance(ship) > 60.0;
+            day.phase == DayPhase::Day && (early || started) || near(beacon.position)
+        }) else {
+            return if at.distance(ship) > 14.0 {
+                self.walk(state, map, camp(state))
+            } else {
+                facing(state, ship)
+            };
+        };
+        let chest = beacon.chest();
+        let place = Vec3::new(chest.x, map.height_at(chest.x, chest.y), chest.y);
+        if place.distance(at) < 1.6 {
+            use_here(state, place)
+        } else {
+            PlayerInput {
+                sprint: state.player.stamina > 0.5 * PLAYER_MAX_STAMINA,
+                ..self.walk(state, map, place)
+            }
         }
     }
 
@@ -573,7 +629,7 @@ fn face_beast(state: &GameState, patient: bool) -> Option<(PlayerInput, bool)> {
     let (animal, charges) = (state.animals.iter())
         .filter_map(|animal| match animal.mood {
             Mood::Threaten { .. } => Some((animal, false)),
-            Mood::Charge { .. } => Some((animal, true)),
+            Mood::Charge { .. } | Mood::Strike { .. } => Some((animal, true)),
             Mood::Graze { .. } | Mood::Roam { .. } | Mood::Flee { .. } => None,
         })
         .filter(|(animal, _)| !animal.kind.swims() && away(animal) < 9.0)
@@ -588,7 +644,12 @@ fn face_beast(state: &GameState, patient: bool) -> Option<(PlayerInput, bool)> {
         return patient.then_some((back, true));
     }
     let can_dodge = player.stamina >= DODGE_STAMINA && player.action == PlayerAction::Free;
-    if charges && can_dodge && away(animal) < animal.kind.reach() + 0.9 {
+    // Those with weapons show when the blow comes.
+    let danger = match animal.mood {
+        Mood::Strike { ticks_left } => (FOLK_HIT_TICKS..FOLK_HIT_TICKS + 8).contains(&ticks_left),
+        _ => charges && animal.home.is_none(),
+    };
+    if danger && can_dodge && away(animal) < animal.kind.reach() + 0.9 {
         let aside = PlayerInput {
             movement: Vec2::X,
             dodge: true,
@@ -596,7 +657,13 @@ fn face_beast(state: &GameState, patient: bool) -> Option<(PlayerInput, bool)> {
         };
         return Some((aside, false));
     }
-    Some((swing_at(state, animal.position, spec.speed), false))
+    let swing = swing_at(state, animal.position, spec.speed);
+    // Something may keep it from coming any closer.
+    let waits = !swing.attack && swing.movement == Vec2::ZERO;
+    if waits && !patient {
+        return None;
+    }
+    Some((swing, waits))
 }
 
 /// Goes for whoever has just missed and is open now.
@@ -795,6 +862,14 @@ impl Route {
             let reach = radius + BODY_RADIUS;
             mark(middle, reach, &|at| at.distance(middle) < reach);
         }
+        for mark_ in &state.landmarks {
+            let middle = mark_.position.xz();
+            let reach = mark_.kind.territory() + 2.0;
+            let inside = state.player.position.xz().distance(middle) < reach;
+            if mark_.kind == LandmarkKind::Village && !inside {
+                mark(middle, reach, &|at| at.distance(middle) < reach);
+            }
+        }
         for building in &state.buildings {
             if !building.kind.parts(building.condition).is_empty() {
                 let reach = building.kind.half().length() + BODY_RADIUS;
@@ -899,7 +974,11 @@ impl Route {
         if !done {
             // The whole island was searched, so do not hurry to do that again.
             self.rest_ticks = 2 * TICK_HZ;
-            self.hopeless.push(goal);
+            if self.avoided.is_empty() {
+                self.hopeless.push(goal);
+            }
+            // It may have been too careful.
+            self.avoided.clear();
             return;
         }
         self.points.push(goal);
@@ -945,6 +1024,7 @@ mod tests {
         let sites = &world.sites;
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
         state.settle(&sites.places);
+        state.inhabit(sites.summit, &sites.villages);
         state.scatter_resources(&ground);
         state.scatter_wreckage(&ground);
         state.open_lairs();
@@ -1006,6 +1086,7 @@ mod tests {
         let sites = &world.sites;
         let mut state = GameState::new(seed, sites.spawn, sites.ship, |kind| sites.boss(kind));
         state.settle(&sites.places);
+        state.inhabit(sites.summit, &sites.villages);
         state.scatter_resources(&ground);
         state.scatter_wreckage(&ground);
         state.open_lairs();

@@ -181,7 +181,11 @@ def figure(name):
     ob.data.materials.append(art.look(name, "skins"))
     objects = [ob]
     if len(heads):
-        make = getattr(creatures if name in art.CREATURES else animals, name)
+        if name in art.TRIBE:
+            import tribe as maker
+        else:
+            maker = creatures if name in art.CREATURES else animals
+        make = getattr(maker, name)
         motions = art.read_json(art.MOTIONS) if os.path.exists(art.MOTIONS) else {}
         motions[name] = {clip: {"loops": bool(loops), "metres": round(metres, 4)} for clip, _, loops, metres, _ in moves}
         with open(art.MOTIONS, "w", encoding="utf-8", newline="\n") as f:

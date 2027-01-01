@@ -237,13 +237,34 @@ impl Shapes {
             AnimalKind::Alligator => Model::Alligator,
             AnimalKind::Fox => Model::Fox,
             AnimalKind::Rabbit => Model::Rabbit,
+            AnimalKind::Masked => Model::Masked,
+            AnimalKind::Shaman => Model::Shaman,
+            AnimalKind::Chief => Model::Chief,
+            AnimalKind::Frozen => Model::Frozen,
         };
+        let person = animal.home.is_some();
         let act = match animal.mood {
             // It eats.
             Mood::Graze { .. } => Act::Look { speed: 0.0 },
             Mood::Roam { .. } | Mood::Flee { .. } => Act::Go { speed: 0.0 },
             Mood::Threaten { .. } if animal.kind.swims() => Act::Go { speed: 0.0 },
             Mood::Threaten { .. } => Act::Play(Clip::Charge),
+            Mood::Charge { .. } if person => Act::Go { speed: 0.0 },
+            Mood::Strike { ticks_left } => {
+                // The blow lands in the middle of the movement.
+                let (all, hit) = (config::FOLK_STRIKE_TICKS, config::FOLK_HIT_TICKS);
+                let left = ticks_left as f32;
+                let done = if ticks_left > hit {
+                    0.5 * (all as f32 - left) / (all - hit) as f32
+                } else {
+                    1.0 - 0.5 * left / hit as f32
+                };
+                let clip = match animal.kind {
+                    AnimalKind::Shaman => Clip::Slam,
+                    _ => Clip::Swipe,
+                };
+                Act::At(clip, done)
+            }
             Mood::Charge { .. }
                 if at.distance(state.player.position) < animal.kind.reach() + 0.5 =>
             {
@@ -251,13 +272,36 @@ impl Shapes {
             }
             Mood::Charge { .. } => Act::Go { speed: 5.0 },
         };
+        let own = (animal.id.0 as f32 * 0.618).fract();
         let look = Look {
-            scale: 0.88 + 0.20 * (animal.id.0 as f32 * 0.618).fract(),
+            scale: if person {
+                0.96 + 0.10 * own
+            } else {
+                0.88 + 0.20 * own
+            },
             ..Look::default()
         };
-        self.figures
-            .show(Who::Animal(animal.id), model, at, animal.facing, act, look);
+        let who = Who::Animal(animal.id);
+        let head = self.figures.show(who, model, at, animal.facing, act, look);
         self.shades.push((at + Vec3::Y * 0.7).extend(0.5));
+        let gaze = match animal.kind {
+            AnimalKind::Masked => v(1.0, 0.62, 0.10),
+            AnimalKind::Shaman => v(0.30, 1.0, 0.25),
+            AnimalKind::Chief => v(1.0, 0.30, 0.05),
+            AnimalKind::Frozen => v(0.25, 0.80, 1.0),
+            AnimalKind::Deer
+            | AnimalKind::Boar
+            | AnimalKind::Shark
+            | AnimalKind::Turtle
+            | AnimalKind::Goat
+            | AnimalKind::Bear
+            | AnimalKind::Wolf
+            | AnimalKind::Alligator
+            | AnimalKind::Fox
+            | AnimalKind::Rabbit
+            | AnimalKind::Fish => return,
+        };
+        self.eyes(head, model, 0.5, gaze);
     }
 
     /// The glow of the air in front of the eyes.

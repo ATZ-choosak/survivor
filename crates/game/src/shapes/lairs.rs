@@ -82,7 +82,7 @@ pub(super) fn cave_mouth(casters: &mut Vec<Block>, pose: &Pose, seed: i32) {
 
 impl Shapes {
     /// The ways down, where the wind has uncovered them.
-    pub(super) fn entrances(&mut self, state: &GameState, map: &Heightmap, time: f32) {
+    pub(super) fn entrances(&mut self, state: &GameState, map: &Heightmap, eye: Vec3, time: f32) {
         for lair in &state.lairs {
             let place = lair.entrance;
             let ground = |at: Vec3| at.with_y(map.height_at(at.x, at.z));
@@ -221,6 +221,12 @@ impl Shapes {
                     }
                 }
             }
+            match lair.zone {
+                Zone::Beach | Zone::Forest => self.haunt(&pose, eye, time),
+                Zone::TidalCave => self.maw(&pose, eye, 0, time),
+                Zone::Caverns => {}
+                Zone::Ruins => self.jaws(&pose, eye, time),
+            }
             // A faint light, so that it can be found at night.
             let lamp = pose.origin + pose.turn * v(0.0, 2.3, -0.4);
             if lair.open
@@ -335,6 +341,23 @@ impl Shapes {
                     .into_iter()
                     .filter(|s| plan.is_solid((x + s.x as i32, z + s.y as i32), open));
                 let casters = &mut self.casters;
+                if own(20) < 0.10
+                    && let Some(side) = walls.clone().next()
+                {
+                    // Others were here before.
+                    let out = v(side.x, 0.0, side.y);
+                    let rest = Pose::new(pose.origin + out * 0.50, -side);
+                    dread::skeleton(casters, &rest, x * 31 + z);
+                }
+                let hangs = match plan.zone {
+                    Zone::Beach | Zone::Forest | Zone::Ruins => 0.12,
+                    Zone::TidalCave | Zone::Caverns => 0.0,
+                };
+                if own(21) < hangs {
+                    let high = plan.base - floor + tall - 0.1;
+                    let top = pose.joint(v(0.5, high, 0.4), Quat::from_rotation_y(own(22) * TAU));
+                    dread::chain(casters, &top, 0.5 + 0.9 * own(23), time);
+                }
                 match plan.zone {
                     Zone::Beach | Zone::Forest => {
                         for side in walls {

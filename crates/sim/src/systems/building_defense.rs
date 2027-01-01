@@ -323,7 +323,7 @@ impl GameState {
 
     /// Whether the player sits by a burning fire.
     pub fn is_by_fire(&self) -> bool {
-        self.has_station(crate::model::Station::Campfire, config::FIRE_RANGE)
+        self.has_station(crate::model::Station::Campfire, config::FIRE_RANGE) || self.is_by_beacon()
     }
 }
 

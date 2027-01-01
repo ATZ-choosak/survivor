@@ -588,16 +588,7 @@ fn begin(
         }
         Strike::Spit => {
             let from = enemy.position + Vec3::Y * 1.0 + enemy.facing.extend(0.0).xzy() * 0.5;
-            let to = scene.player + Vec3::Y * 1.1;
-            let time = from.distance(to) / config::SPIT_SPEED;
-            // Aimed at where the player stands now: whoever keeps moving is missed.
-            let velocity =
-                (to - from) / time.max(0.05) + Vec3::Y * 0.5 * config::GRAVITY * SPIT_WEIGHT * time;
-            state.spits.push(Spit {
-                position: from,
-                velocity,
-                ticks_left: config::SPIT_TICKS,
-            });
+            state.spits.push(spit(from, scene.player));
         }
         Strike::Bite | Strike::Lunge | Strike::Sweep | Strike::Charge | Strike::Slam => {}
     }
@@ -813,5 +804,17 @@ pub fn fly(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEve
         } else {
             index += 1;
         }
+    }
+}
+
+/// Aimed at where the player stands now: whoever keeps moving is missed.
+pub fn spit(from: Vec3, player: Vec3) -> Spit {
+    let to = player + Vec3::Y * 1.1;
+    let time = from.distance(to) / config::SPIT_SPEED;
+    Spit {
+        position: from,
+        velocity: (to - from) / time.max(0.05)
+            + Vec3::Y * 0.5 * config::GRAVITY * SPIT_WEIGHT * time,
+        ticks_left: config::SPIT_TICKS,
     }
 }

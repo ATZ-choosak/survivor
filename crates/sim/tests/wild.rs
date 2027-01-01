@@ -175,6 +175,7 @@ fn animal(state: &mut GameState, kind: AnimalKind, position: Vec3) {
         facing: Vec2::X,
         hp: kind.spec().max_hp,
         mood: Mood::Graze { ticks_left: 640 },
+        home: None,
     }];
 }
 
@@ -217,7 +218,8 @@ fn bites(events: &[GameEvent]) -> usize {
 #[test]
 fn every_animal_keeps_to_its_manner() {
     for kind in AnimalKind::ALL {
-        if kind.swims() {
+        // Those with a home have tests of their own.
+        if kind.swims() || kind.manner() == Manner::Warder {
             continue;
         }
         let mut state = island();
@@ -229,7 +231,9 @@ fn every_animal_keeps_to_its_manner() {
         let away = first.position.distance(state.player.position);
         match kind.manner() {
             Manner::Shy => assert!(bites(&events) == 0 && away > 20.0, "{kind:?} {away}"),
-            Manner::Proud | Manner::Hunter => assert!(bites(&events) >= 1, "{kind:?}"),
+            Manner::Proud | Manner::Hunter | Manner::Warder => {
+                assert!(bites(&events) >= 1, "{kind:?}");
+            }
         }
     }
 }
@@ -607,4 +611,148 @@ fn whoever_falls_into_deep_water_goes_under_and_comes_up_again() {
     assert!(splashes[0] > 8.0);
     assert!((2.2..6.0).contains(&deepest), "{deepest}");
     assert!((state.player.depth - config::FLOAT_DEPTH).abs() < 0.1);
+}
+
+const VILLAGE: Vec3 = Vec3::new(-300.0, 6.0, 250.0);
+const SUMMIT: Vec3 = Vec3::new(-600.0, 130.0, 0.0);
+
+/// An island where people live, seen from a place beside one of their homes.
+fn visit(kind: LandmarkKind, away: f32) -> GameState {
+    let mut state = island();
+    state.inhabit(Some(SUMMIT), &[VILLAGE]);
+    state.nodes.clear();
+    let home = state.landmarks.iter().find(|l| l.kind == kind).unwrap();
+    state.player.position = home.position + Vec3::X * away;
+    state
+}
+
+/// Keeps everybody else away. Returns how often the player was hit.
+fn spend(state: &mut GameState, input: PlayerInput, ticks: u32) -> usize {
+    let mut events = Vec::new();
+    for _ in 0..ticks {
+        state.enemies.clear();
+        state.animals.retain(|animal| animal.home.is_some());
+        state.player.vitals.warmth = config::VITAL_MAX;
+        state.player.hp = config::PLAYER_MAX_HP;
+        state.step(&input, &Land, &mut events);
+    }
+    state.animals.retain(|animal| animal.home.is_some());
+    bites(&events)
+}
+
+#[test]
+fn people_are_settled_once_and_saved() {
+    let mut state = visit(LandmarkKind::Village, 50.0);
+    let count = state.landmarks.len();
+    state.inhabit(Some(SUMMIT), &[VILLAGE]);
+    assert_eq!(state.landmarks.len(), count);
+    spend(&mut state, PlayerInput::default(), seconds(2));
+    assert_eq!(state.animals.len(), LandmarkKind::Village.folk().len());
+    let saved = save::to_json(&state, 0).unwrap();
+    assert_eq!(save::from_json(&saved, 0).unwrap(), state);
+    // Whoever is far away is forgotten until the player comes back.
+    state.player.position = Vec3::new(0.0, 6.0, 0.0);
+    spend(&mut state, PlayerInput::default(), seconds(8));
+    assert!(state.animals.is_empty());
+}
+
+#[test]
+fn the_masked_people_never_hunt() {
+    for phase in [DayPhase::Day, DayPhase::Night] {
+        let mut state = visit(LandmarkKind::Village, 40.0);
+        state.start_at(phase, 0);
+        assert_eq!(spend(&mut state, PlayerInput::default(), seconds(40)), 0);
+        for folk in &state.animals {
+            assert!(folk.position.distance(VILLAGE) < 12.0, "{folk:?}");
+            assert!(matches!(folk.mood, Mood::Graze { .. } | Mood::Roam { .. }));
+        }
+    }
+}
+
+#[test]
+fn whoever_stays_near_the_village_is_warned_then_driven_out() {
+    let mut state = visit(LandmarkKind::Village, 15.0);
+    let warning = AnimalKind::Masked.warning_ticks();
+    let shouts = run(&mut state.clone(), PlayerInput::default(), warning);
+    let shout = |event: &&GameEvent| matches!(event, GameEvent::FolkWarn { .. });
+    assert_eq!(shouts.iter().filter(shout).count(), 1);
+    assert_eq!(spend(&mut state, PlayerInput::default(), warning), 0);
+    assert!((state.animals.iter()).any(|a| matches!(a.mood, Mood::Threaten { .. })));
+    // Backing off in time is enough.
+    let mut left = state.clone();
+    left.player.position = VILLAGE + Vec3::X * 40.0;
+    assert_eq!(spend(&mut left, PlayerInput::default(), seconds(20)), 0);
+    assert!(spend(&mut state, PlayerInput::default(), seconds(12)) >= 2);
+    // They do not follow for long, and go home.
+    state.player.position = VILLAGE + Vec3::X * 60.0;
+    // The venom of the shaman is a matter of its own.
+    state.player.vitals.ailments.clear();
+    state.spits.clear();
+    assert_eq!(spend(&mut state, PlayerInput::default(), seconds(25)), 0);
+    for folk in &state.animals {
+        assert!(folk.position.distance(VILLAGE) < 12.0, "{folk:?}");
+    }
+}
+
+#[test]
+fn a_blow_can_be_dodged_and_the_slain_stay_dead() {
+    let mut state = visit(LandmarkKind::Village, 15.0);
+    spend(&mut state, PlayerInput::default(), seconds(2));
+    for folk in &mut state.animals {
+        if folk.kind == AnimalKind::Chief {
+            folk.hp = 0.0;
+        }
+    }
+    spend(&mut state, PlayerInput::default(), seconds(3));
+    let count = LandmarkKind::Village.folk().len() - 1;
+    assert_eq!(state.animals.len(), count);
+    assert!(state.animals.iter().all(|a| a.kind != AnimalKind::Chief));
+    let at = state.player.position;
+    for (steps, hurts) in [(0.0, true), (6.0, false)] {
+        state.animals.truncate(1);
+        let folk = &mut state.animals[0];
+        folk.kind = AnimalKind::Masked;
+        folk.position = at - Vec3::X * 1.2;
+        folk.facing = Vec2::X;
+        folk.mood = Mood::Strike {
+            ticks_left: config::FOLK_HIT_TICKS + 2,
+        };
+        state.player.position = at + Vec3::X * steps;
+        let hit = spend(&mut state, PlayerInput::default(), 4) > 0;
+        assert_eq!(hit, hurts);
+    }
+}
+
+#[test]
+fn the_beacon_has_to_burn_before_the_ship_can_leave() {
+    let mut state = visit(LandmarkKind::Beacon, 30.0);
+    let (index, beacon) = state.beacon().map(|(i, b)| (i, *b)).unwrap();
+    assert!(state.is_beacon_dark());
+    state.shipyard.installed.extend(ShipPart::ALL);
+    state.shipyard.slipway = true;
+    state.shipyard.hp = config::SHIP_MAX_HP;
+    let ship = state.shipyard.position;
+    state.player.position = ship + Vec3::X * 2.0;
+    let events = run(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::CommandRejected(Rejection::BeaconDark)));
+    assert_eq!(state.run, RunState::Surviving);
+
+    let chest = beacon.chest();
+    state.player.position = Vec3::new(chest.x, beacon.position.y, chest.y);
+    assert_eq!(state.handle(), Some(Handle::Chest(index)));
+    assert!(state.can_use(Handle::Chest(index)).is_err());
+    for &(kind, amount) in config::BEACON_COST {
+        state.player.inventory.resources.insert(kind, amount);
+    }
+    spend(&mut state, PlayerInput::default(), seconds(1) + 1);
+    assert_eq!(state.animals.len(), LandmarkKind::Beacon.folk().len());
+    let events = run(&mut state, USE, 1);
+    assert!(events.contains(&GameEvent::BeaconLit));
+    run(&mut state, PlayerInput::default(), seconds(3));
+    assert!(state.animals.iter().all(|a| a.home.is_none()));
+    assert!(!state.is_beacon_dark());
+    // It is warm up there now.
+    state.player.vitals.warmth = 50.0;
+    run(&mut state, PlayerInput::default(), seconds(4));
+    assert!(state.player.vitals.warmth > 50.0);
 }

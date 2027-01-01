@@ -55,10 +55,14 @@ pub enum Model {
     Arrow,
     Barrel,
     Chest,
+    Masked,
+    Shaman,
+    Chief,
+    Frozen,
 }
 
 impl Model {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 41] = [
         Self::Crawler,
         Self::Brute,
         Self::Warden,
@@ -96,6 +100,10 @@ impl Model {
         Self::Arrow,
         Self::Barrel,
         Self::Chest,
+        Self::Masked,
+        Self::Shaman,
+        Self::Chief,
+        Self::Frozen,
     ];
     /// The first of the tools, which are ordered by kind and then by tier.
     const TOOLS: usize = Self::WoodenAxe as usize;
@@ -129,6 +137,7 @@ impl Model {
             Self::Shark | Self::Turtle | Self::Fox | Self::Rabbit => 15,
             Self::Knife | Self::Club | Self::Machete | Self::Cutlass => 16,
             Self::Bow | Self::Arrow | Self::Barrel | Self::Chest => 17,
+            Self::Masked | Self::Shaman | Self::Chief | Self::Frozen => 18,
         }
     }
 
@@ -148,6 +157,10 @@ impl Model {
     fn bytes(self) -> &'static [u8] {
         match self {
             Self::Crawler => include_bytes!("../assets/crawler.model"),
+            Self::Masked => include_bytes!("../assets/masked.model"),
+            Self::Shaman => include_bytes!("../assets/shaman.model"),
+            Self::Chief => include_bytes!("../assets/chief.model"),
+            Self::Frozen => include_bytes!("../assets/frozen.model"),
             Self::Brute => include_bytes!("../assets/brute.model"),
             Self::Warden => include_bytes!("../assets/warden.model"),
             Self::Golem => include_bytes!("../assets/golem.model"),
@@ -222,6 +235,7 @@ impl Model {
             | Self::Fox
             | Self::Rabbit => 2.4,
             Self::Alligator => 1.4,
+            Self::Masked | Self::Shaman | Self::Chief | Self::Frozen => 2.0,
             Self::Shark => 3.0,
             Self::Turtle => 1.6,
             Self::RightHand
@@ -257,6 +271,10 @@ impl Model {
             Self::Warden => Vec3::new(0.0, 2.75, -0.55),
             Self::Golem => Vec3::new(0.0, 2.70, -0.58),
             Self::Lord => Vec3::new(0.0, 2.757, -0.57),
+            Self::Masked => Vec3::new(0.0, 1.625, -0.25),
+            Self::Shaman => Vec3::new(0.0, 1.561, -0.34),
+            Self::Chief => Vec3::new(0.0, 1.940, -0.33),
+            Self::Frozen => Vec3::new(0.0, 1.666, -0.30),
             Self::RightHand
             | Self::LeftHand
             | Self::WoodenAxe
@@ -996,7 +1014,7 @@ fn gait(model: Model, speed: f32, standing: Clip) -> Clip {
 mod tests {
     use super::*;
 
-    const CREATURES: [Model; 15] = [
+    const CREATURES: [Model; 19] = [
         Model::Crawler,
         Model::Brute,
         Model::Warden,
@@ -1012,6 +1030,10 @@ mod tests {
         Model::Alligator,
         Model::Fox,
         Model::Rabbit,
+        Model::Masked,
+        Model::Shaman,
+        Model::Chief,
+        Model::Frozen,
     ];
 
     #[test]

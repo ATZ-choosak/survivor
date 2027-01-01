@@ -157,6 +157,7 @@ impl Session {
             sites.boss(kind)
         });
         state.settle(&sites.places);
+        state.inhabit(sites.summit, &sites.villages);
         state.scatter_resources(&Terrain(map));
         state.scatter_wreckage(&Terrain(map));
         state.open_lairs();

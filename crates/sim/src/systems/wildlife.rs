@@ -8,7 +8,7 @@ use rand_chacha::{ChaCha8Rng, rand_core::SeedableRng};
 use super::{
     Ground, combat,
     movement::{Surroundings, slope},
-    random,
+    random, tribe,
 };
 use crate::{
     config::{self, TICK_SECONDS, seconds},
@@ -31,11 +31,14 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         };
         animal.position.distance(player) < gone
     });
+    tribe::step(state, ground);
     // Chance of their own, so that they change nothing about the nights of a run.
     let mut rng = ChaCha8Rng::seed_from_u64((u64::from(state.world_seed) << 40) ^ state.tick);
     let mut roll = || random(&mut rng);
     if state.tick.is_multiple_of(seconds(2).into())
-        && count(state, |kind| !kind.swims()) < config::ANIMALS
+        && count(state, |kind| {
+            !kind.swims() && kind.manner() != Manner::Warder
+        }) < config::ANIMALS
         && let Some(position) = find_place(state, &mut roll, ground)
         && let Some(kind) = who_lives_here(state, position, &mut roll, ground)
     {
@@ -71,6 +74,8 @@ pub fn step(state: &mut GameState, ground: &impl Ground, events: &mut Vec<GameEv
         if animal.hp > 0.0 {
             if animal.kind == AnimalKind::Fish {
                 dart(state, &mut animal, &mut roll, ground);
+            } else if animal.kind.manner() == Manner::Warder {
+                tribe::dwell(state, &mut animal, &mut roll, ground, events);
             } else if animal.kind.swims() {
                 swim(state, &mut animal, &mut roll, ground, events);
             } else {
@@ -90,6 +95,7 @@ fn settle(state: &mut GameState, kind: AnimalKind, position: Vec3, ticks_left: u
         facing: Vec2::from_angle(id.0 as f32),
         hp: kind.spec().max_hp,
         mood: Mood::Graze { ticks_left },
+        home: None,
     });
 }
 
@@ -130,6 +136,8 @@ fn who_lives_here(
             AnimalKind::Fox => 2.0,
             AnimalKind::Rabbit => 3.5,
             AnimalKind::Shark | AnimalKind::Turtle | AnimalKind::Fish => 0.0,
+            // These have homes.
+            AnimalKind::Masked | AnimalKind::Shaman | AnimalKind::Chief | AnimalKind::Frozen => 0.0,
         }
     };
     let mut left = roll() * AnimalKind::ALL.map(share).iter().sum::<f32>();
@@ -201,7 +209,7 @@ fn swim(
     let calm = matches!(animal.mood, Mood::Graze { .. } | Mood::Roam { .. });
     if calm && player.swimming && distance < animal.kind.shyness() {
         animal.mood = match animal.kind.manner() {
-            Manner::Hunter | Manner::Proud => Mood::Threaten {
+            Manner::Hunter | Manner::Proud | Manner::Warder => Mood::Threaten {
                 ticks_left: config::SHARK_CIRCLES_TICKS,
             },
             Manner::Shy => Mood::Flee {
@@ -259,6 +267,8 @@ fn swim(
             let inwards = flat.normalize_or_zero() * ((flat.length() - 6.0) / 6.0).clamp(-1.0, 1.0);
             (around + inwards, 0.7, offset.y)
         }
+        // Only those with a home do that.
+        Mood::Strike { .. } => return,
         Mood::Charge { ticks_left } => {
             *ticks_left -= 1;
             let reached =
@@ -370,7 +380,11 @@ fn dart(
             };
             return;
         }
-        Mood::Graze { .. } | Mood::Flee { .. } | Mood::Threaten { .. } | Mood::Charge { .. } => {
+        Mood::Graze { .. }
+        | Mood::Flee { .. }
+        | Mood::Threaten { .. }
+        | Mood::Charge { .. }
+        | Mood::Strike { .. } => {
             let way = Vec2::from_angle(roll() * TAU) * (2.0 + 4.0 * roll());
             animal.mood = Mood::Roam {
                 to: animal.position.xz() + way,
@@ -434,7 +448,7 @@ fn live(
             Manner::Proud => Mood::Threaten {
                 ticks_left: config::BOAR_WARNING_TICKS,
             },
-            Manner::Hunter => Mood::Threaten {
+            Manner::Hunter | Manner::Warder => Mood::Threaten {
                 ticks_left: config::HUNTER_WARNING_TICKS,
             },
         };
@@ -451,7 +465,11 @@ fn live(
         | AnimalKind::Bear
         | AnimalKind::Fox
         | AnimalKind::Rabbit
-        | AnimalKind::Fish => config::BOAR_CHASE,
+        | AnimalKind::Fish
+        | AnimalKind::Masked
+        | AnimalKind::Shaman
+        | AnimalKind::Chief
+        | AnimalKind::Frozen => config::BOAR_CHASE,
     };
     let spec = animal.kind.spec();
     let (goal, pace) = match &mut animal.mood {
@@ -512,6 +530,8 @@ fn live(
             }
             return;
         }
+        // Only those with a home do that.
+        Mood::Strike { .. } => return,
         Mood::Charge { ticks_left } => {
             *ticks_left -= 1;
             if combat::within_melee(animal.position, player, animal.kind.reach()) {
@@ -532,6 +552,12 @@ fn live(
         }
     };
     turn(animal, goal);
+    stride(state, animal, spec.speed * pace, ground);
+}
+
+/// A step ahead, if there is a way.
+pub fn stride(state: &GameState, animal: &mut Animal, speed: f32, ground: &impl Ground) {
+    let crawls = animal.kind == AnimalKind::Alligator;
     let around = Surroundings {
         ground,
         buildings: &state.buildings,
@@ -541,7 +567,7 @@ fn live(
         landmarks: &state.landmarks,
         deepest: config::MAX_WADE_DEPTH,
     };
-    let wanted = animal.facing * spec.speed * pace * TICK_SECONDS;
+    let wanted = animal.facing * speed * TICK_SECONDS;
     let motion = around.allowed_motion(animal.position, wanted);
     let to = animal.position.xz() + motion;
     let height = ground.height_at(to.x, to.y);
@@ -564,7 +590,7 @@ fn live(
 }
 
 /// Nobody turns on the spot.
-fn turn(animal: &mut Animal, towards: Vec2) {
+pub fn turn(animal: &mut Animal, towards: Vec2) {
     let wanted = towards.normalize_or(animal.facing);
     animal.facing = (animal.facing + wanted * 0.12).normalize_or(wanted);
 }
@@ -579,6 +605,13 @@ pub fn hurt(animal: &mut Animal, amount: f32, events: &mut Vec<GameEvent>) {
         Manner::Proud | Manner::Hunter => Mood::Charge {
             ticks_left: seconds(7),
         },
+        // The heavy ones do not let go of a blow that has begun.
+        Manner::Warder => match (animal.kind, animal.mood) {
+            (AnimalKind::Chief | AnimalKind::Frozen, Mood::Strike { .. }) => animal.mood,
+            _ => Mood::Charge {
+                ticks_left: seconds(1) / 2,
+            },
+        },
     };
     events.push(GameEvent::Damaged {
         target: Target::Animal(animal.id),
@@ -590,9 +623,18 @@ pub fn hurt(animal: &mut Animal, amount: f32, events: &mut Vec<GameEvent>) {
 pub fn remove_dead(state: &mut GameState, events: &mut Vec<GameEvent>) {
     while let Some(index) = state.animals.iter().position(|animal| animal.hp <= 0.0) {
         let Animal {
-            id, kind, position, ..
+            id,
+            kind,
+            position,
+            home,
+            ..
         } = state.animals.remove(index);
         events.push(GameEvent::AnimalKilled { id, kind });
+        if let Some(home) = home
+            && let Some(landmark) = state.landmarks.get_mut(home.landmark as usize)
+        {
+            landmark.fallen |= 1 << home.slot;
+        }
         if kind == AnimalKind::Fish {
             // It is on the spear, or in the hands. Nobody dives for it.
             for &(kind, amount) in kind.remains() {

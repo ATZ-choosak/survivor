@@ -875,8 +875,16 @@ impl GameState {
             | Handle::Device(..)
             | Handle::Cavern(_)
             | Handle::WayOut(_)
-            | Handle::Chest(_)
             | Handle::Drink => Ok(()),
+            Handle::Chest(index) => {
+                let unlit = (self.landmarks.get(index))
+                    .is_some_and(|landmark| landmark.kind == crate::model::LandmarkKind::Beacon);
+                if unlit && !inventory.can_afford(config::BEACON_COST) {
+                    Err(Rejection::NotEnoughResources)
+                } else {
+                    Ok(())
+                }
+            }
             Handle::Entrance(zone) => {
                 if zone == Zone::TidalCave && self.tide_level() > config::CAVE_TIDE {
                     return Err(Rejection::TideTooHigh);

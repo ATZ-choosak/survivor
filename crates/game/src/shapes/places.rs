@@ -21,15 +21,15 @@ fn chance(seed: i32, i: i32, kind: i32) -> f32 {
 }
 
 /// A landmark while it is drawn: every part of it stands on the ground.
-struct Spot<'a> {
-    pose: Pose,
+pub(super) struct Spot<'a> {
+    pub pose: Pose,
     map: &'a Heightmap,
-    seed: i32,
+    pub seed: i32,
 }
 
 impl Spot<'_> {
     /// On the ground at a place given as `(right, back)`, turned by an angle.
-    fn stand(&self, right: f32, back: f32, turn: f32) -> Pose {
+    pub fn stand(&self, right: f32, back: f32, turn: f32) -> Pose {
         let at = self.pose.origin + self.pose.turn * v(right, 0.0, back);
         Pose {
             origin: at.with_y(self.map.height_at(at.x, at.z)),
@@ -37,7 +37,7 @@ impl Spot<'_> {
         }
     }
 
-    fn own(&self, i: i32, kind: i32) -> f32 {
+    pub fn own(&self, i: i32, kind: i32) -> f32 {
         chance(self.seed, i, kind)
     }
 }
@@ -53,6 +53,7 @@ impl Shapes {
             let ground = mouth.with_y(map.height_at(mouth.x, mouth.z));
             let pose = Pose::new(ground, to_ship);
             lairs::cave_mouth(&mut self.casters, &pose, index as i32 + 1);
+            self.maw(&pose, eye, index as i32 + 1, time);
             // Ore shows in the rock, for those who know what to look for.
             for i in 0..9 {
                 let own = |k| chance(index as i32, i, k);
@@ -77,6 +78,9 @@ impl Shapes {
             if near(landmark.position) {
                 self.landmark(landmark, index as i32, map, time);
             }
+            if landmark.kind == LandmarkKind::Beacon {
+                self.far_beacon(landmark, time);
+            }
         }
     }
 
@@ -92,6 +96,9 @@ impl Shapes {
             LandmarkKind::Camp => self.old_camp(&spot, time),
             LandmarkKind::StoneCircle => self.stone_circle(&spot),
             LandmarkKind::SunkenShip => self.sunken_ship(&spot),
+            LandmarkKind::Village => self.village(&spot, time),
+            // There is no chest up there.
+            LandmarkKind::Beacon => return self.beacon(&spot, landmark, time),
         }
         let [right, back] = landmark.kind.chest();
         self.chest(&spot.stand(right, back, 0.0), landmark.searched);

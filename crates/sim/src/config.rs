@@ -724,6 +724,85 @@ impl AnimalKind {
                 speed: 3.4,
                 damage: 0.0,
             },
+            Self::Masked => CreatureSpec {
+                max_hp: 45.0,
+                speed: 5.8,
+                damage: 10.0,
+            },
+            // Its venom does the harm.
+            Self::Shaman => CreatureSpec {
+                max_hp: 36.0,
+                speed: 4.6,
+                damage: 0.0,
+            },
+            Self::Chief => CreatureSpec {
+                max_hp: 130.0,
+                speed: 4.7,
+                damage: 20.0,
+            },
+            Self::Frozen => CreatureSpec {
+                max_hp: 60.0,
+                speed: 3.6,
+                damage: 14.0,
+            },
+        }
+    }
+
+    /// How long it only threatens whoever is too close to its home.
+    pub const fn warning_ticks(self) -> u32 {
+        match self {
+            Self::Masked | Self::Shaman | Self::Chief => seconds(5),
+            Self::Frozen => seconds(2),
+            Self::Deer
+            | Self::Boar
+            | Self::Shark
+            | Self::Turtle
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Alligator
+            | Self::Fox
+            | Self::Rabbit
+            | Self::Fish => BOAR_WARNING_TICKS,
+        }
+    }
+
+    /// Nobody is warned who is this close.
+    pub const fn patience(self) -> f32 {
+        match self {
+            Self::Masked | Self::Shaman | Self::Chief => 6.5,
+            Self::Frozen => 2.5,
+            Self::Deer
+            | Self::Boar
+            | Self::Shark
+            | Self::Turtle
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Alligator
+            | Self::Fox
+            | Self::Rabbit
+            | Self::Fish => 0.0,
+        }
+    }
+
+    /// From one blow to the next, for those with a home.
+    pub const fn recovery_ticks(self) -> u32 {
+        match self {
+            Self::Shaman => seconds(3),
+            Self::Chief | Self::Frozen => seconds(2),
+            Self::Masked
+            | Self::Deer
+            | Self::Boar
+            | Self::Shark
+            | Self::Turtle
+            | Self::Goat
+            | Self::Bear
+            | Self::Wolf
+            | Self::Alligator
+            | Self::Fox
+            | Self::Rabbit
+            | Self::Fish => seconds(3) / 2,
         }
     }
 
@@ -741,6 +820,8 @@ impl AnimalKind {
             Self::Fox => 12.0,
             Self::Rabbit => 9.0,
             Self::Fish => 3.6,
+            Self::Masked | Self::Shaman | Self::Chief => 21.0,
+            Self::Frozen => 9.0,
         }
     }
 
@@ -754,6 +835,9 @@ impl AnimalKind {
             | Self::Fox
             | Self::Rabbit
             | Self::Fish => ENEMY_REACH,
+            // With clubs.
+            Self::Masked | Self::Shaman | Self::Frozen => ENEMY_REACH + 0.4,
+            Self::Chief => ENEMY_REACH + 0.9,
             Self::Shark | Self::Turtle => 1.7,
             Self::Bear => ENEMY_REACH + 0.4,
             Self::Alligator => ENEMY_REACH + 0.8,
@@ -772,6 +856,7 @@ impl AnimalKind {
             Self::Alligator | Self::Fox => 2,
             Self::Rabbit => 4,
             Self::Fish => FISH,
+            Self::Masked | Self::Shaman | Self::Chief | Self::Frozen => 0,
         }
     }
 
@@ -788,11 +873,62 @@ impl AnimalKind {
             Self::Fox => &[(ResourceKind::Meat, 1), (ResourceKind::Bone, 1)],
             Self::Rabbit => &[(ResourceKind::Meat, 1)],
             Self::Fish => &[(ResourceKind::Fish, 1)],
+            Self::Masked => &[(ResourceKind::Rope, 1), (ResourceKind::Bone, 1)],
+            Self::Shaman => &[(ResourceKind::VenomGland, 1), (ResourceKind::Herb, 2)],
+            Self::Chief => &[(ResourceKind::Iron, 2), (ResourceKind::Bone, 3)],
+            Self::Frozen => &[(ResourceKind::Canvas, 1), (ResourceKind::Nails, 2)],
         }
     }
 }
 
+/// People come into sight this far from the player.
+pub const FOLK_NEAR: f32 = 95.0;
+/// How far beyond its territory somebody is driven out.
+pub const FOLK_LEASH: f32 = 14.0;
+/// How many of a village attack at the same moment.
+pub const FOLK_ATTACKERS: usize = 2;
+/// How long a blow takes, and how much of that is left when it lands.
+pub const FOLK_STRIKE_TICKS: u32 = seconds(1);
+pub const FOLK_HIT_TICKS: u32 = 25;
+/// The distance that a shaman keeps.
+pub const SHAMAN_RANGE: (f32, f32) = (7.0, 15.0);
+/// Warmth that the touch of the frozen takes, and how much a light in the hand slows them.
+pub const FROZEN_CHILL: f32 = 10.0;
+pub const FROZEN_DREAD: f32 = 0.55;
+/// Who is this close to the ship can still get ready for a long way.
+pub const CAMP_RANGE: f32 = 250.0;
+/// What burns on the summit.
+pub const BEACON_COST: Cost = &[(ResourceKind::Wood, 10), (ResourceKind::Resin, 3)];
+
 impl LandmarkKind {
+    /// How far around it its people suffer nobody. 0 if nobody lives there.
+    pub const fn territory(self) -> f32 {
+        match self {
+            Self::Shrine | Self::Tower | Self::Camp | Self::StoneCircle | Self::SunkenShip => 0.0,
+            Self::Village => 24.0,
+            Self::Beacon => 14.0,
+        }
+    }
+
+    /// How far from its middle its people stand.
+    pub const fn ring(self) -> f32 {
+        match self {
+            Self::Shrine | Self::Tower | Self::Camp | Self::StoneCircle | Self::SunkenShip => 0.0,
+            Self::Village => 3.2,
+            Self::Beacon => 5.6,
+        }
+    }
+
+    /// No trees stand closer to it than this.
+    pub const fn clearing(self) -> f32 {
+        match self {
+            Self::Shrine | Self::Tower | Self::Camp | Self::StoneCircle | Self::SunkenShip => {
+                PLACE_CLEARING
+            }
+            Self::Village | Self::Beacon => 12.0,
+        }
+    }
+
     /// What its chest holds.
     pub const fn treasure(self) -> (Cost, &'static [(SupplyKind, u32)]) {
         use ResourceKind::*;
@@ -811,6 +947,11 @@ impl LandmarkKind {
                 &[(Iron, 3), (Nails, 8), (Scrap, 4), (Canvas, 2)],
                 &[(SupplyKind::Tonic, 1), (SupplyKind::Flare, 2)],
             ),
+            Self::Village => (
+                &[(Iron, 4), (Rope, 3), (VenomGland, 3), (PhosphorGland, 3)],
+                &[(SupplyKind::Tonic, 2), (SupplyKind::Antidote, 2)],
+            ),
+            Self::Beacon => (&[], &[]),
         }
     }
 }

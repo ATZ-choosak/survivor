@@ -21,6 +21,7 @@ mod stalker;
 mod structures;
 mod survival;
 mod tactics;
+mod tribe;
 mod wave;
 mod weather;
 mod wildlife;

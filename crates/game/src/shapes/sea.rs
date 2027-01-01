@@ -189,7 +189,7 @@ impl Shapes {
         let kind = &CATCH[usize::from(own.fract() < 0.5)];
         let scale = 0.85 + 0.35 * (own * 1.7).fract();
         let beat = match animal.mood {
-            Mood::Flee { .. } | Mood::Charge { .. } => 24.0,
+            Mood::Flee { .. } | Mood::Charge { .. } | Mood::Strike { .. } => 24.0,
             Mood::Graze { .. } | Mood::Roam { .. } | Mood::Threaten { .. } => 8.0,
         };
         let phase = time * beat + own * TAU;

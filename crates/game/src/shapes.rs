@@ -3,6 +3,7 @@
 
 pub mod buildings;
 mod creatures;
+mod dread;
 mod hands;
 mod lairs;
 mod places;
@@ -419,7 +420,7 @@ impl Shapes {
                     }
                     None => self.ship(state, map, time),
                 }
-                self.entrances(state, map, time);
+                self.entrances(state, map, camera.position, time);
                 self.places(state, map, camera.position, time);
                 if camera.position.y > sea {
                     self.weather(state, camera, time);
