@@ -337,7 +337,8 @@ impl Post {
     }
 }
 
-const RAYS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// Red for the shafts around the sun on the screen, green for the light in the mist.
+const RAYS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 
 fn has_bloom(effects: EffectQuality) -> bool {
     match effects {

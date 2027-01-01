@@ -82,7 +82,7 @@ class Sheet:
         kit.paint(ob, "color", np.concatenate(self.colors))
         return ob
 
-    def render(self, name):
+    def render(self, name, samples=(96, 32)):
         kit.reset()
         scene = bpy.context.scene
         ob = self.object(name)
@@ -98,7 +98,7 @@ class Sheet:
         scene.render.image_settings.color_mode = "RGBA"
         scene.cycles.use_denoising = False
         out = {}
-        for what, samples in (("color", 96), ("normal", 32)):
+        for what, samples in zip(("color", "normal"), samples):
             material = bpy.data.materials.new(what)
             material.use_nodes = True
             nodes, links = material.node_tree.nodes, material.node_tree.links

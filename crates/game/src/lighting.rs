@@ -166,6 +166,36 @@ impl Lighting {
             ..self
         }
     }
+
+    /// The same moment under the trees of the forest, see [`crate::meadow::forest_at`]. The sky is
+    /// pale and has no color of its own, and less of it reaches the ground.
+    pub fn misty(self, forest: f32) -> Self {
+        let bright = |color: Vec3| color.dot(Vec3::new(0.25, 0.60, 0.15));
+        let pale = Vec3::new(0.955, 1.03, 0.915);
+        let above = self.to_light.y.max(0.0).sqrt();
+        let mist = pale * (1.22 * bright(self.sky.horizon)) + self.light * (0.09 * above);
+        // The low sun still colors it a little.
+        let mist = mist.lerp(self.sky.horizon, 0.18);
+        let shade = Vec3::new(0.92, 1.0, 0.88);
+        // At night the little light there is comes from everywhere.
+        let night = 1.0 - smoothstep(0.08, 0.17, bright(self.sky.sky_light));
+        Self {
+            light: self.light * (1.0 + 0.45 * forest),
+            sun_disc: self.sun_disc * (1.0 - 0.80 * forest),
+            sky: SkyColors {
+                zenith: self.sky.zenith.lerp(mist * 0.86, 0.96 * forest),
+                horizon: self.sky.horizon.lerp(mist, forest),
+                glow: self.sky.glow.lerp(self.light * 0.42, 0.8 * forest),
+                sky_light: (self.sky.sky_light).lerp(
+                    shade * bright(self.sky.sky_light) * (1.10 + 0.8 * night),
+                    forest,
+                ),
+                ground_light: (self.sky.ground_light)
+                    .lerp(shade * bright(self.sky.ground_light) * 0.62, forest),
+            },
+            ..self
+        }
+    }
 }
 
 impl SkyColors {
@@ -262,6 +292,31 @@ mod tests {
                 assert!((now.to_sun.length() - 1.0).abs() < 1e-5);
                 assert!(now.to_light.y >= -1e-6, "light from below the horizon");
                 before = now;
+            }
+        }
+    }
+
+    #[test]
+    fn mist_takes_the_blue_out_of_the_sky_and_comes_gradually() {
+        for hour in 0..24 {
+            let phase = if hour < 12 {
+                DayPhase::Day
+            } else {
+                DayPhase::Night
+            };
+            let clear = Lighting::at(phase, (hour % 12) as f32 / 12.0);
+            assert_eq!(clear.misty(0.0), clear);
+            let sky = clear.misty(1.0).sky;
+            let blue = |color: Vec3| color.z / color.y;
+            assert!(blue(sky.horizon) < blue(clear.sky.horizon), "{hour}");
+            // Moonlight keeps some of it.
+            let most = if phase == DayPhase::Day { 1.0 } else { 1.3 };
+            assert!(blue(sky.horizon) < most, "{hour}: {}", sky.horizon);
+            let brighter = sky.horizon.y / clear.sky.horizon.y;
+            assert!((0.7..2.0).contains(&brighter), "{hour}: {brighter}");
+            for i in 0..100 {
+                let at = |i: i32| clear.misty(i as f32 / 100.0);
+                assert!(difference(&at(i), &at(i + 1)) < 0.03);
             }
         }
     }

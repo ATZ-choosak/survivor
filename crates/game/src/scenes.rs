@@ -985,11 +985,12 @@ fn house(
                 kind,
                 spot,
                 hp: kind.spec().max_hp,
-                condition: match kind {
-                    Campfire => Condition::Active {
+                condition: if kind == Campfire {
+                    Condition::Active {
                         ticks_left: config::seconds(200),
-                    },
-                    _ => Condition::Ready,
+                    }
+                } else {
+                    Condition::Ready
                 },
             });
         } else {
@@ -1183,11 +1184,12 @@ fn add_building(state: &mut GameState, kind: BuildingKind, at: Vec2) {
         kind,
         spot: Spot::of_cell(cell, u8::from(way.x > way.y)),
         hp: kind.spec().max_hp,
-        condition: match kind {
-            BuildingKind::Campfire | BuildingKind::Generator => Condition::Active {
+        condition: if matches!(kind, BuildingKind::Campfire | BuildingKind::Generator) {
+            Condition::Active {
                 ticks_left: config::seconds(200),
-            },
-            _ => Condition::Ready,
+            }
+        } else {
+            Condition::Ready
         },
     });
 }

@@ -348,7 +348,16 @@ fn tree_to_climb(
     let taken = |index: usize| {
         (state.enemies.iter()).any(|other| match other.stance {
             Stance::Climb { node } | Stance::Perch { node, .. } => node as usize == index,
-            _ => false,
+            Stance::Rush
+            | Stance::Lurk { .. }
+            | Stance::Flank { .. }
+            | Stance::Circle { .. }
+            | Stance::Windup { .. }
+            | Stance::Strike { .. }
+            | Stance::Recover { .. }
+            | Stance::Sidestep { .. }
+            | Stance::Guard { .. }
+            | Stance::Retreat { .. } => false,
         })
     };
     (state.grid.near(at, config::CLIMB_RANGE, state.nodes.len()))

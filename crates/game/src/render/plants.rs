@@ -7,7 +7,9 @@ use sim::{Building, Form, Node, Patch, Picked, Spot};
 use wgpu::util::DeviceExt;
 
 use super::{
-    DEPTH_FORMAT, Layer, PipelineBuilder, textures,
+    DEPTH_FORMAT, Layer, PipelineBuilder,
+    shadow::CASCADES,
+    textures,
     turf::{Covered, Turf},
     with_common,
 };
@@ -15,7 +17,7 @@ use crate::{
     camera::Frustum,
     felling::Felling,
     flora::{self, DETAILS, Plant},
-    meadow::{CELL, KINDS, MARGIN, Meadow, Sprout},
+    meadow::{CELL, KINDS, MARGIN, Meadow, Sprout, reach_of},
     models,
     settings::PlantQuality,
 };
@@ -36,11 +38,17 @@ const PLANT: [wgpu::VertexAttribute; 4] =
 const SPROUT: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Unorm16x4];
 
-/// Room for the trees and rocks of an island, once for the view and once for the shadows.
-const MOST_NODES: usize = 40_000;
+/// Room for the trees and rocks of an island, once for the view and once for all shadows.
+const MOST_NODES: usize = 48_000;
 /// Trees further away than this throw shadows of their simple mesh.
 const NEAR_SHADOWS: f32 = 40.0;
 const FAR_SHADOWS: f32 = 170.0;
+/// Young trees, logs and stones closer than this throw a shadow, too.
+const SMALL_SHADOWS: f32 = 26.0;
+/// Trees are sorted into this many rings around the camera, and drawn from the inside out, because
+/// near ones hide most of what is behind them. Each ring has one level of detail.
+const RINGS: usize = 6;
+const RING_DETAIL: [usize; RINGS] = [0, 1, 2, 2, 2, 2];
 
 /// Part of the shared index buffer.
 #[derive(Debug, Clone, Copy)]
@@ -141,28 +149,28 @@ pub const fn plan(quality: PlantQuality) -> PlantPlan {
         PlantQuality::Few => PlantPlan {
             reach: 24.0,
             density: 0.70,
-            trees: [10.0, 45.0],
+            trees: [9.0, 26.0],
             turf: 11.0,
             forest: 220.0,
         },
         PlantQuality::Some => PlantPlan {
             reach: 40.0,
             density: 0.85,
-            trees: [18.0, 70.0],
+            trees: [14.0, 38.0],
             turf: 18.0,
             forest: 320.0,
         },
         PlantQuality::Many => PlantPlan {
             reach: 60.0,
             density: 1.0,
-            trees: [30.0, 110.0],
+            trees: [17.0, 44.0],
             turf: 30.0,
             forest: 460.0,
         },
         PlantQuality::Lush => PlantPlan {
             reach: 90.0,
             density: 1.0,
-            trees: [50.0, 170.0],
+            trees: [34.0, 85.0],
             turf: 45.0,
             forest: 700.0,
         },
@@ -181,10 +189,12 @@ pub struct Plants {
     /// One part per plant and level of detail.
     library: Library,
     nodes: wgpu::Buffer,
-    /// By plant and detail; reused every frame.
-    seen: [[Vec<Sprout>; DETAILS]; NODE_PLANTS],
-    /// The same for shadows, which have a near and a far mesh.
-    casting: [[Vec<Sprout>; 2]; NODE_PLANTS],
+    /// By ring and plant; reused every frame.
+    seen: [[Vec<Sprout>; NODE_PLANTS]; RINGS],
+    /// The same for the shadows of each cascade, which have a near and a far mesh.
+    casting: [[[Vec<Sprout>; 2]; NODE_PLANTS]; CASCADES],
+    /// All of them in the order of the buffer.
+    all: Vec<Sprout>,
 }
 
 /// Ground that a building stands on.
@@ -445,22 +455,64 @@ impl Plants {
             }),
             seen: Default::default(),
             casting: Default::default(),
+            all: Vec::new(),
         }
     }
 
     /// Sorts out which trees and rocks this frame needs. `felling` shows what is
     /// being done to them.
+    #[expect(clippy::too_many_arguments)]
     pub fn upload(
         &mut self,
         queue: &wgpu::Queue,
         nodes: &[Node],
+        meadow: &MeadowBuffer,
         felling: &Felling,
         camera: Vec3,
         view: &Frustum,
+        volumes: &[Option<Frustum>; CASCADES],
         plan: &PlantPlan,
     ) {
         self.seen.iter_mut().flatten().for_each(Vec::clear);
-        self.casting.iter_mut().flatten().for_each(Vec::clear);
+        (self.casting.iter_mut().flatten().flatten()).for_each(Vec::clear);
+        let mut room = 3 * MOST_NODES;
+        let mut add = |plant: Plant, sprout: Sprout, distance: f32, falling: bool| {
+            let slot = plant as usize;
+            let (mut wide, tall) = extent(plant);
+            let mut deep = 2.0;
+            if falling {
+                // It may lie in any direction, also down a slope.
+                (wide, deep) = (tall, tall);
+            }
+            let (min, max) = (
+                sprout.place - Vec3::new(wide, deep, wide),
+                sprout.place + Vec3::new(wide, tall, wide),
+            );
+            // The last places are for the plants that come after.
+            if room <= CASCADES {
+                return;
+            }
+            if view.intersects(min, max) {
+                self.seen[ring(distance / size(plant), plan)][slot].push(sprout);
+                room -= 1;
+            }
+            if distance > FAR_SHADOWS {
+                return;
+            }
+            for (volume, casting) in volumes.iter().zip(&mut self.casting) {
+                if (volume.as_ref()).is_some_and(|volume| volume.intersects(min, max)) {
+                    casting[slot][usize::from(distance > NEAR_SHADOWS)].push(sprout);
+                    room -= 1;
+                }
+            }
+        };
+        // Dissolves at the end of its reach.
+        let fade = |sprout: &mut Sprout, distance: f32| {
+            let gone = (distance / plan.forest - 0.86) / 0.14;
+            if gone > 0.0 {
+                sprout.state[3] = sprout.state[3].max((gone * 60_000.0) as u16);
+            }
+        };
         for (index, node) in nodes.iter().take(MOST_NODES).enumerate() {
             let distance = node.position.distance(camera);
             if distance > plan.forest {
@@ -472,39 +524,33 @@ impl Plants {
             if node.stands() {
                 let damage = 1.0 - node.hp / node.kind.max_hp();
                 felling.mark(index, damage, &mut sprout);
-                // Dissolves at the end of its reach.
-                let gone = (distance / plan.forest - 0.86) / 0.14;
-                if gone > 0.0 {
-                    sprout.state[3] = sprout.state[3].max((gone * 60_000.0) as u16);
-                }
+                fade(&mut sprout, distance);
             } else {
                 plant = flora::remains(plant);
             }
-            let slot = plant as usize;
-            let wide = Vec3::new(7.0, 1.0, 7.0);
-            let top = Vec3::new(7.0, 15.0, 7.0);
-            if view.intersects(node.position - wide, node.position + top) {
-                let detail = plan.trees.iter().filter(|limit| distance > **limit).count();
-                self.seen[slot][detail].push(sprout);
-            }
-            if distance < FAR_SHADOWS {
-                self.casting[slot][usize::from(distance > NEAR_SHADOWS)].push(sprout);
+            add(plant, sprout, distance, false);
+        }
+        for &(plant, mut sprout) in &meadow.meadow.giants {
+            let distance = sprout.place.distance(camera);
+            if distance < plan.forest {
+                fade(&mut sprout, distance);
+                add(plant, sprout, distance, false);
             }
         }
         for (plant, sprout) in felling.falling() {
-            let distance = sprout.place.distance(camera);
-            let detail = plan.trees.iter().filter(|limit| distance > **limit).count();
-            self.seen[plant as usize][detail].push(sprout);
-            self.casting[plant as usize][usize::from(distance > NEAR_SHADOWS)].push(sprout);
+            add(plant, sprout, sprout.place.distance(camera), true);
         }
-        let mut at = 0;
-        let mut write = |sprouts: &Vec<Sprout>| {
-            let offset = (at * size_of::<Sprout>()) as u64;
-            queue.write_buffer(&self.nodes, offset, bytemuck::cast_slice(sprouts));
-            at += sprouts.len();
-        };
-        self.seen.iter().flatten().for_each(&mut write);
-        self.casting.iter().flatten().for_each(&mut write);
+        // In one piece, because every write has its price.
+        self.all.clear();
+        for sprouts in self.seen.iter().flatten() {
+            self.all.extend_from_slice(sprouts);
+        }
+        for sprouts in self.casting.iter().flatten().flatten() {
+            self.all.extend_from_slice(sprouts);
+        }
+        if !self.all.is_empty() {
+            queue.write_buffer(&self.nodes, 0, bytemuck::cast_slice(&self.all));
+        }
     }
 
     /// Only trees and rocks. Expects the globals bind group to be set. Returns the triangles
@@ -516,8 +562,9 @@ impl Plants {
         pass.set_vertex_buffer(1, self.nodes.slice(..));
         let mut triangles = 0;
         let mut at = 0;
-        for (plant, details) in self.seen.iter().enumerate() {
-            for (detail, sprouts) in details.iter().enumerate() {
+        for (ring, plants) in self.seen.iter().enumerate() {
+            let detail = RING_DETAIL[ring];
+            for (plant, sprouts) in plants.iter().enumerate() {
                 let end = at + sprouts.len() as u32;
                 triangles += self.library.parts[plant * DETAILS + detail].draw(pass, at..end);
                 at = end;
@@ -541,16 +588,20 @@ impl Plants {
         for cell in &meadow.meadow.cells {
             let nearest = camera.clamp(cell.min, cell.max);
             let distance = nearest.distance(camera);
-            if distance > plan.reach || !view.intersects(cell.min, cell.max) {
+            if distance > plan.reach * FURTHEST_KIND || !view.intersects(cell.min, cell.max) {
                 continue;
             }
-            let detail = match distance {
-                d if d < CELL * 0.4 => 0,
-                d if d < CELL * 1.6 => 1,
-                _ => 2,
-            };
             for (kind, plant) in KINDS.into_iter().enumerate() {
                 let (first, end) = (cell.ends[kind], cell.ends[kind + 1]);
+                let further = reach_of(plant);
+                if first == end || distance > plan.reach * further {
+                    continue;
+                }
+                let detail = match distance / further {
+                    d if d < CELL * 0.4 => 0,
+                    d if d < CELL * 1.6 => 1,
+                    _ => 2,
+                };
                 let count = ((end - first) as f32 * plan.density) as u32;
                 let part = plant as usize * DETAILS + detail;
                 triangles += self.library.parts[part].draw(pass, first..first + count);
@@ -563,15 +614,27 @@ impl Plants {
     }
 
     /// Expects a pass from [`super::shadow::ShadowMaps::begin`]. The first cascade shows the
-    /// near trees in detail.
-    pub fn draw_shadow(&self, pass: &mut wgpu::RenderPass<'_>, first_cascade: bool) -> u32 {
+    /// near trees in detail, and what lies between them.
+    pub fn draw_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        meadow: &MeadowBuffer,
+        camera: Vec3,
+        cascade: usize,
+        plan: &PlantPlan,
+    ) -> u32 {
+        let first_cascade = cascade == 0;
         pass.set_pipeline(&self.shadow);
         pass.set_bind_group(1, &self.leaves, &[]);
         self.library.bind(pass);
         pass.set_vertex_buffer(1, self.nodes.slice(..));
-        let mut at: u32 = self.seen.iter().flatten().map(|s| s.len() as u32).sum();
+        let count = |sprouts: &Vec<Sprout>| sprouts.len() as u32;
+        let mut at: u32 = self.seen.iter().flatten().map(count).sum();
+        at += (self.casting[..cascade].iter().flatten().flatten())
+            .map(count)
+            .sum::<u32>();
         let mut triangles = 0;
-        for (plant, ranges) in self.casting.iter().enumerate() {
+        for (plant, ranges) in self.casting[cascade].iter().enumerate() {
             for (far, sprouts) in ranges.iter().enumerate() {
                 let end = at + sprouts.len() as u32;
                 // Far ones too, because shadows are long in the morning and evening.
@@ -581,7 +644,50 @@ impl Plants {
                 at = end;
             }
         }
+        if first_cascade {
+            pass.set_vertex_buffer(1, meadow.sprouts.slice(..));
+            for cell in &meadow.meadow.cells {
+                if camera.clamp(cell.min, cell.max).distance(camera) > SMALL_SHADOWS {
+                    continue;
+                }
+                for (kind, plant) in KINDS.into_iter().enumerate() {
+                    if !matches!(plant, Plant::Sapling | Plant::Log | Plant::MossyStones) {
+                        continue;
+                    }
+                    let (first, end) = (cell.ends[kind], cell.ends[kind + 1]);
+                    let count = ((end - first) as f32 * plan.density) as u32;
+                    let part = &self.library.parts[plant as usize * DETAILS + 1];
+                    triangles += part.draw(pass, first..first + count);
+                }
+            }
+        }
         triangles
+    }
+}
+
+/// The longest of [`reach_of`].
+const FURTHEST_KIND: f32 = 2.7;
+
+/// In which of the [`RINGS`] something stands.
+fn ring(distance: f32, plan: &PlantPlan) -> usize {
+    let [near, middle] = plan.trees;
+    let limits = [near, middle, middle * 1.6, middle * 2.6, middle * 4.2];
+    limits.iter().filter(|limit| distance > **limit).count()
+}
+
+/// How much larger than a tree something is, which keeps its detail that much longer.
+fn size(plant: Plant) -> f32 {
+    if plant == Plant::Outcrop { 2.5 } else { 1.0 }
+}
+
+/// How far it reaches to the side and up while it stands.
+fn extent(plant: Plant) -> (f32, f32) {
+    if matches!(plant, Plant::Spruce | Plant::OldSpruce) {
+        (6.0, 38.0)
+    } else if plant == Plant::Outcrop {
+        (10.0, 9.0)
+    } else {
+        (7.0, 15.0)
     }
 }
 
@@ -623,8 +729,24 @@ mod tests {
         assert_eq!(offsets, fields);
         assert_eq!(offset_of!(Sprout, scale), 12);
         assert_eq!(size_of::<Sprout>(), 40);
-        // Every mesh of a tree may end up in the buffer: once seen, once casting.
         const { assert!(MOST_NODES >= 36_000) }
+    }
+
+    #[test]
+    fn rings_go_outwards_with_ever_less_detail() {
+        assert!(RING_DETAIL.is_sorted());
+        for quality in PlantQuality::ALL {
+            let plan = plan(quality);
+            assert_eq!(ring(0.0, &plan), 0);
+            assert_eq!(ring(f32::MAX, &plan), RINGS - 1);
+            let rings = (0..700).map(|metres| ring(metres as f32, &plan));
+            assert!(rings.is_sorted());
+        }
+        let furthest = KINDS.into_iter().map(reach_of).fold(1.0, f32::max);
+        assert_eq!(furthest, FURTHEST_KIND);
+        const { assert!(FURTHEST_KIND <= crate::meadow::FURTHEST) }
+        let shader = include_str!("shaders/plant.wgsl");
+        assert!(shader.contains(&format!("const FURTHEST = {:.1};", crate::meadow::FURTHEST)));
     }
 
     #[test]

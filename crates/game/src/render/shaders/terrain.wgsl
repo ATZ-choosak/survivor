@@ -24,7 +24,7 @@ fn vs_main(
 
 const SAND = vec3<f32>(0.66, 0.53, 0.335);
 const WET_SAND = vec3<f32>(0.30, 0.225, 0.135);
-const ROCK = vec3<f32>(0.21, 0.19, 0.165);
+const ROCK = vec3<f32>(0.150, 0.146, 0.134);
 const SNOW = vec3<f32>(0.80, 0.84, 0.90);
 const GRAVEL = vec3<f32>(0.155, 0.140, 0.115);
 
@@ -82,6 +82,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let seen = smoothstep(12.0, 45.0, distance);
         let fine = 1.0 - smoothstep(60.0, 180.0, distance);
         grass *= mix(1.0, 0.50 + 0.75 * smoothstep(0.25, 0.75, clumps) + 0.35 * specks * fine, seen);
+    } else {
+        // Without the pictures of soil and needles the forest floor would be a lawn.
+        grass = mix(grass, mix(DEEP_GRASS, SOIL, 0.35), 0.75 * smoothstep(5.0, 10.0, height));
     }
     if near > 0.0 {
         // Low dunes, small ripples and footprints of the wind.
@@ -113,7 +116,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         rock *= mix(1.0, 0.35 + 0.75 * smoothstep(0.15, 0.85, layers) + 0.45 * blocks + 0.30 * cracks, shown)
             * (0.72 + 0.56 * large);
         // Lichen and thin soil on what is less steep.
-        rock = mix(rock, vec3<f32>(0.17, 0.175, 0.085), 0.45 * smoothstep(0.45, 0.75, blocks) * smoothstep(0.55, 0.8, normal.y));
+        rock = mix(rock, vec3<f32>(0.085, 0.105, 0.032), 0.80 * smoothstep(0.35, 0.70, blocks) * smoothstep(0.50, 0.75, normal.y)
+            * (1.0 - smoothstep(TREE_LINE - 15.0, TREE_LINE + 15.0, height)));
         normal = normalize(normal + vec3<f32>(cracks - 0.5, 0.0, blocks - 0.5) * 0.45 * steep * shown);
     }
     // The tide leaves the sand dark and shiny.
@@ -128,7 +132,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         * (1.0 - smoothstep(TREE_LINE - 25.0, TREE_LINE, height)) * smoothstep(3.0, 6.0, height);
     if canopy > 0.0 {
         let crowns = value_noise(at * 0.17) * 0.6 + value_noise(at * 0.41 + 30.0) * 0.4;
-        albedo = mix(albedo, mix(vec3<f32>(0.034, 0.080, 0.020), vec3<f32>(0.115, 0.205, 0.046), crowns), canopy);
+        albedo = mix(albedo, mix(vec3<f32>(0.016, 0.028, 0.013), vec3<f32>(0.055, 0.078, 0.030), crowns), canopy);
         normal = normalize(normal + vec3<f32>(crowns - 0.5, 0.0, value_noise(at.yx * 0.19 + 11.0) - 0.5) * canopy);
     }
     albedo = mix(albedo, rock, steep);

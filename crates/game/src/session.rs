@@ -450,10 +450,12 @@ impl Session {
             {
                 self.reading = Some(*note);
             }
-            match event {
-                GameEvent::Damaged { .. } => log::debug!("{event:?}"),
-                _ => log::info!("{event:?}"),
-            }
+            let level = if matches!(event, GameEvent::Damaged { .. }) {
+                log::Level::Debug
+            } else {
+                log::Level::Info
+            };
+            log::log!(level, "{event:?}");
         }
     }
 

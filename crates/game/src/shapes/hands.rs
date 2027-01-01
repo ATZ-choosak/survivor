@@ -270,7 +270,17 @@ impl Shapes {
                             SupplyKind::Roast => Some(Prop::Roast),
                             SupplyKind::GrilledFish => Some(Prop::GrilledFish),
                             SupplyKind::SmokedMeat => Some(Prop::SmokedMeat),
-                            _ => None,
+                            SupplyKind::Meal
+                            | SupplyKind::FishSoup
+                            | SupplyKind::Stew
+                            | SupplyKind::Antidote
+                            | SupplyKind::Tonic
+                            | SupplyKind::Water
+                            | SupplyKind::Bandage
+                            | SupplyKind::Bolt
+                            | SupplyKind::VenomBolt
+                            | SupplyKind::Flare
+                            | SupplyKind::Marker => None,
                         };
                         if let Some(stick) = stick {
                             right = arm(v(0.17, -0.235, -0.50), Quat::from_rotation_x(0.35));
@@ -290,7 +300,18 @@ impl Shapes {
                                 prop: match kind {
                                     SupplyKind::FishSoup => Prop::Soup,
                                     SupplyKind::Stew => Prop::Stew,
-                                    _ => Prop::Bowl,
+                                    SupplyKind::Meal
+                                    | SupplyKind::Roast
+                                    | SupplyKind::GrilledFish
+                                    | SupplyKind::SmokedMeat
+                                    | SupplyKind::Antidote
+                                    | SupplyKind::Tonic
+                                    | SupplyKind::Water
+                                    | SupplyKind::Bandage
+                                    | SupplyKind::Bolt
+                                    | SupplyKind::VenomBolt
+                                    | SupplyKind::Flare
+                                    | SupplyKind::Marker => Prop::Bowl,
                                 },
                                 offset: back * (Vec3::Y * -0.012),
                                 turn: back * tilt,
@@ -630,7 +651,12 @@ fn held_up(prop: Prop) -> Held {
 fn light_color(light: ToolKind) -> Vec3 {
     match light {
         ToolKind::PhosphorTorch => COLD_LIGHT,
-        _ => FIRE_LIGHT,
+        ToolKind::Torch
+        | ToolKind::Axe
+        | ToolKind::Pickaxe
+        | ToolKind::Spear
+        | ToolKind::Hammer
+        | ToolKind::Crossbow => FIRE_LIGHT,
     }
 }
 

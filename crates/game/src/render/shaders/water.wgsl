@@ -82,7 +82,16 @@ fn foam(at: vec2<f32>, shore: f32, pixel: f32) -> f32 {
     let near = 1.0 - smoothstep(3.0, 14.0, shore);
     let breakers = line * near * smoothstep(0.40, 0.75, bubbles) * (1.0 - clamp(pixel, 0.0, 1.0));
 
-    return clamp(max(edge, breakers * 0.8), 0.0, 1.0);
+    let white = clamp(max(edge, breakers * 0.8), 0.0, 1.0);
+    // Close by, it is a lace of bubbles with holes instead of a smooth film.
+    let close = 1.0 - smoothstep(0.004, 0.03, pixel);
+    if close == 0.0 || white == 0.0 {
+        return white;
+    }
+    let cells = abs(value_noise(at * 11.0 + 0.4 * time) - 0.5) + abs(value_noise(at * 27.0 - 0.3 * time) - 0.5);
+    let fine = value_noise(at * 90.0 + 40.0);
+    let lace = (1.0 - smoothstep(0.05, 0.45, cells)) * (0.55 + 0.45 * fine);
+    return mix(white, smoothstep(0.75, 1.25, white + lace) * min(1.5 * white, 1.0), close);
 }
 
 const SHALLOW = vec3<f32>(0.035, 0.36, 0.37);

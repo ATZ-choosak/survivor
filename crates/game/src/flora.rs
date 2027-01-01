@@ -17,13 +17,19 @@ pub const DETAILS: usize = 3;
 pub const CUT: f32 = 0.8;
 /// Radius that a rock has to lose before it looks broken, as a share of its health.
 const BROKEN: f32 = 0.55;
+/// Palms, and the boulders that go with them, stand below this height. Above begins the forest.
+pub const SHORE: f32 = 6.5;
 
 /// Everything that grows, and the rocks. Each has a mesh per level of detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plant {
     Palm,
     LeaningPalm,
+    /// The forest was made of the next two before the spruces. Nothing draws them now, but they
+    /// are still in the file and in art/.
+    #[allow(dead_code)]
     Tree,
+    #[allow(dead_code)]
     TallTree,
     /// What is left of the four above, in the same order.
     PalmStump,
@@ -40,6 +46,20 @@ pub enum Plant {
     BrokenIronVein,
     BrokenCoalSeam,
     Rubble,
+    /// From here on by tools/blender/forest.py, in metres.
+    Spruce,
+    OldSpruce,
+    /// A dead trunk that has lost its top.
+    Snag,
+    SpruceStump,
+    OldSpruceStump,
+    SnagStump,
+    MossyBoulder,
+    TallRock,
+    BrokenMossyBoulder,
+    BrokenTallRock,
+    /// Wider than what blocks the way, so it only lies where nobody can walk.
+    Outcrop,
     Fern,
     BroadLeaf,
     Bush,
@@ -49,6 +69,11 @@ pub enum Plant {
     Hibiscus,
     /// Single blades, which the ground gives their color.
     Turf,
+    Sapling,
+    DryGrass,
+    Lupine,
+    Log,
+    MossyStones,
     // Up to here in the order of the file.
     Creeper,
     Pebbles,
@@ -63,7 +88,7 @@ pub enum Plant {
 
 impl Plant {
     #[cfg(test)]
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 49] = [
         Self::Palm,
         Self::LeaningPalm,
         Self::Tree,
@@ -81,6 +106,17 @@ impl Plant {
         Self::BrokenIronVein,
         Self::BrokenCoalSeam,
         Self::Rubble,
+        Self::Spruce,
+        Self::OldSpruce,
+        Self::Snag,
+        Self::SpruceStump,
+        Self::OldSpruceStump,
+        Self::SnagStump,
+        Self::MossyBoulder,
+        Self::TallRock,
+        Self::BrokenMossyBoulder,
+        Self::BrokenTallRock,
+        Self::Outcrop,
         Self::Fern,
         Self::BroadLeaf,
         Self::Bush,
@@ -89,6 +125,11 @@ impl Plant {
         Self::Flowers,
         Self::Hibiscus,
         Self::Turf,
+        Self::Sapling,
+        Self::DryGrass,
+        Self::Lupine,
+        Self::Log,
+        Self::MossyStones,
         Self::Creeper,
         Self::Pebbles,
         Self::Staghorn,
@@ -108,7 +149,16 @@ impl Plant {
             Self::LeaningPalm => 6.4,
             Self::TallTree => 7.6,
             Self::Tree => 5.2,
-            Self::PalmStump | Self::LeaningStump | Self::TreeStump | Self::TallStump => CUT,
+            Self::Spruce => 17.0,
+            Self::OldSpruce => 14.0,
+            Self::Snag => 6.0,
+            Self::PalmStump
+            | Self::LeaningStump
+            | Self::TreeStump
+            | Self::TallStump
+            | Self::SpruceStump
+            | Self::OldSpruceStump
+            | Self::SnagStump => CUT,
             Self::Boulder
             | Self::Crag
             | Self::IronVein
@@ -118,6 +168,11 @@ impl Plant {
             | Self::BrokenIronVein
             | Self::BrokenCoalSeam
             | Self::Rubble
+            | Self::MossyBoulder
+            | Self::TallRock
+            | Self::BrokenMossyBoulder
+            | Self::BrokenTallRock
+            | Self::Outcrop
             | Self::Fern
             | Self::BroadLeaf
             | Self::Bush
@@ -126,6 +181,11 @@ impl Plant {
             | Self::Flowers
             | Self::Hibiscus
             | Self::Turf
+            | Self::Sapling
+            | Self::DryGrass
+            | Self::Lupine
+            | Self::Log
+            | Self::MossyStones
             | Self::Creeper
             | Self::Pebbles
             | Self::Staghorn
@@ -144,6 +204,12 @@ impl Plant {
             Self::LeaningPalm => 2.4,
             Self::TallTree
             | Self::Tree
+            | Self::Spruce
+            | Self::OldSpruce
+            | Self::Snag
+            | Self::SpruceStump
+            | Self::OldSpruceStump
+            | Self::SnagStump
             | Self::PalmStump
             | Self::LeaningStump
             | Self::TreeStump
@@ -157,6 +223,11 @@ impl Plant {
             | Self::BrokenIronVein
             | Self::BrokenCoalSeam
             | Self::Rubble
+            | Self::MossyBoulder
+            | Self::TallRock
+            | Self::BrokenMossyBoulder
+            | Self::BrokenTallRock
+            | Self::Outcrop
             | Self::Fern
             | Self::BroadLeaf
             | Self::Bush
@@ -165,6 +236,11 @@ impl Plant {
             | Self::Flowers
             | Self::Hibiscus
             | Self::Turf
+            | Self::Sapling
+            | Self::DryGrass
+            | Self::Lupine
+            | Self::Log
+            | Self::MossyStones
             | Self::Creeper
             | Self::Pebbles
             | Self::Staghorn
@@ -255,14 +331,28 @@ pub fn standing(node: &Node) -> Option<(Plant, Sprout)> {
     let turn = models::turn_at(node.position.xz());
     let wild = turn / std::f32::consts::TAU;
     let broken = node.hp < BROKEN * node.kind.max_hp();
+    let on_shore = node.position.y < SHORE;
     let either = |whole, half| if broken { half } else { whole };
     let (plant, scale) = match node.kind {
+        // The rules let palms grow inland too, where they would look out of place.
+        NodeKind::Palm if !on_shore => (Plant::Snag, 0.75 + 0.45 * wild),
         NodeKind::Palm if wild < 0.45 => (Plant::LeaningPalm, 0.9 + 0.5 * wild),
         NodeKind::Palm => (Plant::Palm, 0.65 + 0.55 * wild),
-        NodeKind::Tree if wild < 0.6 => (Plant::Tree, 0.85 + 0.6 * wild),
-        NodeKind::Tree => (Plant::TallTree, 0.5 + 0.6 * wild),
-        NodeKind::Rock if wild < 0.5 => (either(Plant::Boulder, Plant::BrokenBoulder), 0.75 + wild),
-        NodeKind::Rock => (either(Plant::Crag, Plant::BrokenCrag), 0.55 + 0.6 * wild),
+        NodeKind::Tree if wild < 0.58 => (Plant::Spruce, 0.74 + 0.72 * wild),
+        NodeKind::Tree => (Plant::OldSpruce, 0.36 + 0.78 * wild),
+        NodeKind::Rock if on_shore && wild < 0.5 => {
+            (either(Plant::Boulder, Plant::BrokenBoulder), 0.75 + wild)
+        }
+        NodeKind::Rock if on_shore => (either(Plant::Crag, Plant::BrokenCrag), 0.55 + 0.6 * wild),
+        NodeKind::Rock if wild < 0.45 => (
+            either(Plant::MossyBoulder, Plant::BrokenMossyBoulder),
+            0.80 + 0.5 * wild,
+        ),
+        NodeKind::Rock => (
+            either(Plant::TallRock, Plant::BrokenTallRock),
+            // Any larger, and its head would reach over whoever stands beside it.
+            0.52 + 0.32 * wild,
+        ),
         NodeKind::IronVein => (
             either(Plant::IronVein, Plant::BrokenIronVein),
             0.95 + 0.3 * wild,
@@ -293,6 +383,9 @@ pub fn remains(plant: Plant) -> Plant {
         Plant::LeaningPalm | Plant::LeaningStump => Plant::LeaningStump,
         Plant::Tree | Plant::TreeStump => Plant::TreeStump,
         Plant::TallTree | Plant::TallStump => Plant::TallStump,
+        Plant::Spruce | Plant::SpruceStump => Plant::SpruceStump,
+        Plant::OldSpruce | Plant::OldSpruceStump => Plant::OldSpruceStump,
+        Plant::Snag | Plant::SnagStump => Plant::SnagStump,
         Plant::Boulder
         | Plant::Crag
         | Plant::IronVein
@@ -301,8 +394,13 @@ pub fn remains(plant: Plant) -> Plant {
         | Plant::BrokenCrag
         | Plant::BrokenIronVein
         | Plant::BrokenCoalSeam
+        | Plant::MossyBoulder
+        | Plant::TallRock
+        | Plant::BrokenMossyBoulder
+        | Plant::BrokenTallRock
         | Plant::Rubble => Plant::Rubble,
-        Plant::Fern
+        Plant::Outcrop
+        | Plant::Fern
         | Plant::BroadLeaf
         | Plant::Bush
         | Plant::Grass
@@ -310,6 +408,11 @@ pub fn remains(plant: Plant) -> Plant {
         | Plant::Flowers
         | Plant::Hibiscus
         | Plant::Turf
+        | Plant::Sapling
+        | Plant::DryGrass
+        | Plant::Lupine
+        | Plant::Log
+        | Plant::MossyStones
         | Plant::Creeper
         | Plant::Pebbles
         | Plant::Staghorn
@@ -340,7 +443,13 @@ mod tests {
         for (plant, details) in Plant::ALL.into_iter().zip(meshes.chunks(DETAILS)) {
             let count = |detail: usize| details[detail].indices.len() / 3;
             assert!(count(0) >= count(1) && count(1) >= count(2), "{plant:?}");
-            assert!(count(0) <= 6500 && count(2) <= 650, "{plant:?}");
+            // Few outcrops stand on an island, and each is as wide as a house.
+            let most = if plant == Plant::Outcrop {
+                11_000
+            } else {
+                6500
+            };
+            assert!(count(0) <= most && count(2) <= 650, "{plant:?}");
             for mesh in details {
                 assert!(!mesh.indices.is_empty() && mesh.indices.len().is_multiple_of(3));
                 let end = mesh.vertices.len() as u32;
@@ -351,8 +460,8 @@ mod tests {
                         (Vec3::new(x, y, z).length() - 1.0).abs() < 0.05,
                         "{plant:?}"
                     );
-                    assert!(Vec3::from(vertex.position).abs().max_element() < 14.0);
-                    assert!((-4.0..=8.0).contains(&vertex.look[2]), "{plant:?}");
+                    assert!(Vec3::from(vertex.position).abs().max_element() < 36.0);
+                    assert!((-4.0..=13.0).contains(&vertex.look[2]), "{plant:?}");
                 }
             }
         }
@@ -366,6 +475,9 @@ mod tests {
             Plant::LeaningPalm,
             Plant::Tree,
             Plant::TallTree,
+            Plant::Spruce,
+            Plant::OldSpruce,
+            Plant::Snag,
         ] {
             let stump = &meshes[remains(plant) as usize * DETAILS];
             let top = |mesh: &Mesh| {

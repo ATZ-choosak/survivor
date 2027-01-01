@@ -36,7 +36,7 @@ use crate::{
     camera::{Camera, Frustum},
     felling::Felling,
     lighting::Lighting,
-    meadow::Meadow,
+    meadow::{Meadow, forest_at},
     ripples::{RINGS, Ripples},
     settings::{Quality, SurfaceQuality, WaterQuality},
     shapes::{LAMPS, SHADES, Shapes},
@@ -65,6 +65,11 @@ const WAVE_PERIOD: f64 = 512.0;
 /// the edge of the water plane, and in the damp air of the lairs.
 const FOG: f32 = 2600.0;
 const FOG_BELOW: f32 = 44.0;
+/// How thick the mist in the forest is, per metre: seen from inside it, and from a beach or a peak.
+const MIST: f32 = 0.0115;
+const MIST_FROM_OUTSIDE: f32 = 0.0014;
+/// Mist that hides all but this share hides a tree.
+const HIDDEN: f32 = 0.02;
 
 /// Reads the ground under water. Goes before the shaders that need it.
 const BED: &str = include_str!("shaders/bed.wgsl");
@@ -101,6 +106,7 @@ struct Globals {
     glow: [f32; 4],
     sky_light: [f32; 4],
     ground_light: [f32; 4],
+    mist: [f32; 4],
     grid: [f32; 4],
     shadow_from_world: [[[f32; 4]; 4]; CASCADES],
     shadow_size: [f32; 4],
@@ -630,6 +636,12 @@ impl Renderer {
             }
         }
         let cover = cover(state);
+        let forest = if below {
+            0.0
+        } else {
+            forest_at(camera.position)
+        };
+        let mist = if below { 0.0 } else { mist(forest) };
         let detailed = match self.quality.surfaces {
             SurfaceQuality::Plain => 0.0,
             SurfaceQuality::Detailed => 1.0,
@@ -656,6 +668,7 @@ impl Renderer {
                 .extend(plants::plan(self.quality.plants).forest)
                 .to_array(),
             ground_light: color(light.sky.ground_light),
+            mist: [mist, forest, 0.0, 0.0],
             // The tide moves less than half a millimetre per tick, so it needs no interpolation.
             grid: [
                 island.spacing,
@@ -763,7 +776,8 @@ impl Renderer {
                 scene.state.day_night.phase,
                 scene.state.day_night.progress(),
             )
-            .overcast(overcast(scene.state)),
+            .overcast(overcast(scene.state))
+            .misty(forest_at(camera.position)),
         };
         // Sun and moon swap at the horizon, where both are dark and cast nothing.
         let lit = light.light != Vec3::ZERO;
@@ -777,13 +791,22 @@ impl Renderer {
         let props = self.props.upload(queue, scene.shapes);
         self.figures.upload(queue, &scene.shapes.figures);
         let view = Frustum::new(&Mat4::from_cols_array_2d(&globals.clip_from_world));
-        let plants = plants::plan(self.quality.plants);
+        let mut plants = plants::plan(self.quality.plants);
+        if below.is_none() {
+            // What the mist hides anyway is not worth drawing.
+            plants.forest = plants.forest.min(sight(mist(forest_at(camera.position))));
+        }
+        let volumes = std::array::from_fn(|layer| {
+            due.draw[layer].then(|| Frustum::new(&due.cascades[layer].from_world))
+        });
         self.plants.upload(
             queue,
             &scene.state.nodes,
+            &island.meadow,
             scene.felling,
             camera.position,
             &view,
+            &volumes,
             &plants,
         );
         let mut lods = LodChoice {
@@ -812,7 +835,13 @@ impl Renderer {
                 .triangles;
             shadow_triangles += self.entities.draw_shadow(&mut pass, blocks);
             shadow_triangles += self.props.draw_shadow(&mut pass, &props);
-            shadow_triangles += self.plants.draw_shadow(&mut pass, layer == 0);
+            shadow_triangles += (self.plants).draw_shadow(
+                &mut pass,
+                &island.meadow,
+                camera.position,
+                layer,
+                &plants,
+            );
             let figures = &scene.shapes.figures;
             shadow_triangles += self.figures.draw_shadow(&mut pass, figures, &volume);
         }
@@ -993,6 +1022,18 @@ fn cover(state: &GameState) -> f32 {
     storm.max(shower)
 }
 
+/// How thick the mist is where there is `forest` around the camera, see [`forest_at`].
+fn mist(forest: f32) -> f32 {
+    MIST_FROM_OUTSIDE + (MIST - MIST_FROM_OUTSIDE) * forest
+}
+
+/// How far away the mist hides a tree. It starts slowly, as in shaders/common.wgsl, and is
+/// thinner for who looks uphill.
+fn sight(mist: f32) -> f32 {
+    const UPHILL: f32 = 0.75;
+    -HIDDEN.ln() / (UPHILL * mist) + 36.0
+}
+
 /// How far the clouds have closed, from 0 to 1.
 fn overcast(state: &GameState) -> f32 {
     ((cover(state) - 0.5) / 0.38).clamp(0.0, 1.0)
@@ -1056,7 +1097,7 @@ mod tests {
     #[test]
     fn uniforms_match_the_shader_layout() {
         let globals = offsets!(Globals: clip_from_world camera view_right view_up view_forward
-            to_sun to_light light sun_disc zenith horizon glow sky_light ground_light grid
+            to_sun to_light light sun_disc zenith horizon glow sky_light ground_light mist grid
             shadow_from_world shadow_size quality lamps_used lamps lamp_colors shades ripples);
         for shader in world_shaders() {
             let module = wgsl::parse_str(&shader).unwrap();
